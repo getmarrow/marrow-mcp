@@ -211,9 +211,16 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.116
+## What's New in v3.9.117
 
-v3.9.116 links a gate receipt to its full record and says why when Marrow is unreachable or slow. The full entry is in CHANGELOG.md.
+Clearer words in the agent's output, and the seatbelt reads two more command shapes; every other decision is unchanged from 3.9.116. The full entry is in CHANGELOG.md.
+
+- Wording: the hook says Marrow warns instead of Marrow advisory, names an approval gate instead of a named yes, and calls a risk gate with enforced:false warn-only.
+- Seatbelt: reads the shell body after `-c --` and `-c -x`, and reads `hub push` as `git push` (stricter).
+- Tests: the keyless hook fixture home stays outside every temp folder.
+- Version 3.9.117 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` stays pinned exactly to 3.8.0; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.116 and still apply.
 
 - **Receipt chain and signed export.** `marrow_decision_trace` with a gate receipt id shows the action's chain (attempt, decision, owner approval, outcome); `marrow_buyer_proof` with a gate receipt id returns the exact signed export text, which SDK 3.8.0 `verifySignedRecords` checks offline.
 - **Clear outage text.** When Marrow is unreachable or slow, the hook says so and what to do; the decisions are unchanged.
