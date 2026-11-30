@@ -1371,7 +1371,7 @@ test('a free or starter plan advisory gate warns and allows without demanding a 
     assert.equal(calls[0].body.risk_level, 'high', label);
     const decision = JSON.parse(output).hookSpecificOutput;
     assert.equal(decision.permissionDecision, undefined, label);
-    assert.match(decision.additionalContext, /^Marrow advisory: this plan does not enforce the pre-action gate, so the action is allowed\. Gate decision: \w+\. Reason: Publishing is high risk\./, label);
+    assert.match(decision.additionalContext, /^Marrow warns: this plan does not enforce the pre-action gate, so the action is allowed\. Gate decision: \w+\. Reason: Publishing is high risk\./, label);
     assert.match(decision.additionalContext, /Check the release notes first\./, label);
   }
 
@@ -1381,7 +1381,7 @@ test('a free or starter plan advisory gate warns and allows without demanding a 
   assert.deepEqual(windsurfPreActionDecision(advisory), { exitCode: 0, stderr: '' });
   assert.deepEqual(clinePreActionHookOutput(advisory), { cancel: false });
   assert.equal(cursorPreActionHookOutput(advisory).permission, 'allow');
-  assert.match(cursorPreActionHookOutput(advisory).agent_message, /^Marrow advisory/);
+  assert.match(cursorPreActionHookOutput(advisory).agent_message, /^Marrow warns/);
 });
 
 test('an enforced review asks the owner and an enforced or advisory block denies', async () => {
@@ -1568,7 +1568,7 @@ test('the slim runtime shape the MCP client receives is enforced unless it says 
     const decision = JSON.parse(output).hookSpecificOutput;
     if (advisory) {
       assert.equal(decision.permissionDecision, undefined, label);
-      assert.match(decision.additionalContext, /^Marrow advisory: this plan does not enforce the pre-action gate/, label);
+      assert.match(decision.additionalContext, /^Marrow warns: this plan does not enforce the pre-action gate/, label);
     } else {
       assert.equal(decision.permissionDecision, 'deny', label);
       assert.match(decision.permissionDecisionReason, /^Marrow requires owner review before this action/, label);

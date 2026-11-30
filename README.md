@@ -1,6 +1,6 @@
 # Marrow AI MCP Server
 
-> `@getmarrow/mcp`: the control layer for AI agents. Marrow AI puts a named yes on an action before your agent acts, and leaves proof the next agent can reuse.
+> `@getmarrow/mcp`: the control layer for AI agents. Marrow AI puts an approval gate before your agent acts, and leaves proof the next agent can reuse.
 
 **Which Marrow?** This is Marrow AI from [getmarrow.ai](https://getmarrow.ai) (npm `@getmarrow/mcp`, MCP Registry `ai.getmarrow/marrow`). It is not affiliated with marrow.id, HyperMarrow, marrow.works or other projects named Marrow.
 

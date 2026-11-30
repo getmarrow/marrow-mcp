@@ -474,7 +474,7 @@ function advisoryGateNotice(runtime) {
     if (gate.allow !== false && !['warn', 'review_required', 'owner_approval_required'].includes(decision))
         return null;
     const reason = gateReason(runtime);
-    return boundedText(`Marrow advisory: this plan does not enforce the pre-action gate, so the action is allowed. Gate decision: ${decision}.${reason ? ` Reason: ${reason}` : ''}`, 500);
+    return boundedText(`Marrow warns: this plan does not enforce the pre-action gate, so the action is allowed. Gate decision: ${decision}.${reason ? ` Reason: ${reason}` : ''}`, 500);
 }
 function runtimeGateVerdict(runtime) {
     const gate = runtime?.risk_gate;

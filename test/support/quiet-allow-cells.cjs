@@ -159,7 +159,7 @@ function oracleQuiet(cell) {
 // enforcement_decision advisory. That answer is no plain allow (the notice is owed to the agent), so BASE's whole
 // context stays: the advisory notice line, then the service text, generic sentences included. Written from the
 // design and BASE's wording of the notice, never read back from src or dist.
-const SLIM_ADVISORY_NOTICE = 'Marrow advisory: this plan does not enforce the pre-action gate, so the action is allowed. Gate decision: allow.';
+const SLIM_ADVISORY_NOTICE = 'Marrow warns: this plan does not enforce the pre-action gate, so the action is allowed. Gate decision: allow.';
 
 function namedCells() {
   const text = `${G1} ${G2}`;

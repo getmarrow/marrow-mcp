@@ -150,7 +150,7 @@ test('quiet allow: a protected call, a permit, a hold, an advisory, an outage or
   keep(denied);
   const advisory = plain(both);
   advisory.runtime.risk_gate = { allow: true, decision: 'warn', enforced: false, enforcement_decision: 'advisory', reasons: [] };
-  assert.match(keep(advisory).hookSpecificOutput.additionalContext, /^Marrow advisory:/);
+  assert.match(keep(advisory).hookSpecificOutput.additionalContext, /^Marrow warns:/);
   const outage = preActionHookOutput({ ...plain(both), outage: true }, 'claude-code');
   assert.equal(outage.hookSpecificOutput.additionalContext, MARROW_OUTAGE_WARNING);
 });
