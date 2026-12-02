@@ -7,7 +7,7 @@ Clearer words in the agent's output, and the seatbelt reads two more command sha
 - Wording: the hook says Marrow warns instead of Marrow advisory, names an approval gate instead of a named yes, and calls a risk gate with enforced:false warn-only.
 - Seatbelt: reads the shell body after `-c --` and `-c -x`, and reads `hub push` as `git push` (stricter).
 - Tests: the keyless hook fixture home stays outside every temp folder.
-- Version 3.9.117 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` stays pinned exactly to 3.8.0; dist/ rebuilt from src/.
+- Version 3.9.117 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned exactly to 3.8.1; dist/ rebuilt from src/.
 
 ## 3.9.116
 
