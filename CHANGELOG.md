@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.9.118
+
+3.9.117 was tagged but never published: its publish run stopped on one test that raced the hook time limit. 3.9.118 carries the same package changes plus that test fix.
+
 ## 3.9.117
 
 Clearer words in the agent's output, and the seatbelt reads two more command shapes; every other decision is unchanged from 3.9.116.
