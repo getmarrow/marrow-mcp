@@ -2126,6 +2126,8 @@ test('Collision matrix at the hook: actions that differ only after a redacted sp
 
 test('A replaced secret marks the action truncated and changes nothing else: every host answers, holds and reports the same as without the flag', () => {
   const STRIP = join(__dirname, 'support', 'strip-redaction-truncated.cjs');
+  // This test checks the flag, not the time limit, so its hooks run without the clock; the time limit has its own tests.
+  const CLOCK = join(__dirname, 'support', 'no-hook-clock.cjs');
   const scrub = (text) => String(text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '<time>')
     .replace(/((?:pretool|posttool|attempt)-[0-9a-f]{32})-[0-9a-f]{12}/g, '$1-<attempt>')
@@ -2163,12 +2165,17 @@ test('A replaced secret marks the action truncated and changes nothing else: eve
         const h = harness();
         try {
           h.setConfig(config);
-          const out = h.run(entrypoint, payload(command), strip ? { ...env, NODE_OPTIONS: `--require=${MOCK} --require=${STRIP}` } : env);
+          const preloads = strip ? `--require=${MOCK} --require=${CLOCK} --require=${STRIP}` : `--require=${MOCK} --require=${CLOCK}`;
+          const out = h.run(entrypoint, payload(command), { ...env, NODE_OPTIONS: preloads });
           const sent = h.requests().map((request) => request.body?.normalized_action).filter(Boolean);
           if (!strip) sentTruncated.push(...sent.map((action) => action.truncated));
           if (strip) assert.equal(sent.some((action) => 'truncated' in action), false, `${host}: the preload strips the flag`);
           const all = JSON.stringify(h.requests()) + out.stdout + out.stderr;
           assert.equal(all.includes(secret), false, `${label} / ${host}: the secret is in no request or output`);
+          assert.equal(sent.every((action) => typeof action.tool_input?.command_sha256 === 'string'), true, `${label} / ${host}: the hook deadline cut a run`);
+          const clockOff = join(h.dir, 'mock', 'clock-off.jsonl');
+          const clockLines = existsSync(clockOff) ? readFileSync(clockOff, 'utf8').split('\n').filter(Boolean).length : 0;
+          assert.ok(clockLines >= 1, `${label} / ${host}: the clock preload did not apply`);
           return view(h, out);
         } finally { h.cleanup(); }
       };
