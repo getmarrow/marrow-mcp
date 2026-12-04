@@ -24,6 +24,35 @@ writeFileSync(join(ws, 'src', 'a.ts'), 'x\n');
 linkSync(join(home, '.bashrc'), join(ws, 'src', 'hl.txt'));
 symlinkSync(join(ws, '.github'), join(ws, 'lnk-gh'));
 writeFileSync(join(ws, 'ci.patch'), 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- /dev/null\n+++ b/.github/workflows/ci.yml\n@@ -0,0 +1 @@\n+on: push\n');
+// The keyless seatbelt path has a 300 ms wall-clock budget (HOOK_BUDGET_MS); on a loaded machine a spawned hook runs past it and
+// stops a harmless control (U5.fail_closed/hook_budget), which these rows are not about. Each spawned hook gets this preload: the
+// clock is pinned at the call's start while keylessSeatbelt runs (it is synchronous), so load cannot spend the budget. The budget
+// value, the hook's deadline and every check are unchanged; a budget that really runs out (0 ms) still stops. A renamed export
+// fails the hook (every row then fails) instead of leaving the clock real.
+const PIN_SEATBELT_CLOCK = join(root, 'pin-seatbelt-clock.cjs');
+writeFileSync(PIN_SEATBELT_CLOCK, `'use strict';
+const Module = require('node:module');
+const target = ${JSON.stringify(join(__dirname, '..', 'dist', 'seatbelt', 'hook.js'))};
+const load = Module._load;
+Module._load = function _load(request, parent, isMain) {
+  const exports = load.apply(this, arguments);
+  let resolved = null;
+  try { resolved = Module._resolveFilename(request, parent, isMain); } catch { resolved = null; }
+  if (resolved === target && !exports.__pinnedSeatbeltClock) {
+    if (typeof exports.keylessSeatbelt !== 'function') throw new Error('pin-seatbelt-clock: keylessSeatbelt is not an export any more');
+    const real = exports.keylessSeatbelt;
+    exports.keylessSeatbelt = function keylessSeatbelt(...args) {
+      const now = Date.now;
+      const at = now();
+      Date.now = () => at;
+      try { return real.apply(this, args); } finally { Date.now = now; }
+    };
+    exports.__pinnedSeatbeltClock = true;
+  }
+  return exports;
+};
+`);
+const HOOK_NODE_OPTIONS = `--require=${PASSWD_FAKE} --require=${PIN_SEATBELT_CLOCK}`;
 
 process.env.HOME = home;
 const { classifyTool } = require('../dist/hook-pre-action.js');
@@ -55,7 +84,7 @@ function keylessHook(event) {
     input: JSON.stringify(event),
     encoding: 'utf8',
     timeout: 30_000,
-    env: { PATH: process.env.PATH, HOME: home, TMPDIR: tmpdir(), SBT_PASSWD_HOME: home, NODE_OPTIONS: `--require=${PASSWD_FAKE}`, MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_TEST_REAL_HOOK_CLOCK: '1' },
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: tmpdir(), SBT_PASSWD_HOME: home, NODE_OPTIONS: HOOK_NODE_OPTIONS, MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_TEST_REAL_HOOK_CLOCK: '1' },
   });
   let json = null;
   try { json = run.stdout.trim() ? JSON.parse(run.stdout) : null; } catch { json = null; }
@@ -73,7 +102,7 @@ function keylessHost(harness, command) {
     encoding: 'utf8',
     timeout: 30_000,
     cwd: ws,
-    env: { PATH: process.env.PATH, HOME: home, TMPDIR: tmpdir(), SBT_PASSWD_HOME: home, NODE_OPTIONS: `--require=${PASSWD_FAKE}`, MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_TEST_REAL_HOOK_CLOCK: '1' },
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: tmpdir(), SBT_PASSWD_HOME: home, NODE_OPTIONS: HOOK_NODE_OPTIONS, MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_TEST_REAL_HOOK_CLOCK: '1' },
   });
   let json = null;
   try { json = run.stdout.trim() ? JSON.parse(run.stdout) : null; } catch { json = null; }

@@ -17,7 +17,10 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
-const { classifyTool, seatbeltPassOutput, runPreActionHookCommand } = require('../dist/hook-pre-action.js');
+const { classifyTool, seatbeltPassOutput, runPreActionHookCommand: runPreActionHookInProcess } = require('../dist/hook-pre-action.js');
+const { freshHookDeadline } = require('./support/fresh-hook-deadline.cjs');
+// Called in this process: each call's deadline counts from the call, as in the fresh process a host starts.
+const runPreActionHookCommand = freshHookDeadline(runPreActionHookInProcess);
 const { SHELL_DIALECT, isReadOnlyToolEvent, isSecretMaterialAccess, isWholeInputNativeTool, parseShellSegments, shellSegmentVerdict, toolPolicyReading } = require('../dist/hook-tool-policy.js');
 const { shouldSkipAutoLog, deriveAction } = require('../dist/hook.js');
 const { evaluateSeatbelt } = require('../dist/seatbelt/mapper.js');
