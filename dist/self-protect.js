@@ -660,7 +660,8 @@ function recordLinks(program, args, place) {
                 linkPaths.push(...pathForms(`${destination}/${baseName(source.replace(/[\\/]+$/, ''))}`, place.folders, place.budget, place.chain.links).forms.slice(1));
             }
         }
-        let targets = sources.unknown ? null : [];
+        // A copy or move whose source the hook cannot know is judged by copyKind (what lands in the folder), not as an unknown link.
+        let targets = sources.unknown && !pair.copied ? null : [];
         for (const source of sources.values) {
             if (targets === null)
                 break;
@@ -704,6 +705,130 @@ function recordLinks(program, args, place) {
             place.chain.links.set(link, before === null || own === null ? null : [...new Set([...(before ?? []), ...own])].slice(0, MAX_VALUES));
         }
     }
+}
+// A folder holding one of these names (or the home folder, or a protected folder itself) is a place where a copy or extraction whose
+// contents the hook cannot list could make a protected path.
+const HOLDING_NAMES = new Set(['.github', '.marrow', '.claude', '.codex', '.cursor', '.windsurf', '.gemini', '.grok', '.config', '.bashrc',
+    '.bash_profile', '.bash_aliases', '.bash_login', '.bash_logout', '.profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', 'etc',
+    'spool', 'cron.d', 'crontabs']);
+const CHILD_PROBES = ['x', 'workflows/x', 'actions/x', 'settings.json', 'hooks.json', 'hooks/x', 'fish/x', 'systemd/x', 'cron.d/x', 'cron/x', 'shell-snapshots/x', 'crontabs/x'];
+/** True when a folder (any of its forms) is protected or holds a protected name; null when the hook cannot look into it. */
+function protectedParent(forms, budget) {
+    const homes = new Set([home(), realPathOf(home(), budget)]);
+    for (const form of forms) {
+        if (homes.has(form) || CHILD_PROBES.some((probe) => protectedMention(`${form}/${probe}`) !== null))
+            return true;
+        if ((budget.left -= 1) < 0)
+            return null;
+        try {
+            if ((0, node_fs_1.readdirSync)(form).some((name) => HOLDING_NAMES.has(name)))
+                return true;
+        }
+        catch (error) {
+            if (!NOT_THERE.has(errorCode(error)))
+                return null;
+        }
+    }
+    return false;
+}
+/** The paths under a folder, relative to it, three levels deep; null when it is too big to list (256 folders, 8192 names) or cannot be read. */
+function treeEntries(root, budget) {
+    const entries = [];
+    let reads = 0;
+    const walk = (folder, relative, depth) => {
+        if ((budget.left -= 1) < 0 || (reads += 1) > 256)
+            return false;
+        let names;
+        try {
+            names = (0, node_fs_1.readdirSync)(folder, { withFileTypes: true });
+        }
+        catch (error) {
+            return NOT_THERE.has(errorCode(error));
+        }
+        for (const entry of names) {
+            const path = relative ? `${relative}/${entry.name}` : entry.name;
+            entries.push(path);
+            if (entries.length > 8192)
+                return false;
+            if (depth < 3 && entry.isDirectory() && !walk((0, node_path_1.join)(folder, entry.name), path, depth + 1))
+                return false;
+        }
+        return true;
+    };
+    return walk(root, '', 1) ? entries : null;
+}
+const DIRECTORY_COPIES = new Set(['cp', 'mv', 'install', 'rsync', 'scp', 'ditto', 'copy-item', 'cpi', 'copy', 'move-item', 'mi', 'move', 'robocopy', 'xcopy']);
+const ALWAYS_RECURSIVE = new Set(['mv', 'rsync', 'ditto', 'move-item', 'mi', 'move', 'robocopy', 'xcopy']);
+/**
+ * A copy or move judged by what lands in its destination folder, not only by the names it is given: `dest/<source name>` and, for a
+ * recursive copy or a move, `dest/<each path under the source>` (rsync `src/` and `cp src/.` copy the contents). A source the hook
+ * cannot know or list, copied into a folder that is or holds a protected one, is held.
+ */
+function copyKind(program, args, place, powershell) {
+    if (!DIRECTORY_COPIES.has(program))
+        return null;
+    let sources;
+    let destination;
+    const flagged = powershell ? powershellFlag(args, /^-destination$/i) : null;
+    if (flagged !== null) {
+        destination = flagged;
+        sources = [powershellFlag(args, /^-(?:path|literalpath)$/i) ?? args.find((arg) => !arg.startsWith('-')) ?? ''];
+    }
+    else if (program === 'robocopy' || program === 'xcopy') {
+        const named = args.filter((arg) => !/^\/[A-Za-z]+(?::.*)?$/.test(arg));
+        sources = named.slice(0, 1);
+        destination = named[1] ?? null;
+    }
+    else
+        ({ sources, destination } = copyOperands(args));
+    if (destination === null)
+        return null;
+    const recursive = ALWAYS_RECURSIVE.has(program) || args.some((arg) => /^-[A-Za-z]*[rRa]|^--(?:recursive|archive)$|^-recurse$|^\/[se]$/i.test(arg));
+    const destinations = expansions(destination, place.folders, place);
+    let found = null;
+    for (const target of destinations.values) {
+        const targetForms = pathForms(target, place.folders, place.budget, place.chain.links);
+        if (targetForms.unresolved)
+            return UNRESOLVED;
+        const folders = targetForms.forms.slice(1);
+        const unseen = () => (protectedParent(folders, place.budget) === false ? null : UNRESOLVED);
+        for (const source of sources) {
+            const values = expansions(source, place.folders, place);
+            if (values.unknown) {
+                found = stricter(found, unseen());
+                continue;
+            }
+            for (const value of values.values) {
+                const contents = (program === 'rsync' && /[\\/]$/.test(value)) || /[\\/]\.$/.test(value);
+                const name = baseName(value.replace(/\\/g, '/').replace(/\/+$/, ''));
+                const named = !contents && name !== '' && name !== '.' && name !== '..';
+                if (named) {
+                    const kind = pathKind(`${target}/${name}`, place.folders, place.budget, place.chain.links);
+                    if (kind === 'marrow-control')
+                        return kind;
+                    found = stricter(found, kind);
+                }
+                if (!recursive)
+                    continue;
+                const sourceForms = pathForms(value, place.folders, place.budget, place.chain.links);
+                const real = sourceForms.forms[sourceForms.forms.length - 1];
+                const entries = sourceForms.unresolved ? null : treeEntries(real, place.budget);
+                if (entries === null) {
+                    found = stricter(found, unseen());
+                    continue;
+                }
+                for (const entry of entries) {
+                    for (const folder of folders) {
+                        const kind = stricter(protectedMention(`${folder}/${entry}`), named ? protectedMention(`${folder}/${name}/${entry}`) : null);
+                        if (kind === 'marrow-control')
+                            return kind;
+                        found = stricter(found, kind);
+                    }
+                }
+            }
+        }
+    }
+    return found;
 }
 const FOLDER_CHANGES = new Set(['cd', 'pushd', 'set-location', 'sl', 'chdir', 'push-location']);
 // Shell keywords before the command they run, and programs that run the command after their own flags.
@@ -1264,6 +1389,11 @@ function segmentKind(segment, place, dialect) {
         return persistence;
     for (const target of writeTargets(lowered, args, dialect === 'powershell')) {
         const kind = take(writeTargetKind(target, here));
+        if (kind)
+            return kind;
+    }
+    {
+        const kind = take(copyKind(lowered, args, here, dialect === 'powershell'));
         if (kind)
             return kind;
     }
