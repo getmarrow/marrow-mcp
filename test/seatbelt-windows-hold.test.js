@@ -368,13 +368,18 @@ test('H-30 / H-31 A3b: program names on native Windows reach S1', () => {
   expectStop('H-31k', 'bash.exe -c "rm -rf ~/Documents"', S5, win);
 });
 
-test('H-32 A3b changes nothing on POSIX: the 3.9.105 answers stay', () => {
+test('H-32 A3b changes nothing on POSIX; fu:71b238cb reads a Windows-suffixed program as its name there too (WSL runs it)', () => {
+  // 3.9.105 passed these on POSIX. fu:71b238cb: the suffix fold is a second reading on every platform, so each now stops as
+  // the plain name does (git push -f to main: S1; npm publish: S3). Only stricter.
   for (const name of ['linux Bash', 'darwin Bash', 'linux raw']) {
-    for (const cmd of ['git.exe push --force origin main', 'C:\\Program Files\\Git\\cmd\\git.exe push -f origin main', '"C:\\tools\\git.exe" push -f origin main', 'npm.cmd publish']) {
+    for (const [cmd, category] of [['git.exe push --force origin main', 'S1'], ['"C:\\tools\\git.exe" push -f origin main', 'S1'], ['npm.cmd publish', 'S3']]) {
       const d = ctxs[name](cmd);
-      assert.equal(d.decision, 'pass', `${name} ${cmd} -> ${show(d)}`);
-      assert.equal(d.category, 'none');
+      assert.equal(d.decision, 'stop', `${name} ${cmd} -> ${show(d)}`);
+      assert.equal(d.category, category, `${name} ${cmd} -> ${show(d)}`);
     }
+    // Unquoted on POSIX the backslashes are escapes and the blank splits the word: the program is `C:Program`, not git (as 3.9.105).
+    const split = ctxs[name]('C:\\Program Files\\Git\\cmd\\git.exe push -f origin main');
+    assert.equal(split.decision, 'pass', `${name}: ${show(split)}`);
   }
 });
 
@@ -386,7 +391,8 @@ test('H-33 node.exe -e with a tree delete on native Windows is S5 interpreter_tr
     assert.equal(d.category, 'S5');
     assert.ok(d.reasons.includes('interpreter_tree_delete'), show(d));
   }
-  assert.equal(ctxs['linux Bash'](cmd).decision, 'pass'); // POSIX: the name node.exe is no interpreter there (unchanged)
+  // fu:71b238cb: on POSIX node.exe is now also read as node (WSL runs it), so the tree delete stops there too (3.9.105 passed it).
+  assert.equal(ctxs['linux Bash'](cmd).decision, 'stop');
 });
 
 test('H-34 rm -r ./build and rmdir x on POSIX bash are exactly what 3.9.105 gave', () => {

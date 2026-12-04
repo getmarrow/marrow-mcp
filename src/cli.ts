@@ -2018,7 +2018,10 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         if (runtimeGate) storeRuntimeGuidance(runtimeGate);
 
         const enqueueStartedAt = performance.now();
-        const receipt = await recordLifecycleEvent({
+        // fu:403132e4: a spool that refuses to write (a symlinked HOME or folder, a loose folder, no capacity) never costs this
+        // call its reply. The spool still writes nothing there; the reply says so in closed words, never the path or the error.
+        let spoolRefused = false;
+        const receipt: Awaited<ReturnType<typeof recordLifecycleEvent>> | { accepted: false; queued: false; state: 'unavailable'; reason: 'spool_refused' } = await recordLifecycleEvent({
           apiKey: API_KEY,
           baseUrl: BASE_URL,
           deferDelivery: true,
@@ -2045,6 +2048,9 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             success: delivered?.committed ? outcomeSuccess : highRisk ? undefined : outcomeSuccess,
             source: 'client_self_reported',
           },
+        }).catch(() => {
+          spoolRefused = true;
+          return { accepted: false as const, queued: false as const, state: 'unavailable' as const, reason: 'spool_refused' as const };
         });
         const enqueueDurationMs = Math.floor(performance.now() - enqueueStartedAt);
 
@@ -2058,6 +2064,8 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             ? 'resume_required'
             : delivered
             ? 'intent_confirmed'
+            : spoolRefused
+            ? 'not_recorded'
             : 'durably_queued',
           receipt,
           completion_state: delivered?.committed && delivered.closure === 'gate_denial'
