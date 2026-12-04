@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Hook (Cursor): the pre-action hook now has a 9 s budget (was 4 s) inside Cursor's 15 s hook timeout, so a keyed commit that needs three server calls shows Marrow's real answer instead of "did not answer in time"; a held or protected action that does not get Marrow's answer in time is still held, a routine action that cannot be held keeps the same flow as before on a slow server, and every other host keeps its budget. `MARROW_HOOK_TIMING=1` (exactly) prints one stderr line per control call with a fixed route name and milliseconds, nothing else, when the hook exits; if stderr fails (closed, full or erroring) the lines are dropped and the answer is unchanged.
+
 ## 3.9.118
 
 3.9.117 was tagged but never published: its publish run stopped on one test that raced the hook time limit. 3.9.118 carries the same package changes plus that test fix.
