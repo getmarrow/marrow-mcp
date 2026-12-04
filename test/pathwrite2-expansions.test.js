@@ -70,3 +70,12 @@ test('PW2-RESOLVE expansions: a write target from a substitution the hook cannot
 test('PW2-RESOLVE expansions: close harmless shapes and reads stay unlabelled', () => {
   for (const [name, command] of NOT_HELD) assert.equal(kindOf(bash(command)), null, name);
 });
+
+test('PW2-RESOLVE expansions: ${NAME op WORD} is evaluated from the values the chain knows', () => {
+  for (const command of ['F=.github/workflowsX; echo x > "${F%X}/a.yml"', 'echo x > "${PW2_NO_SUCH_VAR:-.github}/workflows/a.yml"', 'echo x > "${A:-${B:-.github}}/workflows/x"', 'cp a "${PW2_NO_SUCH_VAR%.js}"']) {
+    assert.notEqual(kindOf(bash(command)), null, command);
+  }
+  for (const command of ['for f in src/*.js; do mv "$f" "${f%.js}.ts"; done', 'X=src/a.js; cp a "dist/${X##*/}"', 'echo x > "${PW2_NO_SUCH_OUT:-dist/out.txt}"']) {
+    assert.equal(kindOf(bash(command)), null, command);
+  }
+});

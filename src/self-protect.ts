@@ -230,7 +230,7 @@ function pathKind(raw: string, folders: readonly string[], budget: Budget, links
  * (null: one the hook cannot know), whether it moved into a folder the hook cannot know (`cd -` before any move, `cd $UNKNOWN`), and
  * whether it moved at all (then `$OLDPWD` and `cd -` name a folder it was in).
  */
-interface ChainState { vars: Map<string, string[] | null>; lost: boolean; moved: boolean; links: Links; dotglob?: boolean; globstar?: boolean }
+interface ChainState { vars: Map<string, string[] | null>; lost: boolean; moved: boolean; links: Links; dotglob?: boolean; globstar?: boolean; expressions?: Map<string, Expression> }
 
 /**
  * The folders a relative word of a shell call may be relative to: the event's, then each folder the call moved into before it. `lost`:
@@ -251,6 +251,7 @@ const VARIABLE = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0
 function variableValues(name: string, place: ShellPlace): string[] | null {
   if (name === UNKNOWN_NAME) return null;
   if (name === TOPLEVEL_NAME) return repositoryRoots(place);
+  if (EXPRESSION_NAME.test(name)) { const expression = place.chain.expressions?.get(name); return expression ? expressionValues(expression, place) : null; }
   if (place.chain.vars.has(name)) return place.chain.vars.get(name) ?? null;
   if (name === 'PWD') return place.chain.lost || place.lost ? null : [...place.folders];
   if (name === 'OLDPWD') return place.chain.moved ? [...place.folders] : null;
@@ -276,6 +277,49 @@ function expandVariables(word: string, place: ShellPlace): { values: string[]; u
     last = (match.index ?? 0) + match[0].length;
   }
   return { values: values.map((value) => `${value}${word.slice(last)}`), unknown: false };
+}
+
+/** `${NAME<op>WORD}` (`:-`, `-`, `:=`, `:+`, `?`, `%`, `%%`, `#`, `##`, `^^`, `,,`), recorded by desugar and evaluated with the chain's values. */
+interface Expression { name: string; op: string; word: string }
+const EXPRESSION = /^([A-Za-z_][A-Za-z0-9_]*)(:?[-=+?]|%%?|##?|\^\^?|,,?)([\s\S]*)$/;
+const EXPRESSION_NAME = /^__marrow_expr_\d+__$/;
+
+/** A variable set nowhere the hook can see (not by the chain, not one the shell sets, not in the hook's own environment). */
+function unsetVariable(name: string, place: ShellPlace): boolean {
+  return !place.chain.vars.has(name) && !['PWD', 'OLDPWD', 'HOME'].includes(name) && !name.startsWith('__marrow_') && process.env[name] === undefined;
+}
+
+/** A shell pattern for `%`/`#` removal (`*` and `?` match any character, `/` too); null when invalid. */
+function removalPattern(word: string): RegExp | null {
+  const source = word.replace(/[.+^${}()|\\/]/g, '\\$&').replace(/\*/g, '[\\s\\S]*').replace(/\?/g, '[\\s\\S]').replace(/\[!/g, '[^');
+  try { return new RegExp(`^${source}$`); } catch { return null; }
+}
+
+/** The values of `${NAME<op>WORD}`; null when they depend on something the hook cannot know. */
+function expressionValues({ name, op, word }: Expression, place: ShellPlace): string[] | null {
+  const unset = unsetVariable(name, place);
+  const base = unset ? null : variableValues(name, place);
+  const words = expandVariables(word, place);
+  if (words.unknown) return null;
+  if (/^:?[-=]$/.test(op)) return unset ? words.values : base === null ? null : [...base, ...words.values];
+  if (/^:?\+$/.test(op)) return [...words.values, ''];
+  if (/^:?\?$/.test(op)) return unset ? [] : base;
+  if (base === null || base.some((value) => value.length > 1024)) return null;
+  if (op.startsWith('^')) return [...base, ...base.map((value) => value.toUpperCase())];
+  if (op.startsWith(',')) return [...base, ...base.map((value) => value.toLowerCase())];
+  const values: string[] = [];
+  for (const pattern of words.values) {
+    const regex = removalPattern(pattern);
+    if (!regex) return null;
+    for (const value of base) {
+      const cuts = Array.from({ length: value.length + 1 }, (_, index) => index);
+      const order = op === '%' || op === '##' ? cuts.reverse() : cuts;
+      const suffix = op.startsWith('%');
+      const cut = order.find((index) => regex.test(suffix ? value.slice(index) : value.slice(0, index)));
+      values.push(cut === undefined ? value : suffix ? value.slice(0, cut) : value.slice(cut));
+    }
+  }
+  return values;
 }
 
 /** `$(git rev-parse --show-toplevel)`: the repository each folder of the chain is in. */
@@ -898,7 +942,7 @@ function knownOutput(body: string): string | null {
  * operator are unknown, `<(…)`/`>(…)` are a pipe (their bodies judged), `$'…'` is decoded, subshell parentheses and brace groups are
  * command breaks, heredoc bodies (data) are dropped, and brace expansion is expanded. Null when the text does not close.
  */
-function desugar(command: string): { text: string; bodies: string[] } | 'too-long' | null {
+function desugar(command: string, expressions: Map<string, Expression>): { text: string; bodies: string[] } | 'too-long' | null {
   // Heredoc bodies are data: they go before brace expansion (the scan below drops the operator and the now empty body).
   const expanded = expandBraces(command.replace(HEREDOC_BODY, '$1$4$3'));
   if (expanded === null) return 'too-long';
@@ -956,7 +1000,13 @@ function desugar(command: string): { text: string; bodies: string[] } | 'too-lon
       const end = text.indexOf('}', index + 2);
       if (end < 0) return null;
       const inner = text.slice(index + 2, end);
-      out += /^[A-Za-z_][A-Za-z0-9_]*$/.test(inner) ? `\${${inner}}` : unknown;
+      const expression = EXPRESSION.exec(inner);
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(inner)) out += `\${${inner}}`;
+      else if (expression && !/\$[({]|`/.test(expression[3]) && expressions.size < MAX_VALUES) {
+        const name = `__marrow_expr_${expressions.size}__`;
+        expressions.set(name, { name: expression[1], op: expression[2], word: expression[3] });
+        out += `\${${name}}`;
+      } else out += unknown;
       index = end + 1;
       continue;
     }
@@ -1013,12 +1063,12 @@ function desugar(command: string): { text: string; bodies: string[] } | 'too-lon
  * the body of each substitution as a command of its own.
  */
 function unparsedKind(command: string, place: ShellPlace, dialect?: ShellDialect): SelfProtectKind | null {
-  const before: ShellPlace = { ...place, folders: [...place.folders], chain: { ...place.chain, vars: new Map(place.chain.vars), links: new Map(place.chain.links) } };
+  const before: ShellPlace = { ...place, folders: [...place.folders], chain: { ...place.chain, vars: new Map(place.chain.vars), links: new Map(place.chain.links), expressions: new Map(place.chain.expressions) } };
   const found = piecesKind(command, place);
   if (found === 'marrow-control') return found;
   // The PowerShell reading keeps the old judgement only: its escape is the backtick, and the Bash reading of the same text is rewritten.
   if (dialect === 'powershell') return found;
-  const sugar = desugar(command);
+  const sugar = desugar(command, before.chain.expressions!);
   if (!sugar) return found;
   // A text too long to rewrite and parse (padding, or expansions that multiply) cannot have its write targets judged: held.
   if (sugar === 'too-long' || place.depth >= MAX_NESTED_SHELLS) return stricter(found, UNRESOLVED);
