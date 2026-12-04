@@ -535,9 +535,11 @@ function writeTargets(program: string, args: string[], powershell: boolean): str
     });
     const operands = args.filter((arg, index) => !scripts.has(index) && !(arg.startsWith('-') && arg.length > 1));
     targets.push(...(scripted ? operands : operands.slice(1)));
-  } else if (program === 'git' && GIT_WRITES.has(named[0])) {
-    const dashes = args.indexOf('--');
-    targets.push(...(named[0] === 'checkout' ? (dashes >= 0 ? args.slice(dashes + 1) : []) : named[0] === 'mv' ? named.slice(-1) : named.slice(1)));
+  } else if (program === 'git') {
+    const own = gitArgs(args);
+    const words = own.filter((arg) => !arg.startsWith('-'));
+    const dashes = own.indexOf('--');
+    if (GIT_WRITES.has(words[0])) targets.push(...(words[0] === 'checkout' ? (dashes >= 0 ? own.slice(dashes + 1) : []) : words[0] === 'mv' ? words.slice(-1) : words.slice(1)));
   }
   return targets;
 }
@@ -742,6 +744,13 @@ function copyKind(program: string, args: string[], place: ShellPlace, powershell
     }
   }
   return found;
+}
+
+/** git's own options before its command (`git -C DIR -c k=v apply …`) skipped: the command's words. */
+function gitArgs(args: string[]): string[] {
+  let at = 0;
+  while (at < args.length && args[at].startsWith('-')) at += /^(?:-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/.test(args[at]) ? 2 : 1;
+  return args.slice(at);
 }
 
 const FOLDER_CHANGES = new Set(['cd', 'pushd', 'set-location', 'sl', 'chdir', 'push-location']);
