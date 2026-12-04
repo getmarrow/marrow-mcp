@@ -78,8 +78,13 @@ async function runMcp(home, double, calls, timeoutMs = 12_000) {
   await done;
   const ms = Date.now() - started;
   child.stdin.end();
+  // Wait for the server to exit before its fixture home is removed: a writable spool may still be written as it stops.
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
+  const closed = exited() ? Promise.resolve() : new Promise((resolve) => child.once('close', resolve));
   child.kill();
-  rmSync(dir, { recursive: true, force: true });
+  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  if (!exited()) child.kill('SIGKILL');
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   return { replies, stderr, ms, ids };
 }
 
@@ -116,7 +121,7 @@ test('fu:403132e4 under a symlinked HOME every tools/call is answered, and the s
     assert.equal(existsSync(join(real, '.marrow', 'spool')) && readdirSync(join(real, '.marrow', 'spool')).length > 0, false, 'the spool still writes nothing');
   } finally {
     await double.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -132,6 +137,6 @@ test('fu:403132e4 control: under a real HOME the same calls are answered as befo
     assert.equal(body.receipt.queued, true, 'a writable spool queues as before');
   } finally {
     await double.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -348,6 +348,10 @@ function withStateLockWindows<T>(home: string | undefined, callback: () => T): T
         if ((gone as NodeJS.ErrnoException).code === 'ENOENT') continue;
         return unsafe();
       }
+      // The holder unlinked the lock while we read it: Linux reports 0 links for a plain file in the middle of its unlink.
+      // Nothing is left at the path, so this is the ENOENT case above: the next bounded attempt. A hard link (2 or more),
+      // a link or a folder at the path stays unsafe, whatever its link count.
+      if (stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 0n) continue;
       if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) return unsafe();
       if (Date.now() - Number(stat.mtimeMs) > 30_000) {
         unlinkSync(lock);

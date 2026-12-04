@@ -205,36 +205,64 @@ test('T3: timing on does not change the hook answer or the server calls: stdout 
 });
 
 // ---------------------------------------------------------------- C1R1: a stderr fault drops the timing lines, never the answer
-// Each row runs the same hook twice under the same stderr fault, MARROW_HOOK_TIMING unset and =1, and needs equal stdout
-// bytes, exit status and (timing-on) stderr, no timing text on stdout, and timing on at most 100 ms later to the last
-// stdout byte and to exit. Only a time miss is measured again (load), at most three times.
+// Each row runs the same hook under the same stderr fault with MARROW_HOOK_TIMING unset and =1, in rounds: one timing-off
+// and one timing-on run start together in each round (which one is spawned first alternates), so both meet the same load.
+// EVERY round needs equal stdout bytes, exit status and (timing-on) stderr, and no timing text on stdout. Time is read on
+// each child's own monotonic clock (support/hook-stderr-faults.cjs HSF_CLOCK: ms from process start to its last stdout
+// write and to the end of its 'exit' event, after the timing line is written), not this process's, so the spawn and this
+// process's event loop under load are not in the number. Where Linux reports it, each time is also read less the main
+// thread's run-queue wait (time ready to run but given no CPU): work and any blocking wait (a synchronous sleep, a
+// blocked write) count on both clocks; waiting for a CPU that load took counts on the wall clock only. A round is late
+// when timing on is more than 100 ms later to the last stdout byte or to exit on the wall clock AND (where reported) on
+// the run clock, or a clock is missing. The row needs most of 5 rounds on time and stops once 3 agree: the median round
+// meets the bound, and a timing path that adds real delay is late in every round.
 const VERIFY_HANG = { command: FORCE, delays: { verify: 60_000 } };
 const ROUTINE = { command: COMMIT };
-const sayF = (r) => `${r.host}/${r.fault}/${r.timing ? 'on' : 'off'} status=${r.status} signal=${r.signal} last=${r.lastOutMs} exit=${r.exitMs} out=${JSON.stringify(r.out.slice(0, 120))}`;
+const TIME_BOUND_MS = 100;
+const TIME_ROUNDS = 5;
+const ms = (value) => (typeof value === 'number' ? Math.round(value) : value);
+const sayF = (r) => `${r.host}/${r.fault}/${r.timing ? 'on' : 'off'} status=${r.status} signal=${r.signal} last=${r.lastOutMs} exit=${r.exitMs} clock=${ms(r.childLastOutMs)}/${ms(r.childExitMs)} run=${ms(r.childLastOutRunMs)}/${ms(r.childExitRunMs)} out=${JSON.stringify(r.out.slice(0, 120))}`;
 
-function pairDiff(off, on) {
+function answerDiff(off, on) {
   if (on.out !== off.out) return 'stdout differs';
   if (on.status !== off.status || on.signal !== off.signal) return 'exit differs';
   if (on.out.includes('marrow-hook-timing')) return 'timing text on stdout';
   // Where stderr stays readable, it holds what timing off holds plus whole timing lines at most: no uncaught error text.
   if (['throw', 'async-error'].includes(on.fault) && on.err.replace(/^marrow-hook-timing route=\w+ ms=\d+\n/gm, '') !== off.err) return 'stderr differs';
   if ((off.lastOutMs === null) !== (on.lastOutMs === null)) return 'stdout presence differs';
-  if (on.lastOutMs !== null && on.lastOutMs > off.lastOutMs + 100) return 'time: last stdout byte';
-  if (on.exitMs > off.exitMs + 100) return 'time: exit';
+  return '';
+}
+
+function lateBy(off, on) {
+  if (typeof off.childExitMs !== 'number' || typeof on.childExitMs !== 'number') return 'time: no child clock';
+  if ((off.childLastOutMs === null) !== (on.childLastOutMs === null)) return 'time: stdout write presence differs';
+  const later = (a, b) => typeof a === 'number' && typeof b === 'number' && b > a + TIME_BOUND_MS;
+  const runKnown = (key) => typeof off[key] === 'number' && typeof on[key] === 'number';
+  const late = (wall, run) => later(off[wall], on[wall]) && (!runKnown(run) || later(off[run], on[run]));
+  if (late('childLastOutMs', 'childLastOutRunMs')) return 'time: last stdout byte';
+  if (late('childExitMs', 'childExitRunMs')) return 'time: exit';
   return '';
 }
 
 async function faultPair(base, fault, arm = '') {
-  let why = '';
-  let pair;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const [off, on] = await Promise.all([false, true].map((timing) => runFaulted({ root: ROOT, ...base, fault, arm, timing })));
-    pair = { off, on };
-    why = pairDiff(off, on);
-    if (!why || !why.startsWith('time')) break;
+  const need = Math.ceil(TIME_ROUNDS / 2);
+  const rounds = [];
+  let onTime = 0;
+  let late = 0;
+  while (onTime < need && late < need) {
+    const order = rounds.length % 2 === 0 ? [false, true] : [true, false];
+    const runs = await Promise.all(order.map((timing) => runFaulted({ root: ROOT, ...base, fault, arm, timing })));
+    const off = runs.find((r) => !r.timing);
+    const on = runs.find((r) => r.timing);
+    const why = answerDiff(off, on);
+    assert.equal(why, '', `${why}: ${sayF(off)} | ${sayF(on)}`);
+    const miss = lateBy(off, on);
+    rounds.push({ off, on, miss });
+    if (miss) late += 1; else onTime += 1;
   }
-  assert.equal(why, '', `${why}: ${sayF(pair.off)} | ${sayF(pair.on)}`);
-  return pair;
+  assert.ok(onTime >= need, `timing on late in ${late} of ${rounds.length} rounds: ${rounds.map((r) => `${r.miss || 'on time'}: ${sayF(r.off)} | ${sayF(r.on)}`).join(' || ')}`);
+  const { off, on } = rounds[rounds.length - 1];
+  return { off, on };
 }
 
 /** Every fault for one host and row: the four short faults side by side, then the full pipe alone. */
