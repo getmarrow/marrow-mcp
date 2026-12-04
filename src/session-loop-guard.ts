@@ -42,6 +42,11 @@ type LoopEntry = {
   attempts: number;
   updated_at: number;
   receipt: string;
+  /**
+   * Set on an entry keyed by the full-value fingerprint: the first 16 hex of the cut fingerprint of the same call (short, so
+   * the state keeps as many entries; a shared prefix only puts more entries in a cut form's group, the stricter side).
+   */
+  cut?: string;
 };
 
 type SessionState = {
@@ -114,6 +119,140 @@ function keyedHash(secret: string, value: unknown): string {
   return createHmac('sha256', Buffer.from(secret, 'base64url'))
     .update(JSON.stringify(canonical(value)))
     .digest('hex');
+}
+
+type DigestLimits = { maxBytes: number; maxNodes: number; maxDepth: number; maxMs: number };
+
+/**
+ * Bounds of the full-value fingerprint. The hook reads at most 4 MiB of input, so a real call stays far inside them. A bound
+ * reached, any error, or a digest that took longer than maxMs gives no full fingerprint: the call is then judged on its cut
+ * form with the answer the cut fingerprint gave, or a stricter one, and never passed for it.
+ */
+export const LOOP_GUARD_DIGEST_LIMITS: Readonly<DigestLimits> = Object.freeze({
+  maxBytes: 128 * 1024 * 1024,
+  maxNodes: 1_000_000,
+  maxDepth: 256,
+  maxMs: 250,
+});
+
+let digestLimits: Readonly<DigestLimits> = LOOP_GUARD_DIGEST_LIMITS;
+
+/** Tests only: run with other digest bounds (a negative maxMs makes every digest overrun). */
+export function withLoopGuardDigestLimits<T>(limits: Partial<DigestLimits>, run: () => T): T {
+  const previous = digestLimits;
+  digestLimits = Object.freeze({ ...previous, ...limits });
+  try {
+    return run();
+  } finally {
+    digestLimits = previous;
+  }
+}
+
+class DigestBoundReached extends Error {}
+
+const DIGEST_BUFFER_BYTES = 64 * 1024;
+/** UTF-16 code units per update of a long string: 1 MiB of input. */
+const DIGEST_STRING_CHUNK = 512 * 1024;
+
+/**
+ * HMAC over every code unit of the value, streamed, or null at a bound. The encoding is one-to-one: every value starts with
+ * a type tag, strings and keys carry their length and are fed as UTF-16LE code units (a NUL, a lone surrogate and every other
+ * unit stay apart), arrays and objects carry their count, and object keys are sorted. The first byte is 0xff, which never
+ * starts the JSON text the cut fingerprints hash, so a full fingerprint never equals a cut one.
+ */
+export function loopGuardFullDigest(secret: string, value: unknown): string | null {
+  const limits = digestLimits;
+  const started = Date.now();
+  try {
+    const hmac = createHmac('sha256', Buffer.from(secret, 'base64url'));
+    const buffer = Buffer.allocUnsafe(DIGEST_BUFFER_BYTES);
+    let used = 0;
+    let fed = 0;
+    let nodes = 0;
+    const check = (): void => {
+      if (fed > limits.maxBytes || nodes > limits.maxNodes || Date.now() - started > limits.maxMs) throw new DigestBoundReached();
+    };
+    const flush = (): void => {
+      if (used > 0) hmac.update(buffer.subarray(0, used));
+      used = 0;
+      check();
+    };
+    const reserve = (bytes: number): void => {
+      fed += bytes;
+      if (used + bytes > buffer.length) flush();
+    };
+    const tag = (byte: number): void => {
+      reserve(1);
+      buffer[used++] = byte;
+    };
+    const size = (count: number): void => {
+      reserve(8);
+      buffer.writeDoubleBE(count, used);
+      used += 8;
+    };
+    const text = (value: string): void => {
+      size(value.length);
+      if (value.length * 2 <= buffer.length) {
+        reserve(value.length * 2);
+        used += buffer.write(value, used, 'utf16le');
+        return;
+      }
+      flush();
+      for (let at = 0; at < value.length; at += DIGEST_STRING_CHUNK) {
+        const part = value.slice(at, at + DIGEST_STRING_CHUNK);
+        fed += part.length * 2;
+        check();
+        hmac.update(part, 'utf16le');
+      }
+      check();
+    };
+    const walk = (node: unknown, depth: number): void => {
+      nodes += 1;
+      if (depth > limits.maxDepth) throw new DigestBoundReached();
+      if ((nodes & 0xfff) === 0) check();
+      if (node === null) return tag(0x4e);
+      if (node === undefined) return tag(0x55);
+      if (node === true) return tag(0x54);
+      if (node === false) return tag(0x46);
+      if (typeof node === 'number') {
+        tag(0x44);
+        return text(String(node));
+      }
+      if (typeof node === 'string') {
+        tag(0x53);
+        return text(node);
+      }
+      if (Array.isArray(node)) {
+        if (nodes + node.length > limits.maxNodes) throw new DigestBoundReached();
+        tag(0x41);
+        size(node.length);
+        for (let index = 0; index < node.length; index += 1) walk(node[index], depth + 1);
+        return;
+      }
+      if (typeof node === 'object') {
+        const source = node as Record<string, unknown>;
+        const keys = Object.keys(source);
+        if (nodes + keys.length > limits.maxNodes) throw new DigestBoundReached();
+        keys.sort();
+        tag(0x4f);
+        size(keys.length);
+        for (const key of keys) {
+          text(key);
+          walk(source[key], depth + 1);
+        }
+        return;
+      }
+      tag(0x58);
+      text(typeof node);
+      text(String(node));
+    };
+    tag(0xff);
+    walk(value, 0);
+    flush();
+    return hmac.digest('hex');
+  } catch {
+    return null;
+  }
 }
 
 function paths(home = homedir()): { marrow: string; directory: string; target: string } {
@@ -318,7 +457,8 @@ function validEntry(value: unknown): value is LoopEntry {
     && Number.isSafeInteger(entry.unchanged_count) && entry.unchanged_count >= 0 && entry.unchanged_count <= 1_000_000
     && Number.isSafeInteger(entry.attempts) && entry.attempts >= 0 && entry.attempts <= 1_000_000
     && Number.isSafeInteger(entry.updated_at) && entry.updated_at > 0
-    && /^lgr_[a-f0-9]{24}$/.test(entry.receipt);
+    && /^lgr_[a-f0-9]{24}$/.test(entry.receipt)
+    && (entry.cut === undefined || (typeof entry.cut === 'string' && /^[a-f0-9]{16}$/.test(entry.cut)));
 }
 
 function validateState(value: unknown): GuardState {
@@ -495,6 +635,60 @@ function operationIdentity(state: GuardState, session: SessionState, operation: 
   ]);
 }
 
+/** The same fields as operationIdentity with every byte of the tool input, or null when the bounded digest gave none. */
+function fullOperationIdentity(state: GuardState, session: SessionState, operation: LoopGuardOperation): string | null {
+  return loopGuardFullDigest(state.secret, [
+    'operation-full-v1',
+    operation.harness,
+    operation.agentId || 'credential-agent',
+    normalizeHookToolName(operation.toolName) || 'tool',
+    operation.toolInput ?? null,
+    session.work_epoch,
+    session.instruction_epoch,
+  ]);
+}
+
+function refusedEntry(entry: LoopEntry | undefined): LoopEntry | null {
+  if (!entry || !entry.outcome) return null;
+  const threshold = entry.kind === 'poll' || entry.outcome === 'failure' ? 2 : 1;
+  return entry.unchanged_count >= threshold ? entry : null;
+}
+
+const cutMark = (cut: string): string => cut.slice(0, 16);
+
+/** The entry keyed by the cut fingerprint itself, and every full-value entry of a call with that cut form. */
+function sameCutEntries(session: SessionState, cut: string): LoopEntry[] {
+  const mark = cutMark(cut);
+  return Object.keys(session.entries).sort(byKey)
+    .filter((key) => key === cut || session.entries[key].cut === mark)
+    .map((key) => session.entries[key]);
+}
+
+/**
+ * The cut fingerprint kept one entry for every call of a cut form. Its run of equal outcomes is never longer than the sum of
+ * the runs of the split entries that end on the same outcome and result, and its kind is one of theirs, so this refuses
+ * whenever that one entry would have, and sometimes more often.
+ */
+function cutFormRefusal(entries: LoopEntry[]): LoopEntry | null {
+  const anyNotPoll = entries.some((entry) => entry.kind !== 'poll');
+  const runs = new Map<string, { count: number; newest: LoopEntry }>();
+  for (const entry of entries) {
+    if (!entry.outcome) continue;
+    const value = `${entry.outcome}:${entry.result_hash ?? ''}`;
+    const run = runs.get(value);
+    if (!run) runs.set(value, { count: entry.unchanged_count, newest: entry });
+    else {
+      run.count += entry.unchanged_count;
+      if (entry.updated_at >= run.newest.updated_at) run.newest = entry;
+    }
+  }
+  for (const run of runs.values()) {
+    const threshold = run.newest.outcome === 'success' && anyNotPoll ? 1 : 2;
+    if (run.count >= threshold) return run.newest;
+  }
+  return null;
+}
+
 const SAFE_TOOL_LABEL = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** The tool name only, never its input. Anything that is not a plain name reads as "call". */
@@ -514,14 +708,20 @@ export function consultSessionLoopGuard(operation: LoopGuardOperation, options: 
     const now = options.now ?? Date.now();
     const loaded = readState(options.home);
     const session = getSession(loaded.state, operation, now);
-    const fingerprint = operationIdentity(loaded.state, session, operation);
+    const full = fullOperationIdentity(loaded.state, session, operation);
+    const cut = operationIdentity(loaded.state, session, operation);
+    const fingerprint = full ?? cut;
     const kind = operationKind(operation);
+    // A fully hashed call is judged on its own entry while every call of its cut form was fully hashed. Once one was not (a
+    // bound, an error, an overrun, or state written before full hashing), every call of that form gets the cut answer or a
+    // stricter one.
+    const opaque = Object.prototype.hasOwnProperty.call(session.entries, cut);
+    const refusal = full && !opaque ? refusedEntry(session.entries[full]) : cutFormRefusal(sameCutEntries(session, cut));
+    if (refusal) {
+      return { allow: false, receipt: refusal.receipt, reason: denial(refusal, operation.toolName), fingerprint };
+    }
     const existing = session.entries[fingerprint];
     if (existing) {
-      const threshold = existing.kind === 'poll' || existing.outcome === 'failure' ? 2 : 1;
-      if (existing.outcome && existing.unchanged_count >= threshold) {
-        return { allow: false, receipt: existing.receipt, reason: denial(existing, operation.toolName), fingerprint };
-      }
       existing.attempts += 1;
       existing.updated_at = now;
     } else {
@@ -535,6 +735,7 @@ export function consultSessionLoopGuard(operation: LoopGuardOperation, options: 
         attempts: 1,
         updated_at: now,
         receipt,
+        ...(full ? { cut: cutMark(cut) } : {}),
       };
     }
     session.updated_at = now;
@@ -559,12 +760,31 @@ export function recordSessionLoopOutcome(
     const invocationKey = operation.invocationId
       ? keyedHash(loaded.state.secret, ['invocation', operation.invocationId])
       : null;
-    const fingerprint = invocationKey && session.invocations[invocationKey]
-      ? session.invocations[invocationKey]
-      : operationIdentity(loaded.state, session, operation);
+    const mapped = invocationKey && session.invocations[invocationKey] ? session.invocations[invocationKey] : null;
+    let fingerprint = mapped;
+    if (!fingerprint) {
+      const full = fullOperationIdentity(loaded.state, session, operation);
+      const cut = operationIdentity(loaded.state, session, operation);
+      fingerprint = full && session.entries[full] ? full : cut;
+      // No full fingerprint now, a fully hashed entry of this cut form exists, and no invocation says which: keep the
+      // outcome on the cut form, which from then on gets the cut answer or a stricter one, rather than lose it.
+      if (!full && !session.entries[cut] && sameCutEntries(session, cut).length > 0) {
+        session.entries[cut] = {
+          fingerprint: cut,
+          kind: operationKind(operation),
+          outcome: null,
+          result_hash: null,
+          unchanged_count: 0,
+          attempts: 1,
+          updated_at: now,
+          receipt: `lgr_${keyedHash(loaded.state.secret, ['receipt', cut]).slice(0, 24)}`,
+        };
+      }
+    }
     const entry = session.entries[fingerprint];
     if (!entry) return;
     const outcome: LoopOutcome = success ? 'success' : 'failure';
+    // The result keeps the cut form: results that differ only past it read as unchanged, the stricter side.
     const resultHash = keyedHash(loaded.state.secret, ['result', canonical(result ?? null)]);
     entry.unchanged_count = entry.outcome === outcome && entry.result_hash === resultHash
       ? entry.unchanged_count + 1
