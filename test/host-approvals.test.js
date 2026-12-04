@@ -97,7 +97,8 @@ function noProofRuntime(receipt = 'gate-held') {
   return runtime;
 }
 
-function harness() {
+// realClock: the test is about the hook's own time limit (its budget), so the suite's clock preload is not applied to this harness's hooks.
+function harness({ realClock = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'marrow-host-approvals-'));
   const home = join(dir, 'home');
   const mockDir = join(dir, 'mock');
@@ -120,7 +121,7 @@ function harness() {
       env: {
         PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://api.example.test',
         MARROW_AGENT_ID: 'agent-one', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false',
-        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...env,
+        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...(realClock ? { MARROW_TEST_REAL_HOOK_CLOCK: '1' } : {}), ...env,
       },
       encoding: 'utf8',
       timeout: 30_000,
@@ -139,7 +140,7 @@ function harness() {
       env: {
         PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://api.example.test',
         MARROW_AGENT_ID: 'agent-one', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false',
-        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...env,
+        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...(realClock ? { MARROW_TEST_REAL_HOOK_CLOCK: '1' } : {}), ...env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -988,7 +989,7 @@ test('lifecycle records are per attempt: a retried action never reuses an event 
 
 test('L-1: Codex answers inside its hook budget when Marrow is slow (an owner-protected action stays held, others keep the outage policy)', async () => {
   const codex = { MARROW_TEST_HOST_PROCESS: '/usr/local/bin/codex exec deploy' };
-  const h = harness();
+  const h = harness({ realClock: true });
   try {
     h.setConfig({ runtime: verifiedRuntime(), status: { 'gate-held': 'pending' } });
     h.run('codex-pre-action-hook', fixture('codex-pre-tool-use.json'), codex);
@@ -1165,7 +1166,7 @@ test('HIGH-N1: when Marrow is slow, a held action on Codex, Cursor, Grok and Gem
       ['grok', 'grok-pre-action-hook', fixture('grok-pre-tool-use.json'), {}, null],
       ['gemini', 'gemini-pre-action-hook', fixture('gemini-before-tool.json'), {}, null],
     ]) {
-      const h = harness();
+      const h = harness({ realClock: true });
       try {
         h.setConfig({ runtime: hostRuntime(), status: { 'gate-held': 'pending' } });
         if (session) h.run('cursor-session-hook', fixture(session));
@@ -1945,7 +1946,7 @@ test('LOW-R5-2: Codex config forms: dotted -c profile keys, [profiles] tables, i
 test('MEDIUM-R5-1: a held action with a 32 KB command on Codex is denied within its budget, whether Marrow answers or never does', async () => {
   const big = `wrangler deploy --env production --var ${'a='.repeat(16_384)}`;
   for (const delay of [0, 8_000]) {
-    const h = harness();
+    const h = harness({ realClock: true });
     try {
       h.setConfig({ runtime: hostRuntime(), status: { 'gate-held': 'pending' }, runtimeDelayMs: delay });
       const out = await h.runAsync('codex-pre-action-hook', { ...fixture('codex-pre-tool-use.json'), tool_input: { command: big } }, codexExec);
