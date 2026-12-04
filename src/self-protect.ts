@@ -544,6 +544,22 @@ function writeTargets(program: string, args: string[], powershell: boolean): str
   return targets;
 }
 
+/** Programs that write into the file they are given in place (its inode), so a hard link to it is written as well. */
+const IN_PLACE = new Set(['tee', 'truncate', 'shred', 'sponge', 'chmod', 'chown', 'chgrp', 'chattr', 'cp', 'dd', 'set-content', 'add-content', 'out-file',
+  'tee-object', 'sc', 'ac', 'copy-item', 'cpi', 'copy']);
+
+/**
+ * A write into an existing file that has more than one name (a hard link, link count > 1): the other names are files the hook cannot
+ * see from this path (one may be ~/.bashrc), so the target is unresolved (held). Folders always have several links and are not judged.
+ */
+function sharedInodeKind(word: string, folders: readonly string[], budget: Budget, links?: Links): SelfProtectKind | null {
+  for (const form of pathForms(word, folders, budget, links).forms.slice(1)) {
+    if (!spend(budget)) return UNRESOLVED;
+    try { const stats = lstatSync(realpathSync(form)); if (stats.isFile() && stats.nlink > 1) return UNRESOLVED; } catch { /* not there yet */ }
+  }
+  return null;
+}
+
 /** The operands of a copy or link program (`-t DIR` names the destination folder), split into sources and the destination. */
 function copyOperands(args: string[]): { sources: string[]; destination: string | null; folder: boolean } {
   const operands: string[] = [];
@@ -1338,7 +1354,7 @@ function segmentKind(segment: ShellSegment, place: ShellPlace, dialect?: ShellDi
   const here: ShellPlace = flagged.length ? { ...place, folders: [...place.folders, ...moved.folders], lost: place.lost || moved.lost } : place;
   recordLinks(lowered, args, here);
   for (const output of segment.outputs) {
-    const kind = take(wordKind(output, here)) ?? take(writeTargetKind(output, here));
+    const kind = take(wordKind(output, here)) ?? take(writeTargetKind(output, here)) ?? take(sharedInodeKind(output, here.folders, here.budget, here.chain.links));
     if (kind) return kind;
   }
   if (program === 'crontab' && crontabWrites(args)) { const kind = take('persistence'); if (kind) return kind; }
@@ -1374,7 +1390,10 @@ function segmentKind(segment: ShellSegment, place: ShellPlace, dialect?: ShellDi
     }
   }
   if (reading) return persistence;
-  for (const target of writeTargets(lowered, args, dialect === 'powershell')) { const kind = take(writeTargetKind(target, here)); if (kind) return kind; }
+  for (const target of writeTargets(lowered, args, dialect === 'powershell')) {
+    const kind = take(writeTargetKind(target, here)) ?? (IN_PLACE.has(lowered) ? take(sharedInodeKind(target, here.folders, here.budget, here.chain.links)) : null);
+    if (kind) return kind;
+  }
   { const kind = take(copyKind(lowered, args, here, dialect === 'powershell')); if (kind) return kind; }
   { const kind = take(archiveKind(lowered, args, segment, here)); if (kind) return kind; }
   if (program === 'find' && !args.some((arg) => FIND_WRITES.test(arg))) return persistence;
@@ -1419,7 +1438,7 @@ function resolveSelfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProte
   }
   let found: SelfProtectKind | null = null;
   for (const target of toolTargetPaths(event)) {
-    found = stricter(found, pathKind(target, [folder], budget));
+    found = stricter(found, stricter(pathKind(target, [folder], budget), sharedInodeKind(target, [folder], budget)));
     if (found === 'marrow-control') return found;
   }
   return found;
