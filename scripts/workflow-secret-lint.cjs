@@ -34,7 +34,36 @@ const DUMPS = [
   /\beval\b/, /\$\{!/, /\bprintenv\b/, /(?:^|[\s;&|(])env(?:\s|$)/, /\bexport\s+-p\b/, /\bdeclare\s+-[A-Za-z]*p/, /\bcompgen\b/,
   /\/proc\//, /\benviron\b/i, /\bgetenv\b/i, /\bENV\b/, /\bprocess\.env\b/, /\bawk\b/, /\btrap\b/,
   /(?:^|[\s;&|(])(?:node|nodejs|deno|bun)\s+(?:-[A-Za-z]*[ep]\b|--eval|--print)/, /(?:^|[\s;&|(])(?:python[0-9.]*|ruby|php)\s+-[A-Za-z]*[cer]\b/, /(?:^|[\s;&|(])perl\s+-[A-Za-z]*e/, /\bsource\b/, /(?:^|[\s;&|(])\.\s+\S/,
+  // fu:0911b131: forms that print the environment or trace the step without the words above.
+  /(?:^|[\s;&|(`'"/])env(?=$|[\s;&|()<>`'"])/, // env|sort, env>f, (env), $(env), `env`, "env", /usr/bin/env
+  /(?:^|[\s;&|(`'"])(?:set|export|declare|typeset|readonly|local)(?=[ \t]*(?:$|\n|[;&|)<>`'"]))/, // a bare listing builtin
+  /\b(?:declare|typeset)\s+-[A-Za-z]*[px]/, // declare -x, typeset -p, typeset -x
+  /\b(?:ba|da|z|k|mk|pdk|c|tc|y)?sh\s+(?:-[A-Za-z]*[xv]|--verbose|--xtrace|[-+]o\s*(?:xtrace|verbose))/, // ksh -x, bash -o xtrace, bash --verbose
+  /\bSHELLOPTS\b/, // SHELLOPTS=xtrace bash x.sh
+  /\b[gmn]awk\b/, // gawk, mawk, nawk
+  /(?:^|[\s;&|(])perl\s+-[A-Za-z]*E/, // perl -E
+  /(?:^|[\s;&|(])(?:node|nodejs|deno|bun)(?:\s+--?[A-Za-z][\w-]*(?:=\S*)?)*\s+(?:-[A-Za-z]*[ep]\b|--eval\b|--print\b)/, // options before -e
+  /(?:^|[\s;&|(])(?:deno|bun)\s+eval\b/, // deno eval, bun eval
+  /(?:^|[\s;&|(])(?:python[0-9.]*|ruby|perl|php|node|nodejs|lua|Rscript)\b[^\n]*?(?:<<|\s-(?=\s|$))/, // a program read from stdin or a here-doc
+  /\bjq\b[^\n]*(?:^|[^A-Za-z0-9_$.])env\b/, // jq's env builtin
+  /(?:^|[\s;&|(])ps\s+[A-Za-z]*e[A-Za-z]*(?=\s|$)/, // ps e, ps eww, ps axe: each process's environment
+  /\b(?:strace|ltrace)\b/, // a tracer prints the environment of what it runs
+  /\benv:(?=$|[\s\\/*;|)'"])/i, // PowerShell's env: drive (Get-ChildItem env:)
+  /GetEnvironmentVariables/i, /\bshow-environment\b/,
 ];
+// fu:5981fccd: the job guard of a workflow that binds secrets.* is one of these texts exactly (spaces folded, an optional ${{ }}
+// wrapper removed): a master dispatch, optionally or the mcp-registry-v* tag push. Anything added (`|| true`, a negation, any
+// other tag or event) is not a master-only guard.
+const GUARDS = new Set([
+  "github.ref == 'refs/heads/master'",
+  "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'",
+  "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/mcp-registry-v'))",
+]);
+const guardText = (text) => {
+  const folded = text.replace(/\s+/g, ' ').trim();
+  const bare = /^\$\{\{(.*)\}\}$/.exec(folded);
+  return (bare ? bare[1] : folded).trim().replace(/\( /g, '(').replace(/ \)/g, ')');
+};
 
 const indentOf = (s) => /^ */.exec(s)[0].length;
 const unquote = (v) => (/^'[^']*'$|^"[^"]*"$/.test(v) ? v.slice(1, -1) : v);
@@ -131,6 +160,9 @@ function lintWorkflow(text) {
     bindingLines.add(e.line);
     if (SECRETS_CTX.test(e.value)) secretsClass = true;
   }
+  // fu:0d6dc581: a job that passes secrets on to a called workflow (secrets: inherit or a secrets: map) puts the workflow under R5
+  // too, so its triggers, permissions and guard are checked and the hand-off itself is reported.
+  if (entries.some((e) => e.key === 'secrets' && e.path[0] === 'jobs' && e.path.length === 3)) secretsClass = true;
   const allNames = new Set([...bound.values()].flat().map((b) => b.name));
 
   // R1: every secret expression, found in the raw text so comments and block text are covered too.
@@ -169,6 +201,13 @@ function lintWorkflow(text) {
   // R4: pins.
   for (const e of entries) {
     if (e.key === 'uses' && !USES_OK.test(unquote(e.value))) add(e.line, 'R4 uses is not a full commit SHA');
+    // fu:d89d22a4: a uses inside a flow collection (`- { name: x, uses: a/b@v1 }`, `steps: [{ uses: ... }]`) is read too; a uses
+    // word whose value cannot be read is a finding (fail closed).
+    if (/^[{[]/.test(e.value) && /(?:^|[^A-Za-z0-9_-])['"]?uses['"]?\s*:/.test(e.value)) {
+      const found = [...e.value.matchAll(/(?:^|[{,\s[])['"]?uses['"]?\s*:\s*(?:'([^']*)'|"([^"]*)"|([^,}\]\s]+))/g)];
+      const words = (e.value.match(/(?:^|[^A-Za-z0-9_-])['"]?uses['"]?\s*:/g) || []).length;
+      if (found.length !== words || found.some((m) => !USES_OK.test(m[1] ?? m[2] ?? m[3]))) add(e.line, 'R4 uses is not a full commit SHA');
+    }
   }
 
   // R5: a workflow that binds secrets.* may only run from a tag push or a master dispatch.
@@ -202,7 +241,7 @@ function lintWorkflow(text) {
       if (!own('environment') || own('environment').value === '') add(shapes.get(step), `R5 job ${job} has no environment`);
       if (!own('timeout-minutes')) add(shapes.get(step), `R5 job ${job} has no timeout`);
       const cond = own('if');
-      if (!cond || !/github\.ref\s*==\s*'refs\/heads\/master'/.test(blockText(cond))) add(shapes.get(step), `R5 job ${job} has no master-only if`);
+      if (!cond || !GUARDS.has(guardText(blockText(cond)))) add(shapes.get(step), `R5 job ${job} has no master-only if`);
     }
     for (const e of entries) {
       if (e.key === 'run' && blockText(e).includes('${{')) add(e.line, 'R5 expression in run text (use an env entry)');
