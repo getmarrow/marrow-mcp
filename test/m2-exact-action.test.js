@@ -251,6 +251,20 @@ test('D3b: an exact pass cut by the clock keys the raw input: nothing the whole 
   }
 });
 
+test('D3c: a dummy secret in a command the clock cuts is in no part of the cut action, in the first pass or the exact pass', () => {
+  for (const [label, make, gen] of CUT_ROWS) {
+    const secret = gen();
+    const rows = cutClasses(make(secret, 'production'));
+    assert.deepEqual([...new Set(rows.map((row) => row.letter))], ['P', 'R', 'W'], `${label}: both cut classes were reached`);
+    for (const { reads, action, letter } of rows) {
+      const visible = JSON.stringify(action);
+      assert.equal(visible.includes(secret), false, `${label} / ${reads} (${letter}): the secret is in no part of the action`);
+      for (let k = 0; k + 8 <= secret.length; k += 1) assert.equal(visible.includes(secret.slice(k, k + 8)), false, `${label} / ${reads} (${letter}): no 8-character slice of the secret`);
+      assert.match(action.tool_input.exact_hmac, /^[0-9a-f]{32}$/, `${label} / ${reads} (${letter}): the cut action is keyed, never bare`);
+    }
+  }
+});
+
 test('D4: differences after a redacted span still differ (URL query, form, header, env, JSON, flag, heredoc, MCP, write)', () => {
   const s = dummySecret();
   const rows = [
