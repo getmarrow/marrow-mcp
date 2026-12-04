@@ -16,6 +16,13 @@ export declare function normalizeHookToolName(value: unknown): string;
 /** An MCP tool in any host form, including Codex's `functions.` namespace (repeated or padded). */
 export declare function isMcpHookTool(value: unknown): boolean;
 export declare function isProtectedShellMutation(command: string): boolean;
+/**
+ * The command an argument vector runs (Codex may send `command: ["bash", "-lc", "<command>"]`), or null for anything that
+ * is not a non-empty list of strings. `sh -c TEXT` (any of sh, bash, zsh, dash, ksh, by any path, with -c last in its
+ * option word) is TEXT; any other vector runs without a shell, so every word is literal and any word holding a character
+ * the shell reads is single-quoted. The normalized action reads a vector the same way.
+ */
+export declare function argvCommandText(value: unknown): string | null;
 export declare function hookToolCommand(event: ToolPolicyEvent): string;
 export type ShellSegment = {
     words: string[];
@@ -55,6 +62,12 @@ export declare function withMasterListing<T>(read: () => T): T;
  * file a command may read.
  */
 export declare function shellSegmentVerdict(segment: ShellSegment, cwd?: string | null, dialect?: ShellDialect, text?: string): ShellSegmentVerdict;
+export type ProtectedProgramClass = 'security' | 'publish' | 'deploy';
+declare function ownerListText(path: string): string | null;
+export declare function protectedProgramClasses(command: string, cwd?: string | null, io?: {
+    read: typeof ownerListText;
+    now: () => number;
+}): ProtectedProgramClass[];
 /**
  * True when the policy's own reading is the whole answer for a shell command: it parses, every simple command in it is a recognised read-only
  * program (a `cat`, `grep`, `ls`, `jq`, `ps`, never a wrapper such as `bash -c`, `eval`, `sudo`, `ssh`, `xargs` or a program that writes), and no word

@@ -294,12 +294,14 @@ async function runHookCommand(input) {
                 session_id: sessionId,
                 workflow_id: (0, hook_contract_1.stableSessionWorkflowId)(sessionId, event.generation_id || event.tool_use_id || event.task_id),
                 correlation_id: lifecycleCorrelation,
+                // The decision of this call's own local hold (same key, agent, session, correlation and call id); never from the event.
+                ...(0, host_approval_1.ranHoldDecision)(heldContext, lifecycleCorrelation, getString(event.tool_use_id) || null, getString(event.generation_id) || null),
                 action,
                 target: classified.target,
                 surfaces: classified.surfaces,
                 risk_level: classified.risk,
-                // An unknown result is recorded as unknown, never as a success.
-                ...(outcome.unknown ? { outcome_state: 'unknown' } : { success, outcome_state: 'pending' }),
+                // An unknown result is recorded as unknown, never as a success; a known one is the host's result, not a closed outcome.
+                ...(outcome.unknown ? { outcome_state: 'unknown' } : { success }),
             }),
         });
         spooledLifecycleEvent = deferred && receipt.queued;

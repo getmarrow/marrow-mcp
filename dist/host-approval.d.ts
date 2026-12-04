@@ -28,8 +28,9 @@ export declare const HOST_APPROVAL_REQUEST_TIMEOUT_MS = 4000;
  * One total time budget for a pre-tool hook, counted from the start of the
  * hook process and set from each host's real kill timeout as
  * @getmarrow/install configures it: Codex 5 s (it then lets the call run),
- * Cursor 5 s with failClosed, the installer's Grok guard 5 s (it then blocks),
- * Gemini CLI 5 s. The margin covers npx start-up before the process starts.
+ * Cursor 15 s with failClosed (it honours the hooks.json timeout; a hook that
+ * overruns is killed and the tool is blocked), the installer's Grok guard 5 s
+ * (it then blocks), Gemini CLI 5 s. The margin covers npx start-up before the process starts.
  * Cold auth can take 900 ms plus a 1.6 s grace, so the control path keeps
  * room for a slow but healthy Marrow; when the budget still runs out, an
  * action that can be held stays held (never an outage allow).
@@ -51,9 +52,10 @@ export declare function stepTimeoutMs(ctx: {
     deadlineAt?: number;
 }, max: number, reserve?: number): number | null;
 /**
- * Work a post-tool hook does for a held call. Codex and Cursor run these hooks
- * with a 5-second timeout (as @getmarrow/install configures them); a hook cut
- * short keeps its queued report, which a later hook resends.
+ * Work a post-tool hook does for a held call: 4 s on Codex and Cursor, 9 s on
+ * every other host. It is not the pre-tool budget (Cursor's is 9 s there); the
+ * post-tool hook's own kill timeout is the host's, as @getmarrow/install writes
+ * it. A hook cut short keeps its queued report, which a later hook resends.
  */
 export declare function settleBudgetMs(host: ApprovalHost): number;
 export type HoldContext = {
@@ -212,6 +214,12 @@ export declare function planHeldAction(input: {
      * access): leaving the action to it would let it run with no one asked.
      */
     hostPromptOff?: boolean;
+    /**
+     * The hold is a protected push or merge (the hook's own protected logic fired on a `review on github` class; the service
+     * asks it each time, hook-protected-push.ts). It is never left to a host's own approval step, which may remember an
+     * earlier allow (audit reaudit-hookpush-b0 F2).
+     */
+    protectedPush?: boolean;
 }): HoldPlan;
 /**
  * Hosts where an ordinary hold Marrow cannot ask about is left to the host's
@@ -404,6 +412,14 @@ export declare function settleAfterTool(ctx: HoldContext, input: {
     /** The exact action from this hook event, for the report (never stored). */
     normalizedAction?: Record<string, unknown> | null;
 }): Promise<string | null>;
+/**
+ * The decision of the held call that just ran, for its PostToolUse record: read only from this key's
+ * own local hold (account and agent by key, session, correlation and the exact tool_use_id or Cursor
+ * generation_id), never from the event. One resolved match, or nothing is sent.
+ */
+export declare function ranHoldDecision(ctx: HoldContext | null, correlation: string, toolUseId: string | null, generationId: string | null): {
+    decision_id?: string;
+};
 export declare const CLAUDE_CODE_USER_REJECTED = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
 export declare const CLAUDE_CODE_USER_REJECTED_WITH_FEEDBACK = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n";
 /** Interruptions, cancellations and unanswered prompts: never a decline. */
@@ -433,8 +449,12 @@ export declare function settleToolBatch(ctx: HoldContext, input: {
     toolCalls: unknown;
     transcriptPath?: unknown;
 }): Promise<number>;
-/** Claude Code UserPromptSubmit fallback: a rejected dialog can end the turn before PostToolBatch. */
-export declare function settleAtPrompt(ctx: HoldContext, transcriptPath: unknown): Promise<number>;
+/**
+ * UserPromptSubmit, SessionStart and Stop: a rejected dialog can end the turn before PostToolBatch. Each
+ * still-open asked call of this session is decided from the Claude Code transcript exactly as PostToolBatch
+ * decides it; one past its expiry with no answer there closes as unanswered. Bounded by the settle budget.
+ */
+export declare function settleAtPrompt(ctx: HoldContext, transcriptPath: unknown, hookEvent?: string): Promise<number>;
 export declare function parseTypedReply(prompt: unknown): {
     verdict: 'approved' | 'declined';
     code: string;

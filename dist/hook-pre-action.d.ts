@@ -118,6 +118,12 @@ type GateVerdict = {
 export declare function runtimeGateAdvisory(runtime: PreActionControlResult['runtime']): boolean;
 /** Every gate is enforced unless the runtime positively declares it advisory. */
 export declare function runtimeGateEnforced(runtime: PreActionControlResult['runtime']): boolean;
+/**
+ * The reason a held message quotes: the runtime's first reason, unless that reason is from the decision brief and the gate
+ * also gives a source_control reason, which says why a push or merge is held. Text only: no answer depends on it, and an
+ * owner rule, floor or degraded-authority reason the runtime puts first is still quoted first.
+ */
+export declare function heldReasonText(reasons: unknown): string;
 /** A warning for a non-allow gate the runtime does not enforce on this plan. */
 export declare function advisoryGateNotice(runtime: PreActionControlResult['runtime']): string | null;
 export declare function runtimeGateVerdict(runtime: PreActionControlResult['runtime']): GateVerdict | null;
@@ -195,6 +201,12 @@ export declare function mayReadSecret(command: string): boolean;
 export declare function controlRouteCall(event: PreToolUseEvent, route?: (text: string) => boolean): boolean;
 /** M-SELF-APPROVE (g): a call that reports an approval for a gate receipt (a shell text, or an MCP or fetch tool carrying the path). */
 export declare function selfApproveCall(event: PreToolUseEvent): boolean;
+/**
+ * A protected push or merge as the service reads one (hook-protected-push.ts, asked each time): a high-risk call with a class
+ * segment `review` whose surfaces include github. A text with any segment outside the service's grammar counts when it names
+ * review and github as whole words anywhere, as the service reads it.
+ */
+export declare function protectedPushClass(classified: Pick<ToolClassification, 'action' | 'risk' | 'protected'>): boolean;
 export declare function cursorPreActionHookOutput(result: PreActionControlResult): Record<string, unknown>;
 export declare function clinePreActionHookOutput(result: PreActionControlResult): Record<string, unknown>;
 export declare function windsurfPreActionDecision(result: PreActionControlResult): {

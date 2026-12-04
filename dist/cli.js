@@ -12,6 +12,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const node_crypto_1 = require("node:crypto");
 const tool_catalog_1 = require("./tool-catalog");
 const index_1 = require("./index");
+const runtime_contract_1 = require("./runtime-contract");
 const control_state_1 = require("./control-state");
 const hook_1 = require("./hook");
 const host_approval_1 = require("./host-approval");
@@ -144,7 +145,14 @@ function exitOnceAnswered() {
                 process.exit(code);
         };
         stream.once('error', settle);
-        stream.write('', settle);
+        // fu:4847868f: a write that throws at once (a stream already broken) settles too; it never turns into an uncaught throw
+        // that would replace the answer's exit status.
+        try {
+            stream.write('', settle);
+        }
+        catch {
+            settle();
+        }
     }
     // Writes that never complete (a reader that stopped reading) end the process anyway.
     setTimeout(() => process.exit(code), 2_000).unref();
@@ -905,12 +913,14 @@ if (process.argv[2] !== 'keys') {
             }
             /** Proof fields Marrow reported missing per decision or gate receipt, for a plain answer on a retry conflict. */
             const commitProofMissing = new Map();
+            /** fu:274f8671: as the service's proof check (proof-pack EMPTY_ARRAY_ALLOWED), an explicit `blockers: []` is given ("no blockers"). */
+            const PROOF_EMPTY_ARRAY_GIVEN = new Set(['blockers']);
             function proofFieldsGiven(proof) {
                 if (!proof || typeof proof !== 'object' || Array.isArray(proof))
                     return [];
                 return Object.entries(proof)
-                    .filter(([, value]) => value !== null && value !== undefined && value !== ''
-                    && !(Array.isArray(value) && value.length === 0)
+                    .filter(([key, value]) => value !== null && value !== undefined && value !== ''
+                    && !(Array.isArray(value) && value.length === 0 && !PROOF_EMPTY_ARRAY_GIVEN.has(key))
                     && !(typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0))
                     .map(([key]) => key);
             }
@@ -1813,6 +1823,9 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             if (runtimeGate)
                                 storeRuntimeGuidance(runtimeGate);
                             const enqueueStartedAt = performance.now();
+                            // fu:403132e4: a spool that refuses to write (a symlinked HOME or folder, a loose folder, no capacity) never costs this
+                            // call its reply. The spool still writes nothing there; the reply says so in closed words, never the path or the error.
+                            let spoolRefused = false;
                             const receipt = await (0, lifecycle_spool_1.recordLifecycleEvent)({
                                 apiKey: API_KEY,
                                 baseUrl: BASE_URL,
@@ -1840,6 +1853,9 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                                     success: delivered?.committed ? outcomeSuccess : highRisk ? undefined : outcomeSuccess,
                                     source: 'client_self_reported',
                                 },
+                            }).catch(() => {
+                                spoolRefused = true;
+                                return { accepted: false, queued: false, state: 'unavailable', reason: 'spool_refused' };
                             });
                             const enqueueDurationMs = Math.floor(performance.now() - enqueueStartedAt);
                             const response = {
@@ -1852,7 +1868,9 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                                         ? 'resume_required'
                                         : delivered
                                             ? 'intent_confirmed'
-                                            : 'durably_queued',
+                                            : spoolRefused
+                                                ? 'not_recorded'
+                                                : 'durably_queued',
                                 receipt,
                                 completion_state: delivered?.committed && delivered.closure === 'gate_denial'
                                     ? 'closed_as_denial'
@@ -2170,7 +2188,22 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             const result = await withControlDeadline((signal) => (0, index_1.marrowAgentRuntime)(API_KEY, BASE_URL, runtimeInput, SESSION_ID, FLEET_AGENT_ID, signal), { highRisk: isHighRiskAction(runtimeInput.action, runtimeInput.type), toolName: 'marrow_agent_runtime' });
                             storeRuntimeGuidance(result);
                             storeLastKnownStatus(result.status, 'runtime');
-                            toolSuccess(id, clientOperationalPayload('marrow_agent_runtime', result));
+                            // A held ordinary receipt with a person at the session (the host asks its user, or request_owner_link: true):
+                            // Marrow is asked once for this receipt to send the owner its one-tap link. The reply names the channel, never a link.
+                            const held = (0, runtime_contract_1.ordinaryApprovalGuidance)(result);
+                            const chatLink = held && (0, index_1.chatLinkPersonPresent)(held, { hostAsksUser: clientElicitation, requestOwnerLink: args.request_owner_link })
+                                ? await (0, index_1.requestChatOwnerLink)({ apiKey: API_KEY, baseUrl: BASE_URL, gateReceiptId: held.gateReceiptId, receiptExpiresAt: result.gate_receipt?.expires_at, sessionId: SESSION_ID, agentId: FLEET_AGENT_ID, timeoutMs: 2_000 })
+                                : null;
+                            toolSuccess(id, clientOperationalPayload('marrow_agent_runtime', held && chatLink ? {
+                                ...result,
+                                owner_approval_request: {
+                                    gate_receipt_id: held.gateReceiptId,
+                                    state: chatLink.state.sent ? 'sent' : 'not_sent',
+                                    channel: chatLink.state.channel,
+                                    expires_at: chatLink.state.expiresAt,
+                                    message: `${(0, index_1.chatLinkSentence)(chatLink.state)} Marrow records the owner's tap on gate receipt ${held.gateReceiptId}; read it at ${held.statusPath} after about ${Math.ceil(held.pollAfterMs / 1000)} s, and run the action only after it shows the owner's approval. Never write or claim an approval yourself.`,
+                                },
+                            } : result));
                             return;
                         }
                         if (toolName === 'marrow_arbitrate') {

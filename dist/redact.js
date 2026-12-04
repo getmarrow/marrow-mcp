@@ -193,6 +193,73 @@ function digestRedactor(text) {
         return text;
     return text.replace(/\bDigest[ \t]{1,8}[^\n]{0,4096}/gi, (span) => span.replace(DIGEST_PARAM, (_m, name, v) => `${name}=${hideMaybeQuoted(v)}`));
 }
+/**
+ * fu:bd99cdd2: `curl -u USER:PASSWORD` (and `-U`, `-uUSER:PW`, `--user`, `--proxy-user`, with `=` or a blank, quoted or bare)
+ * in a curl-family command's own segment: the password is hidden, the user and every other word stay (the normalized action
+ * hides the same span, normalized-action.ts exactUser). A value with no `:` names a user only and stays. Boolean short flags
+ * may come first in the same word (`-sSu`). Linear: each segment is scanned once, from its program word to its end.
+ */
+const CURL_PROGRAM = /(?:^|[\s;&|(`'"$=])(?:[^\s;&|()`'"<>]{0,512}\/)?(?:curl|wget|xh|https?)(?:\.exe)?(?=[ \t])/gi;
+// The value is one shell word: bare runs, closed quotes and escapes in any mix; an unclosed quote runs to the end of the line.
+const CURL_USER_FLAG = /(?<=[ \t])(--(?:proxy-)?user(?:=|[ \t]+)|-[sSvfLkiIqnN#]{0,8}[uU](?:[ \t]+)?)((?:[^\s'"\\;&|]{1,4096}|'[^'\n]{0,4096}'|"(?:[^"\\\n]|\\.){0,4096}"|\\.|['"][^\n]{0,4096}){1,64})/g;
+/** Where a command segment ends: the first `;`, `&`, `|` or newline outside quotes (an unclosed quote runs to the end of the line). */
+function segmentEnd(text, from) {
+    let quote = '';
+    for (let i = from; i < text.length; i += 1) {
+        const c = text[i];
+        if (c === '\n')
+            return i;
+        if (quote) {
+            if (c === '\\' && quote === '"')
+                i += 1;
+            else if (c === quote)
+                quote = '';
+            continue;
+        }
+        if (c === "'" || c === '"')
+            quote = c;
+        else if (c === '\\')
+            i += 1;
+        else if (c === ';' || c === '&' || c === '|')
+            return i;
+    }
+    return text.length;
+}
+function curlUserRedactor(text) {
+    if (!/(?:curl|wget|xh|https?)/i.test(text))
+        return text;
+    let out = '';
+    let copied = 0;
+    CURL_PROGRAM.lastIndex = 0;
+    for (let program = CURL_PROGRAM.exec(text); program; program = CURL_PROGRAM.exec(text)) {
+        const start = program.index + program[0].length;
+        const end = segmentEnd(text, start);
+        const segment = text.slice(start, end);
+        const hidden = segment.replace(CURL_USER_FLAG, (match, flag, value) => {
+            const closed = value.length >= 2 && (/^'[^']*'$/.test(value) || /^"(?:[^"\\]|\\.)*"$/.test(value));
+            if (!closed && /['"\\]/.test(value)) {
+                // Mixed or unclosed quoting: the user cannot be told from the password with certainty, so all after the first `:` is hidden.
+                const colon = value.indexOf(':');
+                return colon < 0 || colon === value.length - 1 ? match : `${flag}${value.slice(0, colon)}:${exports.AMBIGUOUS_REDACTION_MARKER}`;
+            }
+            const quote = closed ? value[0] : '';
+            const inner = quote ? value.slice(1, -1) : value;
+            const colon = inner.indexOf(':');
+            if (colon < 0)
+                return match;
+            const password = inner.slice(colon + 1);
+            if (password === '' || OWN_MARKER_AHEAD.test(password))
+                return match;
+            return `${flag}${quote}${inner.slice(0, colon)}:${hide(password, '[REDACTED]', quote !== '')}${quote}`;
+        });
+        if (hidden !== segment) {
+            out += text.slice(copied, start) + hidden;
+            copied = end;
+        }
+        CURL_PROGRAM.lastIndex = end > CURL_PROGRAM.lastIndex ? end : CURL_PROGRAM.lastIndex;
+    }
+    return out + text.slice(copied);
+}
 function redactSensitiveText(value) {
     // The 3.9.102 rules first, in their 3.9.102 order (with linear scans and context-aware markers), so
     // no text 3.9.102 hid is ever left; then the shapes 3.9.102 missed.
@@ -209,10 +276,11 @@ function redactSensitiveText(value) {
     out = out
         .replace(QUOTED_NAME_VALUE, (match, quote, name, sep, v) => (SECRET_KEY_NAME.test(name) ? `${quote}${name}${quote}${sep}${quote.length > 1 ? '\\"' : '"'}${hideMaybeQuoted(v)}${quote.length > 1 ? '\\"' : '"'}` : match))
         .replace(URL_USERINFO, (_m, scheme, user, password) => (`${scheme}${user}:${/[@#?]/.test(password) ? exports.AMBIGUOUS_REDACTION_MARKER : hide(password)}@`));
-    return digestRedactor(out)
+    out = digestRedactor(out)
         .replace(AUTH_HEADER, (_match, header, sep, scheme, v) => (`${header}${sep}${scheme ? `${scheme} ` : ''}${hide(v)}`))
         // `Basic <base64>` outside a header: base64 of `user:password` (a digit, `+`, `/`, `=` or an inner capital), not a plain word.
         .replace(/\bBasic([ \t]{1,8})([A-Za-z0-9+/]{8,8192}={0,2})(?![A-Za-z0-9+/=])/g, (match, space, token) => (/[0-9+/=]|.[A-Z]/.test(token) ? `Basic${space}${classed('[REDACTED]', token)}` : match));
+    return curlUserRedactor(out);
 }
 function redactSensitiveValue(value, depth = 0) {
     if (depth > 4)
