@@ -64,6 +64,7 @@ import {
   isShellGovernedTool,
   normalizeHookToolName,
   policyReadsAllWords,
+  protectedProgramClasses,
   readEquivalent,
   toolClassificationText,
   toolPolicyReading,
@@ -1132,7 +1133,11 @@ function classifyAsNamed(event: PreToolUseEvent, options: ClassifyOptions): Clas
   // surfaces of its command words; protected, readOnly, risk and the merge below are unchanged. Any doubt keeps these labels.
   const shape = options.keyed === true && options.postTool !== true && !readOnly && !secretAccess && selfProtected === null && !headRoute
     && !controlRoute && !selfApprove && !infrastructureDeployment ? commandPositionLabels(event, options.cwd) : null;
-  const full: ClassificationParts = { tool, type: shape?.type ?? type, surfaces: shape?.surfaces ?? surfaces, readOnly, protected: protectedAction };
+  // T4: a run of a program on the owner's production list takes that entry's class, protected, merged with the rest of the call
+  // (after the closed-shape labels, so a listed program is never lowered by them).
+  const listed = shellGoverned ? protectedProgramClasses(command, options.cwd) : [];
+  const full = listed.map((kind): ClassificationParts => ({ tool, type: kind, surfaces: [{ deploy: 'production', publish: 'npm', security: 'secrets' }[kind]], readOnly: false, protected: true }))
+    .reduce(stricterParts, { tool, type: shape?.type ?? type, surfaces: shape?.surfaces ?? surfaces, readOnly, protected: protectedAction });
   // S4 C7: a lowered route stands only when the call's own class is plain process on workspace/github with no other hold.
   if (headRoute && !controlRoute && !(type === 'process' && !protectedAction && selfProtected === null && surfaces.every((s) => s === 'github'))) controlRoute = true;
   const held = [...new Set([controlRoute ? 'marrow-control' : null, selfProtected])].filter((surface): surface is string => surface !== null);
