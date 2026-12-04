@@ -2202,6 +2202,40 @@ test('A replaced secret marks the action truncated and changes nothing else: eve
   assert.equal(sentTruncated.every((flag) => flag === true), true);
 });
 
+test('A dummy secret in a command the hook clock cuts (first pass or exact pass) is in no request, output or file; the cut action is keyed and truncated', () => {
+  // The cut is a scripted clock (test/support/cut-hook-clock.cjs), never real time: the same on every machine.
+  const CUT = join(__dirname, 'support', 'cut-hook-clock.cjs');
+  const { readdirSync, statSync } = require('node:fs');
+  const filesUnder = (root) => readdirSync(root).flatMap((name) => {
+    const path = join(root, name);
+    return statSync(path).isDirectory() ? filesUnder(path) : [path];
+  });
+  const secret = `pw-${randomBytes(6).toString('hex')}`;
+  const cases = [
+    ['low-risk read with a bearer header', `curl -H "Authorization: Bearer ${secret}" https://api.example.com/status`, {}],
+    ['held deploy with a token', `API_TOKEN=${secret} wrangler deploy --env production`, { runtime: hostRuntime(), status: { 'gate-held': 'pending' } }],
+  ];
+  for (const cut of ['first', 'last']) {
+    for (const [label, command, config] of cases) {
+      const h = harness();
+      try {
+        h.setConfig(config);
+        const payload = { ...fixture('claude-pre-tool-use.json'), tool_input: { command, description: 'held call' } };
+        const out = h.run('claude-pre-action-hook', payload, { NODE_OPTIONS: `--require=${MOCK} --require=${CUT}`, MARROW_TEST_CLOCK_CUT: cut });
+        const cutFile = join(h.dir, 'mock', 'clock-cut.jsonl');
+        assert.ok(existsSync(cutFile) && readFileSync(cutFile, 'utf8').split('\n').filter(Boolean).length >= 1, `${cut} / ${label}: the cut preload did not apply`);
+        const sent = h.requests().map((request) => request.body?.normalized_action).filter(Boolean);
+        assert.ok(sent.length > 0, `${cut} / ${label}: a normalized action was sent`);
+        assert.equal(sent.every((action) => action.truncated === true), true, `${cut} / ${label}: a cut action is truncated (the service never binds it)`);
+        assert.equal(sent.every((action) => /^[0-9a-f]{32}$/.test(action.tool_input?.exact_hmac)), true, `${cut} / ${label}: a cut action is keyed`);
+        const written = filesUnder(h.dir).map((file) => readFileSync(file, 'utf8')).join('\n');
+        const all = JSON.stringify(h.requests()) + out.stdout + out.stderr + written;
+        assert.equal(all.includes(secret), false, `${cut} / ${label}: the secret is in no request, output or file the hook wrote`);
+      } finally { h.cleanup(); }
+    }
+  }
+});
+
 // ---------------------------------------------------------------- Ids from the normalized action, never raw input
 
 const rawInputHash = (value) => {
