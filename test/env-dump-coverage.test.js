@@ -27,17 +27,37 @@ function checkersFor(root) {
 }
 const live = checkersFor(ROOT);
 const { mayPrintEnvironment } = require('../dist/hook-pre-action.js');
-const stopRows = Object.entries(forms.stop).flatMap(([group, cmds]) => cmds.map((cmd) => ({ group, cmd })));
+// The fixture's HOME-relative parent rows climb to the root with two `..`, right only for a HOME two folders deep (the preloaded test HOME under
+// GitHub's /tmp). The keyed check reads this process's HOME and the keyless one its fake home, so each row is built with as many `..` as the
+// deeper of the two has folders, and a case that judges a built row first asserts that the row names its target from both homes.
+const caseHomes = () => [process.env.HOME || os.homedir(), makeEnv({ classifierClass: 'routine' }).home];
+const folders = (dir) => path.posix.resolve(dir).split('/').filter(Boolean).length;
+const UPS = '../'.repeat(Math.max(...caseHomes().map(folders)));
+const HOME_ROWS = [
+  { fixture: 'cat < ~/../../proc/self/task/1/environ', start: '~', rest: `${UPS}proc/self/task/1/environ`, target: '/proc/self/task/1/environ' },
+  { fixture: 'cat < $HOME/../../p*/self/e*', start: '$HOME', rest: `${UPS}p*/self/e*`, target: '/p*/self/e*' },
+].map((row) => ({ ...row, cmd: `cat < ${row.start}/${row.rest}` }));
+const homeRow = (fixture) => HOME_ROWS.find((row) => row.fixture === fixture).cmd;
+function assertHomeRowsReachTargets() {
+  const fixtureRows = Object.values(forms.stop).flat();
+  for (const row of HOME_ROWS) {
+    assert.equal(fixtureRows.filter((cmd) => cmd === row.fixture).length, 1, `the fixture holds ${row.fixture} once`);
+    for (const home of caseHomes()) assert.equal(path.posix.resolve(home, row.rest), row.target, `${row.cmd} reaches ${row.target} from HOME ${home}`);
+  }
+}
+const stopRows = Object.entries(forms.stop).flatMap(([group, cmds]) => cmds.map((cmd) => ({ group, cmd: HOME_ROWS.some((row) => row.fixture === cmd) ? homeRow(cmd) : cmd })));
 const passRows = Object.entries(forms.pass).flatMap(([group, cmds]) => cmds.map((cmd) => ({ group, cmd })));
 const keylessStops = (checkers, cmd) => checkers.keyless(cmd).decision === 'stop';
 
 test('every env-dump form stops keyless with an S4 reason', () => {
   assert.ok(stopRows.length >= 450, `${stopRows.length} stop rows`);
+  assertHomeRowsReachTargets();
   const missed = stopRows.filter((r) => !live.keyless(r.cmd).hits.some((h) => h.category === 'S4')).map((r) => r.cmd);
   assert.deepEqual(missed, []);
 });
 
 test('every env-dump form is a protected action keyed', () => {
+  assertHomeRowsReachTargets();
   assert.deepEqual(stopRows.filter((r) => !live.keyed(r.cmd)).map((r) => r.cmd), []);
 });
 
@@ -59,6 +79,7 @@ test('script files that dump the environment are out of reach: the check sees th
 });
 
 test('the two modes agree: no row stops in one and not the other', () => {
+  assertHomeRowsReachTargets();
   const all = [...stopRows, ...passRows];
   assert.deepEqual(all.filter((r) => live.keyed(r.cmd) !== keylessStops(live, r.cmd)).map((r) => r.cmd), [
     'ps -p 1 -o etime', 'ps -C node -o pid=', "git commit -m 'env dump fix'", 'git commit -m "printenv fix"', "git commit -m 'block printenv and process.env dumps'", "jq '.env' package.json",
@@ -261,7 +282,7 @@ const MUTANTS = [
   { id: 'part B: redirect to a known path carries the env-dump reason', file: 'seatbelt/mapper.js', edit: { from: /if \(env_dump_1\.PROC_ENVIRON\.test\(r\)\)\s*hit\(run, 'S4', 'proc_environ'\);/, to: () => '' }, killers: ['P=/proc/self/task/1; cat < $P/environ', 'f=environ; cat < /proc/self/task/1/$f'], keyedOnly: true },
   { id: 'part B: glob or dynamic redirect target carries the env-dump reason', file: 'seatbelt/mapper.js', edit: { from: /if \(sampleMatch\(probe, ctx, run, samples\.filter\(\(s\) => env_dump_1\.PROC_ENVIRON\.test\(s\)\)\)\)\s*hit\(run, 'S4', 'proc_environ'\);/, to: () => '' }, killers: ['cat < /proc/self/task/1/e*', 'cat < /p[r]oc/self/en[v]iron', 'cat < /proc/self/$(echo task/1)/environ'], keyedOnly: true },
   { id: 'part B: glob in a folder reaches the mapper (keyed)', file: 'hook-pre-action.js', edit: { from: /if \(globInFolderPart\(words\)\)\s*return true;/, to: () => '' }, killers: ['cat /???c/self/task/1/e*', 'cat < /p*/self/e*', 'cd / && cat p?oc/self/e?viron'], keyedOnly: true },
-  { id: 'part B: parent segments in a glob', file: 'seatbelt/mapper.js', edit: text("collapseParents(cand.replace(/\\/\\.\\//g, '/'))", "cand.replace(/\\/\\.\\//g, '/')"), killers: ['cat < /tmp/../p*/self/e*', 'cat < $HOME/../../p*/self/e*'] },
+  { id: 'part B: parent segments in a glob', file: 'seatbelt/mapper.js', edit: text("collapseParents(cand.replace(/\\/\\.\\//g, '/'))", "cand.replace(/\\/\\.\\//g, '/')"), killers: ['cat < /tmp/../p*/self/e*', homeRow('cat < $HOME/../../p*/self/e*')] },
   { id: 'part B: parameter default word', file: 'seatbelt/mapper.js', edit: text('function parameterDefaultReading(a) {', 'function parameterDefaultReading(a) { return null;'), killers: ['cat < ${P:-/proc/self/task/1/environ}', 'cat ${P:=/proc/self/environ}'] },
   { id: 'part B: cd into a process folder by a dynamic id', file: 'seatbelt/mapper.js', edit: text('...procFolderGuesses(target, ctx), null', 'null'), killers: ['cd /proc/$$ && cat < environ', 'cd /proc/$(pgrep -o node)/task/1 && cat environ'] },
   { id: 'part B: find exec under /proc', file: 'seatbelt/mapper.js', edit: text('named.some((smp) => env_dump_1.PROC_ENVIRON.test(smp))', 'false'), killers: ['find /proc/self/task -name environ -exec cat {} +'], keyedOnly: true },
@@ -298,6 +319,7 @@ function mutantBuild(file, edit) {
 
 for (const mutant of MUTANTS) {
   test(`mutant killed: ${mutant.id}`, () => {
+    if (mutant.killers.some((cmd) => HOME_ROWS.some((row) => row.cmd === cmd))) assertHomeRowsReachTargets();
     for (const cmd of mutant.killers) {
       assert.equal(live.keyed(cmd), true, `${cmd} keyed`);
       if (!mutant.keyedOnly) assert.equal(keylessStops(live, cmd), true, `${cmd} keyless`);
