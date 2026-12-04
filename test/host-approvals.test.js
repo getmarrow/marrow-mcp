@@ -170,10 +170,17 @@ function harness() {
 }
 
 const hostReports = (h) => h.requests().filter((r) => r.path.endsWith('/host-approval'));
-/** Lines the clock preload wrote in this harness: one per normalization it lifted the time limit from. */
-const clockLines = (h) => {
+/** What the clock preload recorded in this harness, per half: `deadline` (the hook's own) and `normalization`. */
+const clockHalves = (h) => {
   const file = join(h.dir, 'mock', 'clock-off.jsonl');
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).length : 0;
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  return { deadline: lines.filter((line) => line.half === 'deadline').length, normalization: lines.filter((line) => line.half === 'normalization').length };
+};
+/** Both halves of the clock preload were used by the hook: a half no hook asks for is a half that does nothing. */
+const assertClockOff = (h, label) => {
+  const halves = clockHalves(h);
+  assert.ok(halves.deadline >= 1, `${label}: the hook never asked for its deadline, so the deadline half of the clock preload did not apply`);
+  assert.ok(halves.normalization >= 1, `${label}: the clock preload did not apply to the normalization`);
 };
 const commits = (h) => h.requests().filter((r) => r.path === '/v1/agent/commit');
 // Pre-action gates only (a prompt hook may also ask the runtime for a brief).
@@ -2111,7 +2118,7 @@ test('Collision matrix at the hook: actions that differ only after a redacted sp
       // This test compares what two hook processes send, not how fast they answer: a run cut by the time limit sends the
       // placeholder and would split a pair that is one action. The cut itself has its own tests (m2-exact-action D3, D3b, D3c).
       const out = h.run('claude-pre-action-hook', payload, { NODE_OPTIONS: NO_CLOCK });
-      assert.ok(clockLines(h) >= 1, 'the clock preload applied');
+      assertClockOff(h, 'collision matrix');
       const sent = h.requests().map((request) => request.body).filter((body) => body?.normalized_action);
       assert.ok(sent.length > 0, 'the normalized action was sent');
       assert.equal(out.stdout.includes(secret) || out.stderr.includes(secret), false, 'the secret is not in hook output');
@@ -2181,8 +2188,9 @@ test('A replaced secret marks the action truncated and changes nothing else: eve
           if (strip) assert.equal(sent.some((action) => 'truncated' in action), false, `${host}: the preload strips the flag`);
           const all = JSON.stringify(h.requests()) + out.stdout + out.stderr;
           assert.equal(all.includes(secret), false, `${label} / ${host}: the secret is in no request or output`);
+          assert.ok(sent.length > 0, `${label} / ${host}: no normalized action was sent, so nothing was checked`);
           assert.equal(sent.every((action) => typeof action.tool_input?.command_sha256 === 'string'), true, `${label} / ${host}: the hook deadline cut a run`);
-          assert.ok(clockLines(h) >= 1, `${label} / ${host}: the clock preload did not apply`);
+          assertClockOff(h, `${label} / ${host}`);
           return view(h, out);
         } finally { h.cleanup(); }
       };
