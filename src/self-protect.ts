@@ -159,17 +159,20 @@ interface Budget { left: number; real: Map<string, string> }
  * link's target, as the system does). `unresolved` when one of them cannot be resolved, or the call is out of lookups.
  */
 function pathForms(raw: string, folders: readonly string[], budget: Budget, links?: Links): { forms: string[]; unresolved: boolean } {
-  const expanded = expandHome(raw);
   const forms = [raw];
-  if (expanded.length > MAX_PATH_TEXT) return { forms, unresolved: false };
-  if (budget.left < 0) return { forms, unresolved: true };
-  for (const start of isAbsolute(expanded) ? [expanded] : folders.map((folder) => `${folder}${sep}${expanded}`)) {
-    const lexical = resolve(start);
-    forms.push(lexical);
-    for (const from of lexical === start ? [lexical] : [lexical, start]) {
-      const real = realPathOf(from, budget);
-      if (real === null) return { forms, unresolved: true };
-      forms.push(real);
+  // A Windows spelling (`lnk\x.yml`, PowerShell `-Path a\b`) is resolved with its backslashes read as separators as well.
+  for (const spelling of raw.includes('\\') ? [raw, raw.replace(/\\/g, '/')] : [raw]) {
+    const expanded = expandHome(spelling);
+    if (expanded.length > MAX_PATH_TEXT) continue;
+    if (budget.left < 0) return { forms, unresolved: true };
+    for (const start of isAbsolute(expanded) ? [expanded] : folders.map((folder) => `${folder}${sep}${expanded}`)) {
+      const lexical = resolve(start);
+      forms.push(lexical);
+      for (const from of lexical === start ? [lexical] : [lexical, start]) {
+        const real = realPathOf(from, budget);
+        if (real === null) return { forms, unresolved: true };
+        forms.push(real);
+      }
     }
   }
   return links?.size ? throughLinks(forms, links, budget) : { forms, unresolved: false };
