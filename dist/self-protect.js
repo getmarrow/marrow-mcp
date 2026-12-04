@@ -99,7 +99,6 @@ const errorCode = (error) => String(error?.code ?? '');
  * of file-system calls.
  */
 function realPathOf(start, budget) {
-    const spend = () => (budget.left -= 1) >= 0;
     const real = (path) => {
         let known = budget.real.get(path);
         if (known === undefined) {
@@ -115,7 +114,7 @@ function realPathOf(start, budget) {
         for (;;) {
             if (budget.real.has(existing))
                 break;
-            if (!spend())
+            if (!spend(budget))
                 return null;
             try {
                 (0, node_fs_1.lstatSync)(existing);
@@ -132,7 +131,7 @@ function realPathOf(start, budget) {
             }
         }
         tail.reverse();
-        if (!spend())
+        if (!spend(budget))
             return null;
         try {
             return (0, node_path_1.join)(real(existing), ...tail);
@@ -141,7 +140,7 @@ function realPathOf(start, budget) {
             if (errorCode(error) !== 'ENOENT')
                 return null;
         }
-        if (!spend())
+        if (!spend(budget))
             return null;
         try {
             path = (0, node_path_1.resolve)(real((0, node_path_1.dirname)(existing)), (0, node_fs_1.readlinkSync)(existing), ...tail);
@@ -158,6 +157,15 @@ function expandHome(raw) {
         return (0, node_path_1.join)(home(), raw.slice(1));
     const named = /^\$(?:HOME|\{HOME\})(?=\/|$)/.exec(raw);
     return named ? (0, node_path_1.join)(home(), raw.slice(named[0].length)) : raw;
+}
+/** At most this long for one call (the Codex host gives the whole hook about 2.6 s); past it the call cannot be resolved. */
+const MAX_RESOLVE_MS = 1000;
+/** One file-system call spent; false once the call is out of calls or out of time (time is read every 32 calls). */
+function spend(budget) {
+    budget.left -= 1;
+    if ((budget.left & 31) === 0 && Date.now() > budget.deadline)
+        budget.left = -1;
+    return budget.left >= 0;
 }
 /**
  * Every path a word may name, for the protected-file test: the word as written, the path resolved lexically against each folder it may
@@ -285,7 +293,7 @@ function repositoryRoots(place) {
     for (const folder of place.folders) {
         let at = folder;
         for (;;) {
-            if ((place.budget.left -= 1) < 0)
+            if (!spend(place.budget))
                 return null;
             try {
                 (0, node_fs_1.lstatSync)((0, node_path_1.join)(at, '.git'));
@@ -362,7 +370,7 @@ function globValues(value, folders, place) {
         const next = [];
         for (const path of paths) {
             const real = realPathOf(path || '/', place.budget);
-            if (real === null || (place.budget.left -= 1) < 0)
+            if (real === null || !spend(place.budget))
                 return { values: [], unknown: true };
             let names = [];
             try {
@@ -646,7 +654,7 @@ function recordLinks(program, args, place) {
             // The link is the destination itself, or (when that is a folder: `-t`, a trailing slash, a folder on disk or a link) a name in it.
             const forms = pathForms(destination, place.folders, place.budget, place.chain.links).forms.slice(1);
             const folder = pair.folder || /[\\/]$/.test(destination) || forms.some((form) => {
-                if (place.chain.links.has(form) || (place.budget.left -= 1) < 0)
+                if (place.chain.links.has(form) || !spend(place.budget))
                     return true;
                 try {
                     return (0, node_fs_1.lstatSync)(form).isDirectory() || (0, node_fs_1.lstatSync)(form).isSymbolicLink();
@@ -679,7 +687,7 @@ function recordLinks(program, args, place) {
                     }
                     if (made)
                         targets.push(...made);
-                    if ((place.budget.left -= 1) < 0) {
+                    if (!spend(place.budget)) {
                         targets = null;
                         break;
                     }
@@ -721,7 +729,7 @@ function protectedParent(forms, budget) {
     for (const form of forms) {
         if (homes.has(form) || CHILD_PROBES.some((probe) => protectedMention(`${form}/${probe}`) !== null))
             return true;
-        if ((budget.left -= 1) < 0)
+        if (!spend(budget))
             return null;
         try {
             if ((0, node_fs_1.readdirSync)(form).some((name) => HOLDING_NAMES.has(name)))
@@ -739,7 +747,7 @@ function treeEntries(root, budget) {
     const entries = [];
     let reads = 0;
     const walk = (folder, relative, depth) => {
-        if ((budget.left -= 1) < 0 || (reads += 1) > 256)
+        if (!spend(budget) || (reads += 1) > 256)
             return false;
         let names;
         try {
@@ -1459,7 +1467,7 @@ function stricter(left, right) {
 function selfProtectKind(event, cwd) {
     // Relative words are resolved against the event folder; without one, against the folder the hook runs in (as the system would).
     const folder = cwd && (0, node_path_1.isAbsolute)(cwd) ? cwd : process.cwd();
-    const budget = { left: MAX_FS_CALLS, real: new Map() };
+    const budget = { left: MAX_FS_CALLS, real: new Map(), deadline: Date.now() + MAX_RESOLVE_MS };
     if ((0, hook_tool_policy_1.isShellTextTool)(event)) {
         const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
         const texts = typeof event.tool_input === 'string' ? [event.tool_input]

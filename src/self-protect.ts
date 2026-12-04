@@ -111,7 +111,6 @@ const errorCode = (error: unknown): string => String((error as NodeJS.ErrnoExcep
  * of file-system calls.
  */
 function realPathOf(start: string, budget: Budget): string | null {
-  const spend = (): boolean => (budget.left -= 1) >= 0;
   const real = (path: string): string => {
     let known = budget.real.get(path);
     if (known === undefined) { known = realpathSync.native(path); budget.real.set(path, known); }
@@ -123,7 +122,7 @@ function realPathOf(start: string, budget: Budget): string | null {
     const tail: string[] = [];
     for (;;) {
       if (budget.real.has(existing)) break;
-      if (!spend()) return null;
+      if (!spend(budget)) return null;
       try { lstatSync(existing); break; } catch (error) {
         if (!NOT_THERE.has(errorCode(error))) return null;
         const parent = dirname(existing);
@@ -133,11 +132,11 @@ function realPathOf(start: string, budget: Budget): string | null {
       }
     }
     tail.reverse();
-    if (!spend()) return null;
+    if (!spend(budget)) return null;
     try { return join(real(existing), ...tail); } catch (error) {
       if (errorCode(error) !== 'ENOENT') return null;
     }
-    if (!spend()) return null;
+    if (!spend(budget)) return null;
     try { path = resolve(real(dirname(existing)), readlinkSync(existing), ...tail); } catch { return null; }
   }
   return null;
@@ -150,8 +149,21 @@ function expandHome(raw: string): string {
   return named ? join(home(), raw.slice(named[0].length)) : raw;
 }
 
-/** The file-system calls one call may still make, shared by every word so a long command cannot make the hook slow; realpaths already read. */
-interface Budget { left: number; real: Map<string, string> }
+/**
+ * The file-system calls one call may still make, shared by every word so a long command cannot make the hook slow; realpaths already
+ * read; and the time it may take (a slow file system): past `deadline` the call is out of calls (fail closed).
+ */
+interface Budget { left: number; real: Map<string, string>; deadline: number }
+
+/** At most this long for one call (the Codex host gives the whole hook about 2.6 s); past it the call cannot be resolved. */
+const MAX_RESOLVE_MS = 1000;
+
+/** One file-system call spent; false once the call is out of calls or out of time (time is read every 32 calls). */
+function spend(budget: Budget): boolean {
+  budget.left -= 1;
+  if ((budget.left & 31) === 0 && Date.now() > budget.deadline) budget.left = -1;
+  return budget.left >= 0;
+}
 
 /**
  * Every path a word may name, for the protected-file test: the word as written, the path resolved lexically against each folder it may
@@ -276,7 +288,7 @@ function repositoryRoots(place: ShellPlace): string[] | null {
   for (const folder of place.folders) {
     let at = folder;
     for (;;) {
-      if ((place.budget.left -= 1) < 0) return null;
+      if (!spend(place.budget)) return null;
       try { lstatSync(join(at, '.git')); roots.push(at); break; } catch (error) { if (!NOT_THERE.has(errorCode(error))) return null; }
       const parent = dirname(at);
       if (parent === at) return null;
@@ -329,7 +341,7 @@ function globValues(value: string, folders: readonly string[], place: ShellPlace
     const next: string[] = [];
     for (const path of paths) {
       const real = realPathOf(path || '/', place.budget);
-      if (real === null || (place.budget.left -= 1) < 0) return { values: [], unknown: true };
+      if (real === null || !spend(place.budget)) return { values: [], unknown: true };
       let names: string[] = [];
       try { names = readdirSync(real); } catch (error) { if (!NOT_THERE.has(errorCode(error))) return { values: [], unknown: true }; }
       for (const name of new Set([...names, ...PROTECTED_NAMES])) if ((dotted || !name.startsWith('.')) && pattern.test(name)) next.push(`${path}/${name}`);
@@ -549,7 +561,7 @@ function recordLinks(program: string, args: string[], place: ShellPlace): void {
       // The link is the destination itself, or (when that is a folder: `-t`, a trailing slash, a folder on disk or a link) a name in it.
       const forms = pathForms(destination, place.folders, place.budget, place.chain.links).forms.slice(1);
       const folder = pair.folder || /[\\/]$/.test(destination) || forms.some((form) => {
-        if (place.chain.links.has(form) || (place.budget.left -= 1) < 0) return true;
+        if (place.chain.links.has(form) || !spend(place.budget)) return true;
         try { return lstatSync(form).isDirectory() || lstatSync(form).isSymbolicLink(); } catch { return false; }
       });
       if (!pair.folder) linkPaths.push(...forms);
@@ -569,7 +581,7 @@ function recordLinks(program: string, args: string[], place: ShellPlace): void {
           const made = place.chain.links.get(form);
           if (made === null) { targets = null; break; }
           if (made) targets.push(...made);
-          if ((place.budget.left -= 1) < 0) { targets = null; break; }
+          if (!spend(place.budget)) { targets = null; break; }
           try { if (lstatSync(form).isSymbolicLink()) targets.push(resolve(dirname(form), readlinkSync(form))); } catch { /* not a link */ }
         }
         continue;
@@ -601,7 +613,7 @@ function protectedParent(forms: readonly string[], budget: Budget): boolean | nu
   const homes = new Set([home(), realPathOf(home(), budget)]);
   for (const form of forms) {
     if (homes.has(form) || CHILD_PROBES.some((probe) => protectedMention(`${form}/${probe}`) !== null)) return true;
-    if ((budget.left -= 1) < 0) return null;
+    if (!spend(budget)) return null;
     try { if (readdirSync(form).some((name) => HOLDING_NAMES.has(name))) return true; } catch (error) {
       if (!NOT_THERE.has(errorCode(error))) return null;
     }
@@ -614,7 +626,7 @@ function treeEntries(root: string, budget: Budget): string[] | null {
   const entries: string[] = [];
   let reads = 0;
   const walk = (folder: string, relative: string, depth: number): boolean => {
-    if ((budget.left -= 1) < 0 || (reads += 1) > 256) return false;
+    if (!spend(budget) || (reads += 1) > 256) return false;
     let names;
     try { names = readdirSync(folder, { withFileTypes: true }); } catch (error) { return NOT_THERE.has(errorCode(error)); }
     for (const entry of names) {
@@ -1167,7 +1179,7 @@ function stricter(left: SelfProtectKind | null, right: SelfProtectKind | null): 
 export function selfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProtectKind | null {
   // Relative words are resolved against the event folder; without one, against the folder the hook runs in (as the system would).
   const folder = cwd && isAbsolute(cwd) ? cwd : process.cwd();
-  const budget: Budget = { left: MAX_FS_CALLS, real: new Map() };
+  const budget: Budget = { left: MAX_FS_CALLS, real: new Map(), deadline: Date.now() + MAX_RESOLVE_MS };
   if (isShellTextTool(event)) {
     const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input as Record<string, unknown> : {};
     const texts = typeof event.tool_input === 'string' ? [event.tool_input]
