@@ -1258,6 +1258,37 @@ function unparsedKind(command, place, dialect) {
         rewritten = stricter(rewritten, shellKind(sugar.text, before, dialect));
     return stricter(found, rewritten);
 }
+/**
+ * The path-like pieces of program code (`python3 -c`, `node -e`, a heredoc fed to an interpreter): adjacent string literals joined
+ * (`'.git' + 'hub/x'`, `'a' 'b'`, `'a'.'b'`), then the text split at quotes, brackets, commas, operators and spaces. A path the code
+ * builds any other way (variables, join(), chr(), decoding) cannot be read from the text: a known limit.
+ */
+function codePieces(code) {
+    const joined = code.replace(/(['"`])\s*[+.]?\s*(['"`])/g, '');
+    return joined.split(/[\s;&|()<>`{}[\],'"=+*!?]+/).map((piece) => piece.replace(/^\$+/, '')).filter((piece) => piece.length > 1);
+}
+const INTERPRETER = /^(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|bun|perl|ruby|php|lua[0-9.]*|rscript|osascript)$/;
+const CODE_FLAG = /^(?:-[A-Za-z]*[ceErp]|--eval|--print|--command)$/;
+/** The code an interpreter runs from its arguments (`python3 -c CODE`, `node -e CODE`, `perl -pe CODE`, `php -r CODE`, `deno eval CODE`). */
+function interpreterCode(program, args) {
+    if (program === 'deno' && args[0] === 'eval')
+        return args.slice(1).filter((arg) => !arg.startsWith('-')).slice(0, 1);
+    if (!INTERPRETER.test(program))
+        return [];
+    const code = [];
+    for (let index = 0; index < args.length; index += 1) {
+        const [flag, inline] = args[index].split(/=(.*)/s);
+        if (!CODE_FLAG.test(flag))
+            continue;
+        if (inline !== undefined)
+            code.push(inline);
+        else if (index + 1 < args.length) {
+            code.push(args[index + 1]);
+            index += 1;
+        }
+    }
+    return code;
+}
 /** The whole text of a command the parser cannot read, then each word-like piece of it as a path (and a `cd` piece as a folder). */
 function piecesKind(command, place) {
     let found = protectedMention(command);
@@ -1273,7 +1304,8 @@ function piecesKind(command, place) {
                 found = moved;
         }
     }
-    for (const piece of new Set(pieces)) {
+    // The finer pieces of code the text may carry (a heredoc fed to `python3 -`): `open('lnk/x.yml','w')` names lnk/x.yml.
+    for (const piece of new Set([...pieces, ...codePieces(command)])) {
         if (place.budget.left < 0)
             return outOfCalls(command);
         const kind = wordKind(piece, place);
@@ -1387,6 +1419,14 @@ function segmentKind(segment, place, dialect) {
         const kind = take(shellKind(script, { ...here, depth: place.depth + 1 }, dialect));
         if (kind)
             return kind;
+    }
+    // Interpreter code (`python3 -c`, `node -e`): each path piece of it is judged as a path, through links and the chain's folders.
+    for (const code of interpreterCode(lowered, args)) {
+        for (const piece of new Set(codePieces(code))) {
+            const kind = take(pathKind(piece, here.folders, here.budget, here.chain.links));
+            if (kind)
+                return kind;
+        }
     }
     if (reading)
         return persistence;
