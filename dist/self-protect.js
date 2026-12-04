@@ -164,7 +164,7 @@ function expandHome(raw) {
  * be relative to, and where each really leads, both from the lexical path and from the path as written (so `link/..` climbs from the
  * link's target, as the system does). `unresolved` when one of them cannot be resolved, or the call is out of lookups.
  */
-function pathForms(raw, folders, budget) {
+function pathForms(raw, folders, budget, links) {
     const expanded = expandHome(raw);
     const forms = [raw];
     if (expanded.length > MAX_PATH_TEXT)
@@ -181,10 +181,39 @@ function pathForms(raw, folders, budget) {
             forms.push(real);
         }
     }
+    return links?.size ? throughLinks(forms, links, budget) : { forms, unresolved: false };
+}
+/** The forms of a path followed through the links the chain made before it (they do not exist yet when the hook looks), then on disk. */
+function throughLinks(forms, links, budget) {
+    const seen = new Set(forms);
+    const queue = forms.slice(1);
+    for (let hops = 0; queue.length; hops += 1) {
+        if (hops > MAX_LINK_HOPS * 4)
+            return { forms, unresolved: true };
+        const form = queue.shift();
+        for (const [link, targets] of links) {
+            if (form !== link && !form.startsWith(`${link}${node_path_1.sep}`))
+                continue;
+            if (targets === null)
+                return { forms, unresolved: true };
+            for (const target of targets) {
+                const moved = `${target}${form.slice(link.length)}`;
+                const real = realPathOf(moved, budget);
+                if (real === null)
+                    return { forms, unresolved: true };
+                for (const next of [(0, node_path_1.resolve)(moved), real])
+                    if (!seen.has(next)) {
+                        seen.add(next);
+                        forms.push(next);
+                        queue.push(next);
+                    }
+            }
+        }
+    }
     return { forms, unresolved: false };
 }
-function pathKind(raw, folders, budget) {
-    const { forms, unresolved } = pathForms(raw, folders, budget);
+function pathKind(raw, folders, budget, links) {
+    const { forms, unresolved } = pathForms(raw, folders, budget, links);
     let found = unresolved ? UNRESOLVED : null;
     for (const form of forms) {
         const kind = protectedMention(form);
@@ -431,7 +460,7 @@ function wordKind(word, place, folders = place.folders) {
     for (const part of assigned > 0 ? [word, word.slice(assigned + 1)] : [word]) {
         if (!part)
             continue;
-        const kind = pathKind(part, folders, place.budget);
+        const kind = pathKind(part, folders, place.budget, place.chain.links);
         if (kind === 'marrow-control')
             return kind;
         if (kind)
@@ -442,7 +471,7 @@ function wordKind(word, place, folders = place.folders) {
         for (const value of expansions(part, folders, place).values) {
             if (value === part)
                 continue;
-            const valueKind = pathKind(value, folders, place.budget);
+            const valueKind = pathKind(value, folders, place.budget, place.chain.links);
             if (valueKind === 'marrow-control')
                 return valueKind;
             if (valueKind)
@@ -533,6 +562,149 @@ function writeTargets(program, args, powershell) {
     }
     return targets;
 }
+/** The operands of a copy or link program (`-t DIR` names the destination folder), split into sources and the destination. */
+function copyOperands(args) {
+    const operands = [];
+    let destination = null;
+    for (let index = 0; index < args.length; index += 1) {
+        const arg = args[index];
+        if (arg === '-t' || arg === '--target-directory') {
+            destination = args[index + 1] ?? '';
+            index += 1;
+            continue;
+        }
+        if (arg.startsWith('--target-directory=')) {
+            destination = arg.slice(19);
+            continue;
+        }
+        if (arg.startsWith('-') && arg.length > 1)
+            continue;
+        operands.push(arg);
+    }
+    if (destination !== null)
+        return { sources: operands, destination, folder: true };
+    if (operands.length === 1)
+        return { sources: operands, destination: '.', folder: true };
+    return { sources: operands.slice(0, -1), destination: operands.length ? operands[operands.length - 1] : null, folder: false };
+}
+/** The value of a PowerShell flag (`-Path X`, `-Path:X`), case-insensitive. */
+function powershellFlag(args, name) {
+    for (let index = 0; index < args.length; index += 1) {
+        const [flag, inline] = args[index].split(/:(.*)/s);
+        if (name.test(flag))
+            return inline !== undefined && inline !== '' ? inline : args[index + 1] ?? '';
+    }
+    return null;
+}
+/**
+ * Links the segment makes (`ln -s T L`, `ln T L`, `cp -s`/`cp -l`, `mklink L T`, `New-Item -ItemType SymbolicLink`), and a link it moves
+ * or copies as a link (`mv`, `cp -a/-P/-d/-r`, `rsync -a/-l`): later words through the link's path are judged where it leads. A link to a
+ * target the hook cannot know leads to an unknown place.
+ */
+function recordLinks(program, args, place) {
+    const pairs = [];
+    const add = (sources, destination, folder, symbolic, copied) => {
+        if (destination !== null)
+            for (const source of sources)
+                pairs.push({ source, destination, folder, symbolic, copied });
+    };
+    if (program === 'ln' || program === 'link') {
+        const { sources, destination, folder } = copyOperands(args);
+        add(sources, destination, folder, args.some((arg) => /^-[A-Za-z]*s|^--symbolic$/.test(arg)), false);
+    }
+    else if (program === 'cp' && args.some((arg) => /^-[A-Za-z]*[sl]|^--(?:symbolic-)?link$/.test(arg))) {
+        const { sources, destination, folder } = copyOperands(args);
+        add(sources, destination, folder, args.some((arg) => /^-[A-Za-z]*s|^--symbolic-link$/.test(arg)), false);
+    }
+    else if (program === 'mklink') {
+        const named = args.filter((arg) => !/^\/[a-z]$/i.test(arg));
+        if (named.length >= 2)
+            add([named[1]], named[0], false, !args.some((arg) => /^\/h$/i.test(arg)), false);
+    }
+    else if ((program === 'new-item' || program === 'ni') && /^(?:symboliclink|junction|hardlink)$/i.test(powershellFlag(args, /^-itemtype$/i) ?? '')) {
+        const path = powershellFlag(args, /^-path$/i) ?? args.find((arg) => !arg.startsWith('-')) ?? null;
+        const name = powershellFlag(args, /^-name$/i);
+        const target = powershellFlag(args, /^-(?:target|value)$/i);
+        if (path !== null && target !== null)
+            add([target], name ? `${path}/${name}` : path, false, !/hardlink/i.test(powershellFlag(args, /^-itemtype$/i) ?? ''), false);
+    }
+    else if (program === 'mv' || program === 'move-item' || ((program === 'cp' || program === 'copy-item') && args.some((arg) => /^-[A-Za-z]*[aPdrR]|^--(?:archive|no-dereference|recursive)$|^-recurse$/i.test(arg)))
+        || (program === 'rsync' && args.some((arg) => /^-[A-Za-z]*[al]|^--(?:archive|links)$/.test(arg)))) {
+        const { sources, destination, folder } = copyOperands(args);
+        add(sources, destination, folder, true, true);
+    }
+    for (const pair of pairs) {
+        const sources = expansions(pair.source, place.folders, place);
+        const destinations = expansions(pair.destination, place.folders, place);
+        if (destinations.unknown)
+            continue;
+        const linkPaths = [];
+        for (const destination of destinations.values) {
+            // The link is the destination itself, or (when that is a folder: `-t`, a trailing slash, a folder on disk or a link) a name in it.
+            const forms = pathForms(destination, place.folders, place.budget, place.chain.links).forms.slice(1);
+            const folder = pair.folder || /[\\/]$/.test(destination) || forms.some((form) => {
+                if (place.chain.links.has(form) || (place.budget.left -= 1) < 0)
+                    return true;
+                try {
+                    return (0, node_fs_1.lstatSync)(form).isDirectory() || (0, node_fs_1.lstatSync)(form).isSymbolicLink();
+                }
+                catch {
+                    return false;
+                }
+            });
+            if (!pair.folder)
+                linkPaths.push(...forms);
+            if (!folder)
+                continue;
+            for (const source of sources.values) {
+                linkPaths.push(...pathForms(`${destination}/${baseName(source.replace(/[\\/]+$/, ''))}`, place.folders, place.budget, place.chain.links).forms.slice(1));
+            }
+        }
+        let targets = sources.unknown ? null : [];
+        for (const source of sources.values) {
+            if (targets === null)
+                break;
+            if (pair.copied) {
+                // A moved or copied link: where the link the source names leads, if it is one (made in the chain, or on disk now).
+                const { forms } = pathForms(source, place.folders, place.budget, place.chain.links);
+                for (const form of forms.slice(1)) {
+                    const made = place.chain.links.get(form);
+                    if (made === null) {
+                        targets = null;
+                        break;
+                    }
+                    if (made)
+                        targets.push(...made);
+                    if ((place.budget.left -= 1) < 0) {
+                        targets = null;
+                        break;
+                    }
+                    try {
+                        if ((0, node_fs_1.lstatSync)(form).isSymbolicLink())
+                            targets.push((0, node_path_1.resolve)((0, node_path_1.dirname)(form), (0, node_fs_1.readlinkSync)(form)));
+                    }
+                    catch { /* not a link */ }
+                }
+                continue;
+            }
+            // A symbolic link's text is read from the link's own folder (and, for `ln -r`, from the chain's folders).
+            if (pair.symbolic && !(0, node_path_1.isAbsolute)(expandHome(source)))
+                for (const link of linkPaths)
+                    targets.push((0, node_path_1.resolve)((0, node_path_1.dirname)(link), expandHome(source)));
+            targets.push(...pathForms(source, place.folders, place.budget, place.chain.links).forms.slice(1));
+        }
+        if (targets !== null && targets.length === 0)
+            continue;
+        for (const link of new Set(linkPaths)) {
+            const before = place.chain.links.get(link);
+            // A target under the link's own path is one of the superset's other readings, not where this link leads.
+            const own = targets?.filter((target) => target !== link && !target.startsWith(`${link}${node_path_1.sep}`)) ?? null;
+            if (own !== null && own.length === 0)
+                continue;
+            place.chain.links.set(link, before === null || own === null ? null : [...new Set([...(before ?? []), ...own])].slice(0, MAX_VALUES));
+        }
+    }
+}
 const FOLDER_CHANGES = new Set(['cd', 'pushd', 'set-location', 'sl', 'chdir', 'push-location']);
 // Shell keywords before the command they run, and programs that run the command after their own flags.
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'time', 'coproc', 'nohup', 'setsid', 'exec', 'command', 'builtin', 'unbuffer']);
@@ -617,7 +789,7 @@ function namedFolders(words, place) {
         const { values, unknown } = expandVariables(word, place);
         lost ||= unknown || !word;
         for (const value of values) {
-            const { forms, unresolved } = pathForms(value, place.folders, place.budget);
+            const { forms, unresolved } = pathForms(value, place.folders, place.budget, place.chain.links);
             lost ||= unresolved;
             for (const form of forms.slice(1))
                 if (!folders.includes(form) && folders.length < MAX_FOLDERS)
@@ -655,7 +827,7 @@ function enterFolder(args, place) {
                 targets.push(`${entry}/${value}`);
     }
     for (const value of targets) {
-        const { forms, unresolved } = pathForms(value, place.folders, place.budget);
+        const { forms, unresolved } = pathForms(value, place.folders, place.budget, place.chain.links);
         if (forms.some((form) => HOST_CONFIG_FOLDER.test(form.replace(/\\/g, '/'))))
             return 'marrow-control';
         if (unresolved)
@@ -939,7 +1111,7 @@ function desugar(command) {
  * the body of each substitution as a command of its own.
  */
 function unparsedKind(command, place, dialect) {
-    const before = { ...place, folders: [...place.folders], chain: { ...place.chain, vars: new Map(place.chain.vars) } };
+    const before = { ...place, folders: [...place.folders], chain: { ...place.chain, vars: new Map(place.chain.vars), links: new Map(place.chain.links) } };
     const found = piecesKind(command, place);
     if (found === 'marrow-control')
         return found;
@@ -1043,6 +1215,7 @@ function segmentKind(segment, place, dialect) {
     }
     const moved = namedFolders(flagged, place);
     const here = flagged.length ? { ...place, folders: [...place.folders, ...moved.folders], lost: place.lost || moved.lost } : place;
+    recordLinks(lowered, args, here);
     for (const output of segment.outputs) {
         const kind = take(wordKind(output, here)) ?? take(writeTargetKind(output, here));
         if (kind)
@@ -1123,7 +1296,7 @@ function selfProtectKind(event, cwd) {
         let found = null;
         for (const text of texts) {
             for (const dialect of dialects) {
-                found = stricter(found, shellKind(text, { folders: [folder], budget, depth: 0, chain: { vars: new Map(), lost: false, moved: false } }, dialect));
+                found = stricter(found, shellKind(text, { folders: [folder], budget, depth: 0, chain: { vars: new Map(), lost: false, moved: false, links: new Map() } }, dialect));
                 if (found === 'marrow-control')
                     return found;
             }
