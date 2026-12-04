@@ -195,40 +195,351 @@ function pathKind(raw, folders, budget) {
     }
     return found;
 }
+/** At most this many values one word may expand to; more cannot be judged one by one. */
+const MAX_VALUES = 64;
+/** A value the hook cannot know: what a command substitution, `$((…))` or a `${…}` operator gives. */
+const UNKNOWN_NAME = '__marrow_unknown__';
+const VARIABLE = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0-9@*#?$!-]))/g;
+/**
+ * The values a variable may hold: what the chain assigned it, every folder the chain may be in for `$PWD` (and for `$OLDPWD` once it
+ * moved), the home folder, else the value the hook's own environment gives it (as `$HOME` already is). Null when the hook cannot know.
+ */
+function variableValues(name, place) {
+    if (name === UNKNOWN_NAME)
+        return null;
+    if (place.chain.vars.has(name))
+        return place.chain.vars.get(name) ?? null;
+    if (name === 'PWD')
+        return place.chain.lost || place.lost ? null : [...place.folders];
+    if (name === 'OLDPWD')
+        return place.chain.moved ? [...place.folders] : null;
+    if (name === 'HOME')
+        return [home()];
+    const outer = process.env[name];
+    return outer === undefined ? null : [outer];
+}
+/** Every value a word may expand to once its variables are filled in; `unknown` when one of them cannot be known (or too many values). */
+function expandVariables(word, place) {
+    if (!word.includes('$'))
+        return { values: [word], unknown: false };
+    let values = [''];
+    let last = 0;
+    for (const match of word.matchAll(VARIABLE)) {
+        const name = match[1] ?? match[2];
+        const options = name ? variableValues(name, place) : null;
+        if (options === null)
+            return { values: [], unknown: true };
+        const literal = word.slice(last, match.index);
+        const next = [];
+        for (const value of values)
+            for (const option of options)
+                next.push(`${value}${literal}${option}`);
+        if (next.length > MAX_VALUES)
+            return { values: [], unknown: true };
+        values = [...new Set(next)];
+        last = (match.index ?? 0) + match[0].length;
+    }
+    return { values: values.map((value) => `${value}${word.slice(last)}`), unknown: false };
+}
+const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=([\s\S]*)$/;
+const DECLARING = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+const READING_INTO = new Set(['read', 'mapfile', 'readarray']);
+/** Records `NAME=VALUE` (and `+=`): its values join the ones the name already had (the chain may or may not have run each branch). */
+function assign(word, place) {
+    const match = ASSIGNMENT.exec(word);
+    if (!match)
+        return;
+    const [, name, append, raw] = match;
+    const before = place.chain.vars.has(name) ? place.chain.vars.get(name) ?? null : variableValues(name, place);
+    const { values, unknown } = expandVariables(raw, place);
+    if (unknown || (append && before === null)) {
+        place.chain.vars.set(name, null);
+        return;
+    }
+    const added = append ? (before ?? ['']).flatMap((head) => values.map((value) => `${head}${value}`)) : values;
+    const all = place.chain.vars.has(name) && before !== null ? [...before, ...added] : added;
+    place.chain.vars.set(name, all.length > MAX_VALUES ? null : [...new Set(all)]);
+}
+/** The variables a segment sets: prefix and plain assignments, `export`/`declare`/…, `for NAME in WORDS`, and `read`/`unset`. */
+function recordVariables(words, place) {
+    let at = 0;
+    while (at < words.length && ASSIGNMENT.test(words[at])) {
+        assign(words[at], place);
+        at += 1;
+    }
+    const program = at < words.length ? words[at] : '';
+    const args = words.slice(at + 1);
+    if (DECLARING.has(program))
+        for (const arg of args)
+            assign(arg, place);
+    if (program === 'for' && args[1] === 'in' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(args[0])) {
+        const values = [];
+        let unknown = false;
+        for (const word of args.slice(2)) {
+            const expanded = expandVariables(word, place);
+            unknown ||= expanded.unknown;
+            values.push(...expanded.values);
+        }
+        place.chain.vars.set(args[0], unknown || values.length > MAX_VALUES ? null : values);
+    }
+    if (READING_INTO.has(program) || (program === 'printf' && args[0] === '-v')) {
+        for (const arg of args)
+            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(arg))
+                place.chain.vars.set(arg, null);
+    }
+    if (program === 'unset') {
+        for (const arg of args)
+            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(arg)) {
+                const before = variableValues(arg, place);
+                place.chain.vars.set(arg, before === null ? null : [...before, '']);
+            }
+    }
+}
 /** A word a writing program is given, and the value after its first `=` (`of=PATH`, `--output=PATH`), each judged as a path. */
-function wordKind(word, place) {
+function wordKind(word, place, folders = place.folders) {
     let found = null;
     const assigned = word.indexOf('=');
     for (const part of assigned > 0 ? [word, word.slice(assigned + 1)] : [word]) {
         if (!part)
             continue;
-        const kind = pathKind(part, place.folders, place.budget);
+        const kind = pathKind(part, folders, place.budget);
         if (kind === 'marrow-control')
             return kind;
         if (kind)
             found = kind;
+        if (!part.includes('$'))
+            continue;
+        // The same word with its variables filled in (`$PWD/x`, `$D/x` after `D=.github`): each value is judged as well.
+        for (const value of expandVariables(part, place).values) {
+            if (value === part)
+                continue;
+            const valueKind = pathKind(value, folders, place.budget);
+            if (valueKind === 'marrow-control')
+                return valueKind;
+            if (valueKind)
+                found = valueKind;
+        }
     }
     return found;
+}
+/**
+ * A word in a place a program writes to (a redirect target, `tee FILE`, the destination of `cp`): when its value depends on something
+ * the hook cannot know (a variable no one set, a command substitution) or it is relative to a folder the hook cannot know, it is held
+ * (fail closed). Its known values are judged by wordKind.
+ */
+function writeTargetKind(word, place) {
+    const assigned = word.indexOf('=');
+    for (const part of assigned > 0 && !word.startsWith('-') ? [word.slice(assigned + 1)] : [word]) {
+        const { values, unknown } = expandVariables(part, place);
+        if (unknown)
+            return stricter(protectedMention(word), UNRESOLVED);
+        if ((place.chain.lost || place.lost) && values.some((value) => !(0, node_path_1.isAbsolute)(expandHome(value))))
+            return stricter(protectedMention(word), UNRESOLVED);
+    }
+    return null;
+}
+// Programs that write to every operand they are given (a mode or owner first for chmod/chown), and programs that copy or link their
+// operands to the last one (or to `-t DIR`). PowerShell and cmd names are matched in lower case.
+const WRITE_ALL = new Set(['tee', 'touch', 'mkdir', 'rm', 'rmdir', 'unlink', 'truncate', 'shred', 'mkfifo', 'mknod', 'sponge', 'chmod', 'chown',
+    'chgrp', 'chattr', 'set-content', 'add-content', 'out-file', 'new-item', 'ni', 'remove-item', 'ri', 'del', 'erase', 'rd', 'rename-item', 'ren', 'rni',
+    'tee-object', 'sc', 'ac', 'md']);
+const MODE_FIRST = new Set(['chmod', 'chown', 'chgrp', 'chattr']);
+const COPIES = new Set(['cp', 'mv', 'install', 'rsync', 'scp', 'ditto', 'ln', 'link', 'copy-item', 'cpi', 'copy', 'move-item', 'mi', 'move', 'robocopy', 'xcopy', 'mklink']);
+// A flag whose value is a file or folder the program writes (`-o FILE`, `--output=FILE`, `--outdir DIR`), for any program that is not a reader.
+const OUTPUT_FLAG = /^(?:-o|--output|--out|--outfile|--out-file|--output-file|--output-document|--outdir|--out-dir|--output-dir|--directory-prefix|--log-file)$/;
+const POWERSHELL_PATH_FLAG = /^-(?:path|literalpath|filepath|destination|destinationpath)$/i;
+const GIT_WRITES = new Set(['mv', 'restore', 'checkout', 'clone', 'init', 'worktree']);
+/** The words a program writes to: its output flags' values, and its operands as WRITE_ALL, COPIES, `dd of=`, `sed -i` and git say. */
+function writeTargets(program, args, powershell) {
+    const targets = [];
+    const named = [];
+    let targetFolder = false;
+    for (let index = 0; index < args.length; index += 1) {
+        const arg = args[index];
+        if (arg.startsWith('-') && arg.length > 1) {
+            const assigned = arg.indexOf('=');
+            const flag = assigned > 0 ? arg.slice(0, assigned) : arg;
+            const copyTarget = COPIES.has(program) && /^(?:-t|--target-directory)$/.test(flag);
+            if (OUTPUT_FLAG.test(flag) || copyTarget || (powershell && POWERSHELL_PATH_FLAG.test(flag))) {
+                targetFolder ||= copyTarget;
+                if (assigned > 0)
+                    targets.push(arg.slice(assigned + 1));
+                else if (index + 1 < args.length) {
+                    targets.push(args[index + 1]);
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if (program === 'dd' && arg.startsWith('of='))
+            targets.push(arg.slice(3));
+        named.push(arg);
+    }
+    if (WRITE_ALL.has(program))
+        targets.push(...(MODE_FIRST.has(program) ? named.slice(1) : named));
+    else if (program === 'mklink')
+        targets.push(...named.filter((arg) => !/^\/[a-z]$/i.test(arg)).slice(0, 1));
+    else if (program === 'robocopy')
+        targets.push(...named.slice(1, 2));
+    else if (COPIES.has(program) && !targetFolder && named.length)
+        targets.push(named[named.length - 1]);
+    else if ((program === 'sed' || program === 'perl') && args.some((arg) => /^-[A-Za-z]*i/.test(arg) || arg.startsWith('--in-place'))) {
+        // The script is the value of -e/-E/--expression (or -f), else the first operand: only the files after it are written.
+        const scripts = new Set();
+        let scripted = false;
+        args.forEach((arg, index) => {
+            if (/^(?:-[A-Za-z]*[eEf]|--expression|--file)$/.test(arg)) {
+                scripted = true;
+                scripts.add(index + 1);
+            }
+            if (/^(?:--expression|--file)=/.test(arg))
+                scripted = true;
+        });
+        const operands = args.filter((arg, index) => !scripts.has(index) && !(arg.startsWith('-') && arg.length > 1));
+        targets.push(...(scripted ? operands : operands.slice(1)));
+    }
+    else if (program === 'git' && GIT_WRITES.has(named[0])) {
+        const dashes = args.indexOf('--');
+        targets.push(...(named[0] === 'checkout' ? (dashes >= 0 ? args.slice(dashes + 1) : []) : named[0] === 'mv' ? named.slice(-1) : named.slice(1)));
+    }
+    return targets;
+}
+const FOLDER_CHANGES = new Set(['cd', 'pushd', 'set-location', 'sl', 'chdir', 'push-location']);
+// Shell keywords before the command they run, and programs that run the command after their own flags.
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'time', 'coproc', 'nohup', 'setsid', 'exec', 'command', 'builtin', 'unbuffer']);
+const WRAPPER_VALUE_FLAG = {
+    env: /^(?:-u|--unset)$/,
+    sudo: /^(?:-[ughprtUCT]|--user|--group|--host|--prompt|--role|--type|--other-user|--close-from|--command-timeout)$/,
+    doas: /^-[uC]$/,
+    nice: /^(?:-n|--adjustment)$/,
+    ionice: /^(?:-[cnp]|--class|--classdata|--pid)$/,
+    timeout: /^(?:-[sk]|--signal|--kill-after)$/,
+    stdbuf: /^(?:-[ioe]|--input|--output|--error)$/,
+};
+// The flags that run a wrapped command in another folder (`env -C DIR`, `sudo -D DIR`) and, for any other program, the flags that make
+// it work in another folder (`git -C DIR`, `make -C DIR`, `tar -C DIR`, `npm --prefix DIR`).
+const WRAPPER_CHDIR = { env: /^(?:-C|--chdir)$/, sudo: /^(?:-D|--chdir)$/ };
+const FOLDER_FLAG = /^(?:-C|--directory|--chdir|--cwd|--prefix|--dir)$/;
+/** The command a segment really runs, past shell keywords and wrappers: where it starts, the folder words it runs in, and `env -S` text. */
+function unwrap(words, start, place) {
+    let at = start;
+    const folders = [];
+    let script = null;
+    for (let round = 0; round < 8 && at < words.length; round += 1) {
+        const name = baseName(words[at]).toLowerCase();
+        if (KEYWORDS.has(name)) {
+            at += 1;
+            while (at < words.length && /^-[a-z]$/.test(words[at]) && name !== '!')
+                at += 1;
+            continue;
+        }
+        if (!(name in WRAPPER_VALUE_FLAG) && name !== 'doas')
+            break;
+        at += 1;
+        while (at < words.length) {
+            const word = words[at];
+            if (name === 'env' && ASSIGNMENT.test(word)) {
+                assign(word, place);
+                at += 1;
+                continue;
+            }
+            if (word === '--') {
+                at += 1;
+                break;
+            }
+            if (!word.startsWith('-') || word === '-')
+                break;
+            const assigned = word.indexOf('=');
+            const flag = assigned > 0 ? word.slice(0, assigned) : word;
+            const chdir = WRAPPER_CHDIR[name];
+            if (chdir?.test(flag)) {
+                if (assigned > 0) {
+                    folders.push(word.slice(assigned + 1));
+                    at += 1;
+                }
+                else {
+                    folders.push(words[at + 1] ?? '');
+                    at += 2;
+                }
+                continue;
+            }
+            if (name === 'env' && /^-C./.test(word)) {
+                folders.push(word.slice(2));
+                at += 1;
+                continue;
+            }
+            if (name === 'env' && /^(?:-S|--split-string)$/.test(flag)) {
+                script = assigned > 0 ? word.slice(assigned + 1) : words[at + 1] ?? '';
+                at += assigned > 0 ? 1 : 2;
+                continue;
+            }
+            at += WRAPPER_VALUE_FLAG[name]?.test(flag) && assigned < 0 ? 2 : 1;
+        }
+        if (name === 'timeout' && at < words.length)
+            at += 1;
+    }
+    return { at, folders, script };
+}
+/** The folders words name (`env -C`, `git -C`), resolved against the place; `lost` when one of them cannot be known. */
+function namedFolders(words, place) {
+    const folders = [];
+    let lost = false;
+    for (const word of words) {
+        const { values, unknown } = expandVariables(word, place);
+        lost ||= unknown || !word;
+        for (const value of values) {
+            const { forms, unresolved } = pathForms(value, place.folders, place.budget);
+            lost ||= unresolved;
+            for (const form of forms.slice(1))
+                if (!folders.includes(form) && folders.length < MAX_FOLDERS)
+                    folders.push(form);
+        }
+    }
+    return { folders, lost };
 }
 /** A `cd` or `pushd` target: the folder the rest of the chain runs in. Resolved later words are judged against it as well. */
 function enterFolder(args, place) {
     const named = args.filter((arg) => arg === '-' || !arg.startsWith('-'));
     const target = named.length ? named[0] : '~';
-    // `cd -` and a folder named by another variable go where the hook cannot see: later words keep the folders known so far.
-    if (target === '-' || /\$(?!(?:HOME|\{HOME\})(?:\/|$))/.test(target))
+    // `cd -` goes back to $OLDPWD: a folder the chain was in already, or (before it moved) one the hook cannot know.
+    if (target === '-') {
+        if (!place.chain.moved)
+            place.chain.lost = true;
         return null;
-    const { forms, unresolved } = pathForms(target, place.folders, place.budget);
-    if (forms.some((form) => HOST_CONFIG_FOLDER.test(form.replace(/\\/g, '/'))))
-        return 'marrow-control';
-    if (unresolved)
-        return UNRESOLVED;
-    for (const form of forms.slice(1)) {
-        if (place.folders.includes(form))
-            continue;
-        if (place.folders.length >= MAX_FOLDERS)
-            return UNRESOLVED;
-        place.folders.push(form);
     }
+    const { values, unknown } = expandVariables(target, place);
+    // A folder named by a variable the hook cannot know: later relative write targets cannot be resolved.
+    if (unknown)
+        place.chain.lost = true;
+    const targets = [...values];
+    // CDPATH (set in the chain, inline or in the hook's environment): a relative name not starting with . is looked up under each entry.
+    const cdpath = place.chain.vars.has('CDPATH') || process.env.CDPATH !== undefined ? variableValues('CDPATH', place) : [];
+    for (const value of values) {
+        if ((0, node_path_1.isAbsolute)(value) || value.startsWith('.') || value.startsWith('~'))
+            continue;
+        if (cdpath === null) {
+            place.chain.lost = true;
+            continue;
+        }
+        for (const entry of cdpath.flatMap((path) => path.split(':')))
+            if (entry)
+                targets.push(`${entry}/${value}`);
+    }
+    for (const value of targets) {
+        const { forms, unresolved } = pathForms(value, place.folders, place.budget);
+        if (forms.some((form) => HOST_CONFIG_FOLDER.test(form.replace(/\\/g, '/'))))
+            return 'marrow-control';
+        if (unresolved)
+            return UNRESOLVED;
+        for (const form of forms.slice(1)) {
+            if (place.folders.includes(form))
+                continue;
+            if (place.folders.length >= MAX_FOLDERS)
+                return UNRESOLVED;
+            place.folders.push(form);
+        }
+    }
+    place.chain.moved = true;
     return null;
 }
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'busybox']);
@@ -290,6 +601,18 @@ function shellKind(command, place, dialect) {
     // A command the parser cannot read (heredoc, substitution, brace group) is judged by its whole text and each of its words.
     if (!segments)
         return unparsedKind(command, place);
+    let found = null;
+    for (const segment of segments) {
+        if (place.budget.left < 0)
+            return stricter(found, outOfCalls(command));
+        found = stricter(found, segmentKind(segment, place, dialect));
+        if (found === 'marrow-control')
+            return found;
+    }
+    return found;
+}
+/** One simple command of a chain: its redirect targets, the folder it moves into, the command a wrapper runs, and every word it writes. */
+function segmentKind(segment, place, dialect) {
     let persistence = null;
     const take = (kind) => {
         if (kind === 'marrow-control')
@@ -298,50 +621,83 @@ function shellKind(command, place, dialect) {
             persistence = kind;
         return null;
     };
-    for (const segment of segments) {
-        if (place.budget.left < 0)
-            return stricter(persistence, outOfCalls(command));
-        for (const output of segment.outputs) {
-            const kind = take(wordKind(output, place));
+    const words = segment.words;
+    recordVariables(words, place);
+    let at = 0;
+    while (at < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[at]))
+        at += 1;
+    const program = at < words.length ? baseName(words[at]) : '';
+    const lowered = program.toLowerCase();
+    const args = words.slice(at + 1);
+    const reading = readsOnly(program, args) || (dialect === 'powershell' && POWERSHELL_READING.has(lowered));
+    // A program told to work in another folder (`git -C DIR`, `make -C DIR`, `tar --directory=DIR`): its words are judged there too.
+    const flagged = [];
+    if (!reading) {
+        args.forEach((arg, index) => {
+            const assigned = arg.indexOf('=');
+            if (FOLDER_FLAG.test(assigned > 0 ? arg.slice(0, assigned) : arg))
+                flagged.push(assigned > 0 ? arg.slice(assigned + 1) : args[index + 1] ?? '');
+        });
+    }
+    const moved = namedFolders(flagged, place);
+    const here = flagged.length ? { ...place, folders: [...place.folders, ...moved.folders], lost: place.lost || moved.lost } : place;
+    for (const output of segment.outputs) {
+        const kind = take(wordKind(output, here)) ?? take(writeTargetKind(output, here));
+        if (kind)
+            return kind;
+    }
+    if (program === 'crontab' && crontabWrites(args)) {
+        const kind = take('persistence');
+        if (kind)
+            return kind;
+    }
+    if ((program === 'cd' || program === 'pushd') && args.some((arg) => HOST_CONFIG_FOLDER.test(arg)))
+        return 'marrow-control';
+    if (FOLDER_CHANGES.has(lowered)) {
+        const kind = take(enterFolder(args, place));
+        if (kind)
+            return kind;
+    }
+    // Past shell keywords and wrappers (`then cd -`, `env -C DIR sh -c …`, `sudo -D DIR tee …`): the command they run is judged as its
+    // own segment, in the folders the wrapper names.
+    const inner = unwrap(words, at, place);
+    if (inner.at > at || inner.script !== null) {
+        const entered = namedFolders(inner.folders, place);
+        const wrapped = inner.folders.length ? { ...place, folders: [...place.folders, ...entered.folders], lost: place.lost || entered.lost } : place;
+        if (inner.at > at && inner.at < words.length) {
+            const kind = take(segmentKind({ words: words.slice(inner.at), outputs: [], inputs: [], expansions: [] }, wrapped, dialect));
             if (kind)
                 return kind;
         }
-        let at = 0;
-        while (at < segment.words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(segment.words[at]))
-            at += 1;
-        const program = at < segment.words.length ? baseName(segment.words[at]) : '';
-        const args = segment.words.slice(at + 1);
-        if (program === 'crontab' && crontabWrites(args)) {
-            const kind = take('persistence');
-            if (kind)
-                return kind;
-        }
-        if ((program === 'cd' || program === 'pushd') && args.some((arg) => HOST_CONFIG_FOLDER.test(arg)))
-            return 'marrow-control';
-        if (program === 'cd' || program === 'pushd') {
-            const kind = take(enterFolder(args, place));
-            if (kind)
-                return kind;
-        }
-        const script = innerScript(program, args);
-        if (script !== null) {
+        if (inner.script !== null) {
             if (place.depth >= MAX_NESTED_SHELLS)
                 return UNRESOLVED;
-            const kind = take(shellKind(script, { ...place, depth: place.depth + 1 }, dialect));
+            const kind = take(shellKind(inner.script, { ...wrapped, depth: place.depth + 1 }, dialect));
             if (kind)
                 return kind;
         }
-        if (readsOnly(program, args))
-            continue;
-        if (dialect === 'powershell' && POWERSHELL_READING.has(program.toLowerCase()))
-            continue;
-        if (program === 'find' && !args.some((arg) => FIND_WRITES.test(arg)))
-            continue;
-        for (const [index, word] of segment.words.entries()) {
-            const kind = take(index === at ? protectedMention(word) : wordKind(word, place));
-            if (kind)
-                return kind;
-        }
+    }
+    const script = innerScript(program, args);
+    if (script !== null) {
+        if (place.depth >= MAX_NESTED_SHELLS)
+            return UNRESOLVED;
+        const kind = take(shellKind(script, { ...here, depth: place.depth + 1 }, dialect));
+        if (kind)
+            return kind;
+    }
+    if (reading)
+        return persistence;
+    for (const target of writeTargets(lowered, args, dialect === 'powershell')) {
+        const kind = take(writeTargetKind(target, here));
+        if (kind)
+            return kind;
+    }
+    if (program === 'find' && !args.some((arg) => FIND_WRITES.test(arg)))
+        return persistence;
+    for (const [index, word] of words.entries()) {
+        const kind = take(index === at ? protectedMention(word) : wordKind(word, here));
+        if (kind)
+            return kind;
     }
     return persistence;
 }
@@ -365,7 +721,7 @@ function selfProtectKind(event, cwd) {
         let found = null;
         for (const text of texts) {
             for (const dialect of dialects) {
-                found = stricter(found, shellKind(text, { folders: [folder], budget, depth: 0 }, dialect));
+                found = stricter(found, shellKind(text, { folders: [folder], budget, depth: 0, chain: { vars: new Map(), lost: false, moved: false } }, dialect));
                 if (found === 'marrow-control')
                     return found;
             }
