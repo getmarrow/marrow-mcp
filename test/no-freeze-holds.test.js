@@ -25,7 +25,9 @@ const M0_TEXT = (receipt) => `Held for the owner's approval (receipt ${receipt})
 const DIALOG_TEXT = 'Marrow holds this action for your approval. Approve only if you authorize this exact action; Marrow records your answer. Reason: Production deploys need approval.';
 const LEGACY_ASK_TEXT = 'Marrow requires owner review before this action. Approve only if you authorize this exact action. Reason: Production deploys need approval.';
 const runtimeCalls = (h) => h.requests().filter((r) => r.path === '/v1/agent/runtime');
-const withHarness = (fn) => { const h = keyedHarness(); try { return fn(h); } finally { h.cleanup(); } };
+// realClock: the test is about the hook's own time budget, so the suite's clock preload is not applied to its hooks.
+const REAL_CLOCK = { extraEnv: { MARROW_TEST_REAL_HOOK_CLOCK: '1' } };
+const withHarness = (fn, options) => { const h = keyedHarness(options); try { return fn(h); } finally { h.cleanup(); } };
 const legacyRuntime = (receipt = 'gate-legacy') => {
   const runtime = hostRuntime(receipt);
   for (const field of ['host_approval_endpoint', 'host_approval_accepted', 'host_approval_trust', 'approval_categories', 'verified_approval_required', 'verified_approval_categories']) delete runtime.completion_contract.owner_approval[field];
@@ -382,7 +384,7 @@ test('M2-9 (GAP-12/M3): the backend is slow (past the hook budget) on the E2 sha
         assert.equal(reasonOf(held), HELD_SLOW_TEXT);
         assert.equal(asks(held), false);
       }
-    });
+    }, REAL_CLOCK);
   }
 });
 

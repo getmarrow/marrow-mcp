@@ -30,6 +30,9 @@ const { PERMISSION_REQUEST_HOOK_COMMAND, ACTION_RESULT_HOOK_COMMAND, NATIVE_HOOK
 const CLI = join(__dirname, '..', 'dist', 'cli.js');
 const MOCK = join(__dirname, 'support', 'host-approval-fetch-mock.cjs');
 const POST_HOOK_PROBE = join(__dirname, 'support', 'post-hook-probe.cjs');
+// The hooks without their time limit: for tests that compare what two hook processes send, so no run is cut by a busy machine.
+const CLOCK = join(__dirname, 'support', 'no-hook-clock.cjs');
+const NO_CLOCK = `--require=${MOCK} --require=${CLOCK}`;
 const FIXTURES = join(__dirname, 'fixtures', 'host-approvals');
 const fixture = (name) => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8'));
 
@@ -94,7 +97,8 @@ function noProofRuntime(receipt = 'gate-held') {
   return runtime;
 }
 
-function harness() {
+// realClock: the test is about the hook's own time limit (its budget), so the suite's clock preload is not applied to this harness's hooks.
+function harness({ realClock = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'marrow-host-approvals-'));
   const home = join(dir, 'home');
   const mockDir = join(dir, 'mock');
@@ -117,7 +121,7 @@ function harness() {
       env: {
         PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://api.example.test',
         MARROW_AGENT_ID: 'agent-one', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false',
-        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...env,
+        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...(realClock ? { MARROW_TEST_REAL_HOOK_CLOCK: '1' } : {}), ...env,
       },
       encoding: 'utf8',
       timeout: 30_000,
@@ -136,7 +140,7 @@ function harness() {
       env: {
         PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://api.example.test',
         MARROW_AGENT_ID: 'agent-one', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false',
-        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...env,
+        MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...(realClock ? { MARROW_TEST_REAL_HOOK_CLOCK: '1' } : {}), ...env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -167,6 +171,18 @@ function harness() {
 }
 
 const hostReports = (h) => h.requests().filter((r) => r.path.endsWith('/host-approval'));
+/** What the clock preload recorded in this harness, per half: `deadline` (the hook's own) and `normalization`. */
+const clockHalves = (h) => {
+  const file = join(h.dir, 'mock', 'clock-off.jsonl');
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  return { deadline: lines.filter((line) => line.half === 'deadline').length, normalization: lines.filter((line) => line.half === 'normalization').length };
+};
+/** Both halves of the clock preload were used by the hook: a half no hook asks for is a half that does nothing. */
+const assertClockOff = (h, label) => {
+  const halves = clockHalves(h);
+  assert.ok(halves.deadline >= 1, `${label}: the hook never asked for its deadline, so the deadline half of the clock preload did not apply`);
+  assert.ok(halves.normalization >= 1, `${label}: the clock preload did not apply to the normalization`);
+};
 const commits = (h) => h.requests().filter((r) => r.path === '/v1/agent/commit');
 // Pre-action gates only (a prompt hook may also ask the runtime for a brief).
 const runtimes = (h) => h.requests().filter((r) => r.path === '/v1/agent/runtime' && /^classified \S+ action: /.test(r.body?.action || ''));
@@ -973,7 +989,7 @@ test('lifecycle records are per attempt: a retried action never reuses an event 
 
 test('L-1: Codex answers inside its hook budget when Marrow is slow (an owner-protected action stays held, others keep the outage policy)', async () => {
   const codex = { MARROW_TEST_HOST_PROCESS: '/usr/local/bin/codex exec deploy' };
-  const h = harness();
+  const h = harness({ realClock: true });
   try {
     h.setConfig({ runtime: verifiedRuntime(), status: { 'gate-held': 'pending' } });
     h.run('codex-pre-action-hook', fixture('codex-pre-tool-use.json'), codex);
@@ -1150,7 +1166,7 @@ test('HIGH-N1: when Marrow is slow, a held action on Codex, Cursor, Grok and Gem
       ['grok', 'grok-pre-action-hook', fixture('grok-pre-tool-use.json'), {}, null],
       ['gemini', 'gemini-pre-action-hook', fixture('gemini-before-tool.json'), {}, null],
     ]) {
-      const h = harness();
+      const h = harness({ realClock: true });
       try {
         h.setConfig({ runtime: hostRuntime(), status: { 'gate-held': 'pending' } });
         if (session) h.run('cursor-session-hook', fixture(session));
@@ -1930,7 +1946,7 @@ test('LOW-R5-2: Codex config forms: dotted -c profile keys, [profiles] tables, i
 test('MEDIUM-R5-1: a held action with a 32 KB command on Codex is denied within its budget, whether Marrow answers or never does', async () => {
   const big = `wrangler deploy --env production --var ${'a='.repeat(16_384)}`;
   for (const delay of [0, 8_000]) {
-    const h = harness();
+    const h = harness({ realClock: true });
     try {
       h.setConfig({ runtime: hostRuntime(), status: { 'gate-held': 'pending' }, runtimeDelayMs: delay });
       const out = await h.runAsync('codex-pre-action-hook', { ...fixture('codex-pre-tool-use.json'), tool_input: { command: big } }, codexExec);
@@ -2100,7 +2116,10 @@ test('Collision matrix at the hook: actions that differ only after a redacted sp
       const payload = input.kind === 'mcp'
         ? { ...fixture('claude-pre-tool-use.json'), tool_name: input.tool, tool_input: input.input }
         : { ...fixture('claude-pre-tool-use.json'), tool_input: { command: input.command, description: 'held call' } };
-      const out = h.run('claude-pre-action-hook', payload);
+      // This test compares what two hook processes send, not how fast they answer: a run cut by the time limit sends the
+      // placeholder and would split a pair that is one action. The cut itself has its own tests (m2-exact-action D3, D3b, D3c).
+      const out = h.run('claude-pre-action-hook', payload, { NODE_OPTIONS: NO_CLOCK });
+      assertClockOff(h, 'collision matrix');
       const sent = h.requests().map((request) => request.body).filter((body) => body?.normalized_action);
       assert.ok(sent.length > 0, 'the normalized action was sent');
       assert.equal(out.stdout.includes(secret) || out.stderr.includes(secret), false, 'the secret is not in hook output');
@@ -2127,7 +2146,6 @@ test('Collision matrix at the hook: actions that differ only after a redacted sp
 test('A replaced secret marks the action truncated and changes nothing else: every host answers, holds and reports the same as without the flag', () => {
   const STRIP = join(__dirname, 'support', 'strip-redaction-truncated.cjs');
   // This test checks the flag, not the time limit, so its hooks run without the clock; the time limit has its own tests.
-  const CLOCK = join(__dirname, 'support', 'no-hook-clock.cjs');
   const scrub = (text) => String(text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '<time>')
     .replace(/((?:pretool|posttool|attempt)-[0-9a-f]{32})-[0-9a-f]{12}/g, '$1-<attempt>')
@@ -2165,17 +2183,15 @@ test('A replaced secret marks the action truncated and changes nothing else: eve
         const h = harness();
         try {
           h.setConfig(config);
-          const preloads = strip ? `--require=${MOCK} --require=${CLOCK} --require=${STRIP}` : `--require=${MOCK} --require=${CLOCK}`;
-          const out = h.run(entrypoint, payload(command), { ...env, NODE_OPTIONS: preloads });
+          const out = h.run(entrypoint, payload(command), { ...env, NODE_OPTIONS: strip ? `${NO_CLOCK} --require=${STRIP}` : NO_CLOCK });
           const sent = h.requests().map((request) => request.body?.normalized_action).filter(Boolean);
           if (!strip) sentTruncated.push(...sent.map((action) => action.truncated));
           if (strip) assert.equal(sent.some((action) => 'truncated' in action), false, `${host}: the preload strips the flag`);
           const all = JSON.stringify(h.requests()) + out.stdout + out.stderr;
           assert.equal(all.includes(secret), false, `${label} / ${host}: the secret is in no request or output`);
+          assert.ok(sent.length > 0, `${label} / ${host}: no normalized action was sent, so nothing was checked`);
           assert.equal(sent.every((action) => typeof action.tool_input?.command_sha256 === 'string'), true, `${label} / ${host}: the hook deadline cut a run`);
-          const clockOff = join(h.dir, 'mock', 'clock-off.jsonl');
-          const clockLines = existsSync(clockOff) ? readFileSync(clockOff, 'utf8').split('\n').filter(Boolean).length : 0;
-          assert.ok(clockLines >= 1, `${label} / ${host}: the clock preload did not apply`);
+          assertClockOff(h, `${label} / ${host}`);
           return view(h, out);
         } finally { h.cleanup(); }
       };
@@ -2185,6 +2201,40 @@ test('A replaced secret marks the action truncated and changes nothing else: eve
   // Where a normalized action was sent, it carried the flag (so Marrow never reuses an approval for it).
   assert.ok(sentTruncated.length > 0);
   assert.equal(sentTruncated.every((flag) => flag === true), true);
+});
+
+test('A dummy secret in a command the hook clock cuts (first pass or exact pass) is in no request, output or file; the cut action is keyed and truncated', () => {
+  // The cut is a scripted clock (test/support/cut-hook-clock.cjs), never real time: the same on every machine.
+  const CUT = join(__dirname, 'support', 'cut-hook-clock.cjs');
+  const { readdirSync, statSync } = require('node:fs');
+  const filesUnder = (root) => readdirSync(root).flatMap((name) => {
+    const path = join(root, name);
+    return statSync(path).isDirectory() ? filesUnder(path) : [path];
+  });
+  const secret = `pw-${randomBytes(6).toString('hex')}`;
+  const cases = [
+    ['low-risk read with a bearer header', `curl -H "Authorization: Bearer ${secret}" https://api.example.com/status`, {}],
+    ['held deploy with a token', `API_TOKEN=${secret} wrangler deploy --env production`, { runtime: hostRuntime(), status: { 'gate-held': 'pending' } }],
+  ];
+  for (const cut of ['first', 'last']) {
+    for (const [label, command, config] of cases) {
+      const h = harness();
+      try {
+        h.setConfig(config);
+        const payload = { ...fixture('claude-pre-tool-use.json'), tool_input: { command, description: 'held call' } };
+        const out = h.run('claude-pre-action-hook', payload, { NODE_OPTIONS: `--require=${MOCK} --require=${CUT}`, MARROW_TEST_CLOCK_CUT: cut });
+        const cutFile = join(h.dir, 'mock', 'clock-cut.jsonl');
+        assert.ok(existsSync(cutFile) && readFileSync(cutFile, 'utf8').split('\n').filter(Boolean).length >= 1, `${cut} / ${label}: the cut preload did not apply`);
+        const sent = h.requests().map((request) => request.body?.normalized_action).filter(Boolean);
+        assert.ok(sent.length > 0, `${cut} / ${label}: a normalized action was sent`);
+        assert.equal(sent.every((action) => action.truncated === true), true, `${cut} / ${label}: a cut action is truncated (the service never binds it)`);
+        assert.equal(sent.every((action) => /^[0-9a-f]{32}$/.test(action.tool_input?.exact_hmac)), true, `${cut} / ${label}: a cut action is keyed`);
+        const written = filesUnder(h.dir).map((file) => readFileSync(file, 'utf8')).join('\n');
+        const all = JSON.stringify(h.requests()) + out.stdout + out.stderr + written;
+        assert.equal(all.includes(secret), false, `${cut} / ${label}: the secret is in no request, output or file the hook wrote`);
+      } finally { h.cleanup(); }
+    }
+  }
 });
 
 // ---------------------------------------------------------------- Ids from the normalized action, never raw input
