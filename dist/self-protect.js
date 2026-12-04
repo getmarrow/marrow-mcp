@@ -898,12 +898,199 @@ function copyKind(program, args, place, powershell) {
     }
     return found;
 }
+/** The value of a flag given as `-d X`, `-dX`, `--directory X` or `--directory=X`; the last one wins. */
+function flagValue(args, short, long) {
+    let value = null;
+    args.forEach((arg, index) => {
+        if (arg === short || arg === long)
+            value = args[index + 1] ?? '';
+        else if (long && arg.startsWith(`${long}=`))
+            value = arg.slice(long.length + 1);
+        else if (short && arg.startsWith(short) && arg.length > short.length && !arg.startsWith('--'))
+            value = arg.slice(short.length);
+    });
+    return value;
+}
+/**
+ * The text of a patch file, read only when its real path is itself a regular `.diff`/`.patch` file with one name, up to 1 MB: a link
+ * or a second hard-linked name never makes another file (an owner credential store) read as a patch, and a FIFO is never opened. The
+ * file is opened without following a last link and checked again on the open descriptor. Null when it is not read.
+ */
+function patchText(form) {
+    const real = (0, node_fs_1.realpathSync)(form);
+    if (!/\.(?:diff|patch)$/i.test(real))
+        return null;
+    const named = (0, node_fs_1.lstatSync)(real);
+    if (!named.isFile() || named.nlink !== 1 || named.size > 1 << 20)
+        return null;
+    const fd = (0, node_fs_1.openSync)(real, node_fs_1.constants.O_RDONLY | (node_fs_1.constants.O_NOFOLLOW ?? 0) | (node_fs_1.constants.O_NONBLOCK ?? 0));
+    try {
+        const opened = (0, node_fs_1.fstatSync)(fd);
+        if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== named.dev || opened.ino !== named.ino || opened.size > 1 << 20)
+            return null;
+        const buffer = Buffer.alloc(opened.size);
+        let read = 0;
+        while (read < buffer.length) {
+            const count = (0, node_fs_1.readSync)(fd, buffer, read, buffer.length - read, read);
+            if (count <= 0)
+                break;
+            read += count;
+        }
+        return buffer.subarray(0, read).toString('utf8');
+    }
+    finally {
+        (0, node_fs_1.closeSync)(fd);
+    }
+}
+/**
+ * The files a patch file names (`+++`/`---` lines, `diff --git`, `rename to`/`copy to`), each as written, with one leading folder
+ * stripped and as its base name (git apply strips one, patch -pN any number). Only a patch file patchText reads is judged this way;
+ * null when there is none, it is not read, or it names nothing (the destination folder is judged instead).
+ */
+function patchedFiles(file, folders, place) {
+    if (!/\.(?:diff|patch)$/i.test(file))
+        return null;
+    const names = [];
+    for (const form of pathForms(file, folders, place.budget, place.chain.links).forms.slice(1)) {
+        if (!spend(place.budget))
+            return null;
+        let text;
+        try {
+            text = patchText(form);
+        }
+        catch {
+            continue;
+        }
+        if (text === null)
+            return null;
+        for (const match of text.matchAll(/^(?:(?:\+\+\+|---) "?([^\t\n"]+)|diff --git (\S+) (\S+)|(?:rename|copy) to (.+))$/gm)) {
+            for (const name of match.slice(1)) {
+                if (!name || name === '/dev/null')
+                    continue;
+                names.push(name, name.replace(/^[^/]*\//, ''), baseName(name));
+            }
+        }
+        return names.length ? [...new Set(names)] : null;
+    }
+    return null;
+}
+/** The repository root (a folder holding `.git`) each folder is in, and the folder itself when it is in none. */
+function repositoryOf(folders, budget) {
+    const roots = [];
+    for (const folder of folders) {
+        let at = folder;
+        for (;;) {
+            if (!spend(budget))
+                return null;
+            try {
+                (0, node_fs_1.lstatSync)((0, node_path_1.join)(at, '.git'));
+                roots.push(at);
+                break;
+            }
+            catch (error) {
+                if (!NOT_THERE.has(errorCode(error)))
+                    return null;
+            }
+            const parent = (0, node_path_1.dirname)(at);
+            if (parent === at) {
+                roots.push(folder);
+                break;
+            }
+            at = parent;
+        }
+    }
+    return roots;
+}
 /** git's own options before its command (`git -C DIR -c k=v apply …`) skipped: the command's words. */
 function gitArgs(args) {
     let at = 0;
     while (at < args.length && args[at].startsWith('-'))
         at += /^(?:-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/.test(args[at]) ? 2 : 1;
     return args.slice(at);
+}
+/**
+ * An archive extraction or a patch (`tar -x`, `unzip`, `7z x`, `cpio -i`, `Expand-Archive`, `git apply`/`git am`, `patch`): the files it
+ * makes are inside the archive, so its destination folder (-C/-d/-o/--directory, the repository root for git, else the folder it runs
+ * in) is judged: a folder that is protected or holds a protected one (`.github`, an agent config folder, the home folder) is held. A
+ * readable patch file is judged by the files it names instead. A destination the hook cannot know is held.
+ */
+function archiveKind(program, args, segment, place) {
+    const named = (program === 'git' ? gitArgs(args) : args).filter((arg) => !arg.startsWith('-'));
+    let destination = null;
+    let patches = [];
+    let git = false;
+    if (/^(?:tar|bsdtar|gtar)$/.test(program)) {
+        const extracting = args.some((arg, index) => arg === '--extract' || arg === '--get' || (/^-[A-Za-z]*x[A-Za-z]*$/.test(arg) && !arg.includes('O'))
+            || (index === 0 && /^[A-Za-z]*x[A-Za-z]*$/.test(arg) && !arg.includes('O')));
+        if (!extracting || args.includes('--to-stdout'))
+            return null;
+        destination = flagValue(args, '-C', '--directory');
+    }
+    else if (program === 'unzip') {
+        if (args.some((arg) => /^-[A-Za-z]*[ltvpczZ]/.test(arg)))
+            return null;
+        destination = flagValue(args, '-d', null);
+    }
+    else if (/^7z[ar]?$/.test(program)) {
+        if (named[0] !== 'x' && named[0] !== 'e')
+            return null;
+        destination = flagValue(args, '-o', null);
+    }
+    else if (program === 'cpio') {
+        if (!args.some((arg) => /^-[A-Za-z]*i|^--extract$/.test(arg)))
+            return null;
+        destination = flagValue(args, '-D', '--directory');
+    }
+    else if (program === 'expand-archive') {
+        destination = powershellFlag(args, /^-destinationpath$/i) ?? (named[1] ?? null);
+    }
+    else if (program === 'patch') {
+        if (args.includes('--dry-run'))
+            return null;
+        destination = flagValue(args, '-d', '--directory');
+        const input = flagValue(args, '-i', '--input');
+        patches = [...(input !== null ? [input] : []), ...segment.inputs, ...named.slice(1, 2)];
+    }
+    else if (program === 'git' && (named[0] === 'apply' || named[0] === 'am')) {
+        if (args.some((arg) => /^--(?:check|stat|numstat|summary|cached)$/.test(arg)) && !args.includes('--index'))
+            return null;
+        git = true;
+        patches = [...named.slice(1), ...segment.inputs];
+    }
+    else
+        return null;
+    if (destination !== null && expansions(destination, place.folders, place).unknown)
+        return UNRESOLVED;
+    if (destination === null && (place.chain.lost || place.lost))
+        return UNRESOLVED;
+    const start = destination === null ? place.folders : pathForms(destination, place.folders, place.budget, place.chain.links);
+    if (!Array.isArray(start) && start.unresolved)
+        return UNRESOLVED;
+    const folders = Array.isArray(start) ? [...start] : start.forms.slice(1);
+    if (git) {
+        const roots = repositoryOf(folders, place.budget);
+        if (roots === null)
+            return UNRESOLVED;
+        const directory = flagValue(args, null, '--directory');
+        folders.push(...roots.map((root) => (directory ? `${root}/${directory}` : root)));
+    }
+    // A patch file the hook can read: the files it names, under the destination folders.
+    const names = patches.flatMap((file) => patchedFiles(file, [...place.folders, ...folders], place) ?? []);
+    if (names.length && patches.every((file) => patchedFiles(file, [...place.folders, ...folders], place) !== null)) {
+        let found = null;
+        for (const name of names) {
+            const kind = pathKind(name, folders, place.budget, place.chain.links);
+            if (kind === 'marrow-control')
+                return kind;
+            found = stricter(found, kind);
+        }
+        return found;
+    }
+    const kind = folders.reduce((found, folder) => stricter(found, protectedMention(`${folder}/x`)), null);
+    if (kind === 'marrow-control')
+        return kind;
+    const parent = protectedParent(folders, place.budget);
+    return parent === false ? kind : stricter(kind, UNRESOLVED);
 }
 const FOLDER_CHANGES = new Set(['cd', 'pushd', 'set-location', 'sl', 'chdir', 'push-location']);
 // Shell keywords before the command they run, and programs that run the command after their own flags.
@@ -1534,6 +1721,11 @@ function segmentKind(segment, place, dialect) {
     }
     {
         const kind = take(copyKind(lowered, args, here, dialect === 'powershell'));
+        if (kind)
+            return kind;
+    }
+    {
+        const kind = take(archiveKind(lowered, args, segment, here));
         if (kind)
             return kind;
     }
