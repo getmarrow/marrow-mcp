@@ -30,6 +30,9 @@ const { PERMISSION_REQUEST_HOOK_COMMAND, ACTION_RESULT_HOOK_COMMAND, NATIVE_HOOK
 const CLI = join(__dirname, '..', 'dist', 'cli.js');
 const MOCK = join(__dirname, 'support', 'host-approval-fetch-mock.cjs');
 const POST_HOOK_PROBE = join(__dirname, 'support', 'post-hook-probe.cjs');
+// The hooks without their time limit: for tests that compare what two hook processes send, so no run is cut by a busy machine.
+const CLOCK = join(__dirname, 'support', 'no-hook-clock.cjs');
+const NO_CLOCK = `--require=${MOCK} --require=${CLOCK}`;
 const FIXTURES = join(__dirname, 'fixtures', 'host-approvals');
 const fixture = (name) => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8'));
 
@@ -167,6 +170,11 @@ function harness() {
 }
 
 const hostReports = (h) => h.requests().filter((r) => r.path.endsWith('/host-approval'));
+/** Lines the clock preload wrote in this harness: one per normalization it lifted the time limit from. */
+const clockLines = (h) => {
+  const file = join(h.dir, 'mock', 'clock-off.jsonl');
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).length : 0;
+};
 const commits = (h) => h.requests().filter((r) => r.path === '/v1/agent/commit');
 // Pre-action gates only (a prompt hook may also ask the runtime for a brief).
 const runtimes = (h) => h.requests().filter((r) => r.path === '/v1/agent/runtime' && /^classified \S+ action: /.test(r.body?.action || ''));
@@ -2100,7 +2108,10 @@ test('Collision matrix at the hook: actions that differ only after a redacted sp
       const payload = input.kind === 'mcp'
         ? { ...fixture('claude-pre-tool-use.json'), tool_name: input.tool, tool_input: input.input }
         : { ...fixture('claude-pre-tool-use.json'), tool_input: { command: input.command, description: 'held call' } };
-      const out = h.run('claude-pre-action-hook', payload);
+      // This test compares what two hook processes send, not how fast they answer: a run cut by the time limit sends the
+      // placeholder and would split a pair that is one action. The cut itself has its own tests (m2-exact-action D3, D3b, D3c).
+      const out = h.run('claude-pre-action-hook', payload, { NODE_OPTIONS: NO_CLOCK });
+      assert.ok(clockLines(h) >= 1, 'the clock preload applied');
       const sent = h.requests().map((request) => request.body).filter((body) => body?.normalized_action);
       assert.ok(sent.length > 0, 'the normalized action was sent');
       assert.equal(out.stdout.includes(secret) || out.stderr.includes(secret), false, 'the secret is not in hook output');
@@ -2127,7 +2138,6 @@ test('Collision matrix at the hook: actions that differ only after a redacted sp
 test('A replaced secret marks the action truncated and changes nothing else: every host answers, holds and reports the same as without the flag', () => {
   const STRIP = join(__dirname, 'support', 'strip-redaction-truncated.cjs');
   // This test checks the flag, not the time limit, so its hooks run without the clock; the time limit has its own tests.
-  const CLOCK = join(__dirname, 'support', 'no-hook-clock.cjs');
   const scrub = (text) => String(text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '<time>')
     .replace(/((?:pretool|posttool|attempt)-[0-9a-f]{32})-[0-9a-f]{12}/g, '$1-<attempt>')
@@ -2165,17 +2175,14 @@ test('A replaced secret marks the action truncated and changes nothing else: eve
         const h = harness();
         try {
           h.setConfig(config);
-          const preloads = strip ? `--require=${MOCK} --require=${CLOCK} --require=${STRIP}` : `--require=${MOCK} --require=${CLOCK}`;
-          const out = h.run(entrypoint, payload(command), { ...env, NODE_OPTIONS: preloads });
+          const out = h.run(entrypoint, payload(command), { ...env, NODE_OPTIONS: strip ? `${NO_CLOCK} --require=${STRIP}` : NO_CLOCK });
           const sent = h.requests().map((request) => request.body?.normalized_action).filter(Boolean);
           if (!strip) sentTruncated.push(...sent.map((action) => action.truncated));
           if (strip) assert.equal(sent.some((action) => 'truncated' in action), false, `${host}: the preload strips the flag`);
           const all = JSON.stringify(h.requests()) + out.stdout + out.stderr;
           assert.equal(all.includes(secret), false, `${label} / ${host}: the secret is in no request or output`);
           assert.equal(sent.every((action) => typeof action.tool_input?.command_sha256 === 'string'), true, `${label} / ${host}: the hook deadline cut a run`);
-          const clockOff = join(h.dir, 'mock', 'clock-off.jsonl');
-          const clockLines = existsSync(clockOff) ? readFileSync(clockOff, 'utf8').split('\n').filter(Boolean).length : 0;
-          assert.ok(clockLines >= 1, `${label} / ${host}: the clock preload did not apply`);
+          assert.ok(clockLines(h) >= 1, `${label} / ${host}: the clock preload did not apply`);
           return view(h, out);
         } finally { h.cleanup(); }
       };
