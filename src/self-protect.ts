@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { isShellTextTool, parseShellSegments, SHELL_DIALECT, toolTargetPaths } from './hook-tool-policy';
@@ -191,7 +191,7 @@ function pathKind(raw: string, folders: readonly string[], budget: Budget): Self
  * (null: one the hook cannot know), whether it moved into a folder the hook cannot know (`cd -` before any move, `cd $UNKNOWN`), and
  * whether it moved at all (then `$OLDPWD` and `cd -` name a folder it was in).
  */
-interface ChainState { vars: Map<string, string[] | null>; lost: boolean; moved: boolean }
+interface ChainState { vars: Map<string, string[] | null>; lost: boolean; moved: boolean; dotglob?: boolean; globstar?: boolean }
 
 /**
  * The folders a relative word of a shell call may be relative to: the event's, then each folder the call moved into before it. `lost`:
@@ -211,6 +211,7 @@ const VARIABLE = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0
  */
 function variableValues(name: string, place: ShellPlace): string[] | null {
   if (name === UNKNOWN_NAME) return null;
+  if (name === TOPLEVEL_NAME) return repositoryRoots(place);
   if (place.chain.vars.has(name)) return place.chain.vars.get(name) ?? null;
   if (name === 'PWD') return place.chain.lost || place.lost ? null : [...place.folders];
   if (name === 'OLDPWD') return place.chain.moved ? [...place.folders] : null;
@@ -236,6 +237,96 @@ function expandVariables(word: string, place: ShellPlace): { values: string[]; u
     last = (match.index ?? 0) + match[0].length;
   }
   return { values: values.map((value) => `${value}${word.slice(last)}`), unknown: false };
+}
+
+/** `$(git rev-parse --show-toplevel)`: the repository each folder of the chain is in. */
+const TOPLEVEL_NAME = '__marrow_toplevel__';
+
+/** The repository roots (a folder holding `.git`) of the folders the chain may be in; null when one has none or the hook cannot look. */
+function repositoryRoots(place: ShellPlace): string[] | null {
+  if (place.chain.lost || place.lost) return null;
+  const roots: string[] = [];
+  for (const folder of place.folders) {
+    let at = folder;
+    for (;;) {
+      if ((place.budget.left -= 1) < 0) return null;
+      try { lstatSync(join(at, '.git')); roots.push(at); break; } catch (error) { if (!NOT_THERE.has(errorCode(error))) return null; }
+      const parent = dirname(at);
+      if (parent === at) return null;
+      at = parent;
+    }
+  }
+  return [...new Set(roots)];
+}
+
+const GLOB_CHARACTER = /[*?[]/;
+// The names a protected path is made of: a glob that matches one of them may name it once the chain has made it, so it is a value too.
+const PROTECTED_NAMES = ['.github', 'workflows', 'actions', '.marrow', '.claude', 'settings.json', 'settings.local.json', '.codex', '.cursor',
+  '.windsurf', 'hooks.json', '.grok', 'hooks', '.gemini', '.bashrc', '.bash_profile', '.bash_aliases', '.bash_login', '.bash_logout', '.profile',
+  '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', '.config', 'fish', 'shell-snapshots', 'systemd', 'var', 'spool', 'cron', 'crontabs',
+  'etc', 'cron.d', 'crontab', 'cron.hourly', 'cron.daily', 'cron.weekly', 'cron.monthly'];
+
+/** A glob component (`*`, `?`, `[…]`) as a pattern for one name, case-insensitive (a superset on a case-sensitive disk); null if invalid. */
+function globPattern(component: string): RegExp | null {
+  let source = '';
+  for (let index = 0; index < component.length; index += 1) {
+    const char = component[index];
+    if (char === '*') source += '[^/]*';
+    else if (char === '?') source += '[^/]';
+    else if (char === '[') {
+      const end = component.indexOf(']', index + 2);
+      if (end < 0) { source += '\\['; continue; }
+      const body = component.slice(index + 1, end).replace(/^[!^]/, '^').replace(/\\/g, '\\\\');
+      source += `[${body}]`;
+      index = end;
+    } else source += char.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  }
+  try { return new RegExp(`^${source}$`, 'i'); } catch { return null; }
+}
+
+/**
+ * The paths a glob may name: the names it matches on disk now and the protected names its pattern matches (the chain may make them
+ * first), component by component; a name with a leading dot only when the component starts with one or dotglob is set. The word as
+ * written stays a value (no match leaves it as is). `unknown` for `**` under globstar or too many paths.
+ */
+function globValues(value: string, folders: readonly string[], place: ShellPlace): { values: string[]; unknown: boolean } {
+  const expanded = expandHome(value);
+  if (!GLOB_CHARACTER.test(expanded) || expanded.length > MAX_PATH_TEXT) return { values: [], unknown: false };
+  const absolute = isAbsolute(expanded);
+  let paths = absolute ? [''] : [...folders];
+  for (const part of expanded.split('/').slice(absolute ? 1 : 0)) {
+    const pattern = GLOB_CHARACTER.test(part) ? globPattern(part) : null;
+    if (!pattern) { paths = paths.map((path) => `${path}/${part}`); continue; }
+    if (part.includes('**') && place.chain.globstar) return { values: [], unknown: true };
+    const dotted = part.startsWith('.') || place.chain.dotglob === true;
+    const next: string[] = [];
+    for (const path of paths) {
+      const real = realPathOf(path || '/', place.budget);
+      if (real === null || (place.budget.left -= 1) < 0) return { values: [], unknown: true };
+      let names: string[] = [];
+      try { names = readdirSync(real); } catch (error) { if (!NOT_THERE.has(errorCode(error))) return { values: [], unknown: true }; }
+      for (const name of new Set([...names, ...PROTECTED_NAMES])) if ((dotted || !name.startsWith('.')) && pattern.test(name)) next.push(`${path}/${name}`);
+      next.push(`${path}/${part}`);
+    }
+    paths = [...new Set(next)];
+    if (paths.length > MAX_VALUES * 4) return { values: [], unknown: true };
+  }
+  return { values: paths, unknown: false };
+}
+
+/** Every value a word may name: its variables filled in, then its globs. */
+function expansions(word: string, folders: readonly string[], place: ShellPlace): { values: string[]; unknown: boolean } {
+  const filled = expandVariables(word, place);
+  if (filled.unknown) return filled;
+  const values: string[] = [];
+  let unknown = false;
+  for (const value of filled.values) {
+    values.push(value);
+    const globbed = globValues(value, folders, place);
+    unknown ||= globbed.unknown;
+    values.push(...globbed.values);
+  }
+  return { values: [...new Set(values)], unknown };
 }
 
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=([\s\S]*)$/;
@@ -268,6 +359,8 @@ function recordVariables(words: string[], place: ShellPlace): void {
     for (const word of args.slice(2)) { const expanded = expandVariables(word, place); unknown ||= expanded.unknown; values.push(...expanded.values); }
     place.chain.vars.set(args[0], unknown || values.length > MAX_VALUES ? null : values);
   }
+  if (words.some((word) => /^GLOBIGNORE=/.test(word)) || (program === 'shopt' && args.includes('dotglob'))) place.chain.dotglob = true;
+  if (program === 'shopt' && args.includes('globstar')) place.chain.globstar = true;
   if (READING_INTO.has(program) || (program === 'printf' && args[0] === '-v')) {
     for (const arg of args) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(arg)) place.chain.vars.set(arg, null);
   }
@@ -285,9 +378,9 @@ function wordKind(word: string, place: ShellPlace, folders: readonly string[] = 
     const kind = pathKind(part, folders, place.budget);
     if (kind === 'marrow-control') return kind;
     if (kind) found = kind;
-    if (!part.includes('$')) continue;
-    // The same word with its variables filled in (`$PWD/x`, `$D/x` after `D=.github`): each value is judged as well.
-    for (const value of expandVariables(part, place).values) {
+    if (!part.includes('$') && !GLOB_CHARACTER.test(part)) continue;
+    // The same word with its variables filled in (`$PWD/x`, `$D/x` after `D=.github`) and its globs matched: each value is judged too.
+    for (const value of expansions(part, folders, place).values) {
       if (value === part) continue;
       const valueKind = pathKind(value, folders, place.budget);
       if (valueKind === 'marrow-control') return valueKind;
@@ -305,7 +398,7 @@ function wordKind(word: string, place: ShellPlace, folders: readonly string[] = 
 function writeTargetKind(word: string, place: ShellPlace): SelfProtectKind | null {
   const assigned = word.indexOf('=');
   for (const part of assigned > 0 && !word.startsWith('-') ? [word.slice(assigned + 1)] : [word]) {
-    const { values, unknown } = expandVariables(part, place);
+    const { values, unknown } = expansions(part, place.folders, place);
     if (unknown) return stricter(protectedMention(word), UNRESOLVED);
     if ((place.chain.lost || place.lost) && values.some((value) => !isAbsolute(expandHome(value)))) return stricter(protectedMention(word), UNRESOLVED);
   }
@@ -483,8 +576,208 @@ function outOfCalls(command: string): SelfProtectKind {
   return protectedMention(command) ?? UNRESOLVED;
 }
 
-/** A command the parser cannot read (heredoc, substitution, subshell, brace group): its whole text, then each word-like piece of it as a path. */
-function unparsedKind(command: string, place: ShellPlace): SelfProtectKind | null {
+/** The alternatives of a brace expansion body (`a,b`, `1..3`, `a..c`), or null when it is not one. */
+function braceAlternatives(body: string): string[] | null {
+  const parts = body.split(',');
+  if (parts.length > 1) return parts;
+  const numbers = /^(-?\d+)\.\.(-?\d+)$/.exec(body);
+  const letters = /^([A-Za-z])\.\.([A-Za-z])$/.exec(body);
+  if (!numbers && !letters) return null;
+  const [from, to] = numbers ? [Number(numbers[1]), Number(numbers[2])] : [letters![1].charCodeAt(0), letters![2].charCodeAt(0)];
+  if (Math.abs(to - from) >= MAX_VALUES) return [`\${${UNKNOWN_NAME}}`];
+  const step = from <= to ? 1 : -1;
+  const values: string[] = [];
+  for (let at = from; at !== to + step; at += step) values.push(numbers ? String(at) : String.fromCharCode(at));
+  return values;
+}
+
+const BRACE_WORD = /(^|[\s;&|<>()])([^\s;&|<>()]*?)(?<![$\\])\{([^{}\s]*)\}([^\s;&|<>()]*)/g;
+
+/** Brace expansion (`.github/{workflows,a}/x`, `x{1..3}`) of every word, innermost first; a word with too many values becomes unknown. */
+function expandBraces(text: string): string {
+  let out = text;
+  for (let round = 0; round < 8; round += 1) {
+    let changed = false;
+    out = out.replace(BRACE_WORD, (whole, lead: string, prefix: string, body: string, suffix: string) => {
+      const alternatives = braceAlternatives(body);
+      if (!alternatives) return whole;
+      changed = true;
+      return alternatives.length > MAX_VALUES ? `${lead}\${${UNKNOWN_NAME}}` : `${lead}${alternatives.map((value) => `${prefix}${value}${suffix}`).join(' ')}`;
+    });
+    if (!changed) break;
+  }
+  return out;
+}
+
+/** The text of a `$'…'` word from `start` (just past the quote): escapes decoded; null when it does not close. */
+function ansiC(text: string, start: number): { value: string; end: number } | null {
+  const named: Record<string, string> = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
+  let value = '';
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "'") return { value, end: index };
+    if (char !== '\\') { value += char; continue; }
+    const next = text[index + 1] ?? '';
+    const coded = /^(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3}))/.exec(text.slice(index + 1));
+    if (coded) {
+      const code = coded[1] ?? coded[2] ?? coded[3];
+      value += code !== undefined ? String.fromCodePoint(Math.min(parseInt(code, 16), 0x10ffff)) : String.fromCharCode(parseInt(coded[4], 8));
+      index += coded[0].length;
+    } else { value += named[next] ?? `\\${next}`; index += 1; }
+  }
+  return null;
+}
+
+/**
+ * What a command substitution gives, for the few programs whose output the hook knows: `mktemp` (a new file in the temp folder or the
+ * folder it is given), `pwd`, `git rev-parse --show-toplevel` and `date` (a name without a slash). Null: a value the hook cannot know.
+ */
+function knownOutput(body: string): string | null {
+  const words = body.trim().split(/\s+/);
+  if (words[0] === 'pwd' && words.length === 1) return '${PWD}';
+  if (words[0] === 'git' && words[1] === 'rev-parse' && words[2] === '--show-toplevel' && words.length === 3) return `\${${TOPLEVEL_NAME}}`;
+  if (words[0] === 'date' && !/[/'"$`\\]|%[Dx]/.test(body)) return 'date';
+  if (words[0] === 'mktemp' && words.every((word) => /^[A-Za-z0-9_.-]+$/.test(word)) && !words.slice(1).some((word) => !word.startsWith('-'))) {
+    if (words.some((word) => /^-[A-Za-z]*[pt]|^--tmpdir/.test(word))) return null;
+    return `${process.env.TMPDIR && isAbsolute(process.env.TMPDIR) ? process.env.TMPDIR : '/tmp'}/tmp.XXXXXXXXXX`;
+  }
+  return null;
+}
+
+/**
+ * Shell text the parser cannot read, rewritten so that it can, to judge its write targets: `$(…)` and backticks become a value the
+ * hook cannot know (their bodies are returned, to be judged as commands) unless knownOutput knows it, `$((…))` and `${…}` with an
+ * operator are unknown, `<(…)`/`>(…)` are a pipe (their bodies judged), `$'…'` is decoded, subshell parentheses and brace groups are
+ * command breaks, heredoc bodies (data) are dropped, and brace expansion is expanded. Null when the text does not close.
+ */
+function desugar(command: string): { text: string; bodies: string[] } | null {
+  let text = expandBraces(command);
+  const bodies: string[] = [];
+  const unknown = `\${${UNKNOWN_NAME}}`;
+  const closing = (from: number): number => {
+    let depth = 1;
+    for (let at = from; at < text.length; at += 1) {
+      const char = text[at];
+      if (char === '\\') { at += 1; continue; }
+      if (char === "'") { const end = text.indexOf("'", at + 1); if (end < 0) return -1; at = end; continue; }
+      if (char === '(') depth += 1;
+      else if (char === ')' && (depth -= 1) === 0) return at;
+    }
+    return -1;
+  };
+  let out = '';
+  let quoted = false;
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    const next = text[index + 1];
+    if (!quoted && char === "'") {
+      const end = text.indexOf("'", index + 1);
+      if (end < 0) return null;
+      out += text.slice(index, end + 1);
+      index = end + 1;
+      continue;
+    }
+    if (char === '\\') { out += text.slice(index, index + 2); index += 2; continue; }
+    if (char === '"') { quoted = !quoted; out += char; index += 1; continue; }
+    if (char === '$' && next === '(') {
+      const end = closing(index + 2);
+      if (end < 0) return null;
+      const body = text.slice(index + 2, end);
+      const known = text[index + 2] === '(' ? null : knownOutput(body);
+      if (text[index + 2] !== '(') bodies.push(body);
+      out += known === null ? unknown : quoted || known.startsWith('$') ? known : `'${known}'`;
+      index = end + 1;
+      continue;
+    }
+    if (char === '`') {
+      let end = index + 1;
+      while (end < text.length && text[end] !== '`') end += text[end] === '\\' ? 2 : 1;
+      if (end >= text.length) return null;
+      const body = text.slice(index + 1, end).replace(/\\`/g, '`');
+      bodies.push(body);
+      const known = knownOutput(body);
+      out += known === null ? unknown : quoted || known.startsWith('$') ? known : `'${known}'`;
+      index = end + 1;
+      continue;
+    }
+    if (char === '$' && next === '{') {
+      const end = text.indexOf('}', index + 2);
+      if (end < 0) return null;
+      const inner = text.slice(index + 2, end);
+      out += /^[A-Za-z_][A-Za-z0-9_]*$/.test(inner) ? `\${${inner}}` : unknown;
+      index = end + 1;
+      continue;
+    }
+    if (!quoted && char === '$' && next === "'") {
+      const decoded = ansiC(text, index + 2);
+      if (!decoded) return null;
+      out += `'${decoded.value.replace(/'/g, `'\\''`)}'`;
+      index = decoded.end + 1;
+      continue;
+    }
+    if (!quoted && char === '$' && next === '"') { out += '"'; quoted = true; index += 2; continue; }
+    if (!quoted) {
+      if ((char === '<' || char === '>') && next === '(') {
+        const end = closing(index + 2);
+        if (end < 0) return null;
+        bodies.push(text.slice(index + 2, end));
+        out += '/dev/fd/63';
+        index = end + 1;
+        continue;
+      }
+      if (char === '<' && next === '<' && text[index + 2] === '<') { out += ' '; index += 3; continue; }
+      if (char === '<' && next === '<') {
+        const head = /^<<(-?)\s*(['"]?)([^\s'";&|<>()]+)\2/.exec(text.slice(index));
+        if (!head) return null;
+        const lineEnd = text.indexOf('\n', index);
+        let bodyEnd = text.length;
+        if (lineEnd >= 0) {
+          let offset = lineEnd + 1;
+          for (const line of text.slice(lineEnd + 1).split('\n')) {
+            if ((head[1] ? line.replace(/^\t+/, '') : line) === head[3]) { bodyEnd = offset + line.length; break; }
+            offset += line.length + 1;
+          }
+        }
+        // The operator and its body go; the rest of the operator's line stays a command.
+        const rest = lineEnd < 0 ? text.slice(index + head[0].length) : text.slice(index + head[0].length, lineEnd + 1);
+        text = `${text.slice(0, index)} ${rest}${lineEnd < 0 ? '' : text.slice(bodyEnd)}`;
+        continue;
+      }
+      if (char === '(' || char === ')') { out += ' ; '; index += 1; continue; }
+      if (char === '{' && (next === undefined || /\s/.test(next))) { out += ' ; '; index += 1; continue; }
+      if (char === '}' && /(?:^|[\s;])$/.test(out)) { out += ' ; '; index += 1; continue; }
+      if (char === '{' || char === '}') { out += `'${char}'`; index += 1; continue; }
+    }
+    out += char;
+    index += 1;
+  }
+  return quoted ? null : { text: out, bodies };
+}
+
+/**
+ * A command the parser cannot read (heredoc, substitution, subshell, brace group): its whole text, then each word-like piece of it as
+ * a path; then the same text rewritten by desugar, judged as a parsed chain (its write targets, from a copy of the chain so far), and
+ * the body of each substitution as a command of its own.
+ */
+function unparsedKind(command: string, place: ShellPlace, dialect?: ShellDialect): SelfProtectKind | null {
+  const before: ShellPlace = { ...place, folders: [...place.folders], chain: { ...place.chain, vars: new Map(place.chain.vars) } };
+  const found = piecesKind(command, place);
+  if (found === 'marrow-control') return found;
+  const sugar = desugar(command);
+  if (!sugar) return found;
+  if (place.depth >= MAX_NESTED_SHELLS) return stricter(found, UNRESOLVED);
+  let rewritten: SelfProtectKind | null = null;
+  for (const body of sugar.bodies) {
+    rewritten = stricter(rewritten, shellKind(body, { ...before, folders: [...before.folders], depth: place.depth + 1 }, dialect));
+    if (rewritten === 'marrow-control') return rewritten;
+  }
+  if (parseShellSegments(sugar.text, dialect) !== null) rewritten = stricter(rewritten, shellKind(sugar.text, before, dialect));
+  return stricter(found, rewritten);
+}
+
+/** The whole text of a command the parser cannot read, then each word-like piece of it as a path (and a `cd` piece as a folder). */
+function piecesKind(command: string, place: ShellPlace): SelfProtectKind | null {
   let found = protectedMention(command);
   if (found === 'marrow-control') return found;
   const pieces = command.split(/[\s;&|()<>`{}]+/).map((piece) => piece.replace(/["']/g, '').replace(/^\$+/, '')).filter(Boolean);
@@ -523,7 +816,7 @@ function baseName(word: string): string {
 function shellKind(command: string, place: ShellPlace, dialect?: ShellDialect): SelfProtectKind | null {
   const segments = parseShellSegments(command, dialect);
   // A command the parser cannot read (heredoc, substitution, brace group) is judged by its whole text and each of its words.
-  if (!segments) return unparsedKind(command, place);
+  if (!segments) return unparsedKind(command, place, dialect);
   let found: SelfProtectKind | null = null;
   for (const segment of segments) {
     if (place.budget.left < 0) return stricter(found, outOfCalls(command));
