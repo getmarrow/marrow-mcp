@@ -835,9 +835,11 @@ function braceAlternatives(body: string): string[] | null {
 const BRACE_WORD = /(^|[\s;&|<>()])([^\s;&|<>()]*?)(?<![$\\])\{([^{}\s]*)\}([^\s;&|<>()]*)/g;
 
 /** Brace expansion (`.github/{workflows,a}/x`, `x{1..3}`) of every word, innermost first; a word with too many values becomes unknown. */
-function expandBraces(text: string): string {
+function expandBraces(text: string): string | null {
   let out = text;
   for (let round = 0; round < 8; round += 1) {
+    // Too much text to judge word by word (nested expansions multiply): the caller cannot resolve it.
+    if (out.length > MAX_REWRITTEN) return null;
     let changed = false;
     out = out.replace(BRACE_WORD, (whole, lead: string, prefix: string, body: string, suffix: string) => {
       const alternatives = braceAlternatives(body);
@@ -847,8 +849,13 @@ function expandBraces(text: string): string {
     });
     if (!changed) break;
   }
-  return out;
+  return out.length > MAX_REWRITTEN ? null : out;
 }
+
+const HEREDOC_BODY = /(<<-?[ \t]*(['"]?)([A-Za-z0-9_.-]+)\2[^\n]*\n)(?:[\s\S]*?\n)?(\t*)\3(?=\n|$)/g;
+
+/** At most this much rewritten text (the parser's own limit); longer cannot be judged as a parsed chain. */
+const MAX_REWRITTEN = 8192;
 
 /** The text of a `$'…'` word from `start` (just past the quote): escapes decoded; null when it does not close. */
 function ansiC(text: string, start: number): { value: string; end: number } | null {
@@ -891,8 +898,11 @@ function knownOutput(body: string): string | null {
  * operator are unknown, `<(…)`/`>(…)` are a pipe (their bodies judged), `$'…'` is decoded, subshell parentheses and brace groups are
  * command breaks, heredoc bodies (data) are dropped, and brace expansion is expanded. Null when the text does not close.
  */
-function desugar(command: string): { text: string; bodies: string[] } | null {
-  let text = expandBraces(command);
+function desugar(command: string): { text: string; bodies: string[] } | 'too-long' | null {
+  // Heredoc bodies are data: they go before brace expansion (the scan below drops the operator and the now empty body).
+  const expanded = expandBraces(command.replace(HEREDOC_BODY, '$1$4$3'));
+  if (expanded === null) return 'too-long';
+  let text = expanded;
   const bodies: string[] = [];
   const unknown = `\${${UNKNOWN_NAME}}`;
   const closing = (from: number): number => {
@@ -993,7 +1003,8 @@ function desugar(command: string): { text: string; bodies: string[] } | null {
     out += char;
     index += 1;
   }
-  return quoted ? null : { text: out, bodies };
+  if (quoted) return null;
+  return out.length > MAX_REWRITTEN ? 'too-long' : { text: out, bodies };
 }
 
 /**
@@ -1005,9 +1016,12 @@ function unparsedKind(command: string, place: ShellPlace, dialect?: ShellDialect
   const before: ShellPlace = { ...place, folders: [...place.folders], chain: { ...place.chain, vars: new Map(place.chain.vars), links: new Map(place.chain.links) } };
   const found = piecesKind(command, place);
   if (found === 'marrow-control') return found;
+  // The PowerShell reading keeps the old judgement only: its escape is the backtick, and the Bash reading of the same text is rewritten.
+  if (dialect === 'powershell') return found;
   const sugar = desugar(command);
   if (!sugar) return found;
-  if (place.depth >= MAX_NESTED_SHELLS) return stricter(found, UNRESOLVED);
+  // A text too long to rewrite and parse (padding, or expansions that multiply) cannot have its write targets judged: held.
+  if (sugar === 'too-long' || place.depth >= MAX_NESTED_SHELLS) return stricter(found, UNRESOLVED);
   let rewritten: SelfProtectKind | null = null;
   for (const body of sugar.bodies) {
     rewritten = stricter(rewritten, shellKind(body, { ...before, folders: [...before.folders], depth: place.depth + 1 }, dialect));
@@ -1177,6 +1191,11 @@ function stricter(left: SelfProtectKind | null, right: SelfProtectKind | null): 
  * read-only: a Read of ~/.bashrc stays a read.
  */
 export function selfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProtectKind | null {
+  // An error while resolving (a path or pattern the code did not expect) is a path that cannot be resolved: held, never a pass.
+  try { return resolveSelfProtectKind(event, cwd); } catch { return UNRESOLVED; }
+}
+
+function resolveSelfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProtectKind | null {
   // Relative words are resolved against the event folder; without one, against the folder the hook runs in (as the system would).
   const folder = cwd && isAbsolute(cwd) ? cwd : process.cwd();
   const budget: Budget = { left: MAX_FS_CALLS, real: new Map(), deadline: Date.now() + MAX_RESOLVE_MS };

@@ -1016,6 +1016,9 @@ const BRACE_WORD = /(^|[\s;&|<>()])([^\s;&|<>()]*?)(?<![$\\])\{([^{}\s]*)\}([^\s
 function expandBraces(text) {
     let out = text;
     for (let round = 0; round < 8; round += 1) {
+        // Too much text to judge word by word (nested expansions multiply): the caller cannot resolve it.
+        if (out.length > MAX_REWRITTEN)
+            return null;
         let changed = false;
         out = out.replace(BRACE_WORD, (whole, lead, prefix, body, suffix) => {
             const alternatives = braceAlternatives(body);
@@ -1027,8 +1030,11 @@ function expandBraces(text) {
         if (!changed)
             break;
     }
-    return out;
+    return out.length > MAX_REWRITTEN ? null : out;
 }
+const HEREDOC_BODY = /(<<-?[ \t]*(['"]?)([A-Za-z0-9_.-]+)\2[^\n]*\n)(?:[\s\S]*?\n)?(\t*)\3(?=\n|$)/g;
+/** At most this much rewritten text (the parser's own limit); longer cannot be judged as a parsed chain. */
+const MAX_REWRITTEN = 8192;
 /** The text of a `$'…'` word from `start` (just past the quote): escapes decoded; null when it does not close. */
 function ansiC(text, start) {
     const named = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
@@ -1081,7 +1087,11 @@ function knownOutput(body) {
  * command breaks, heredoc bodies (data) are dropped, and brace expansion is expanded. Null when the text does not close.
  */
 function desugar(command) {
-    let text = expandBraces(command);
+    // Heredoc bodies are data: they go before brace expansion (the scan below drops the operator and the now empty body).
+    const expanded = expandBraces(command.replace(HEREDOC_BODY, '$1$4$3'));
+    if (expanded === null)
+        return 'too-long';
+    let text = expanded;
     const bodies = [];
     const unknown = `\${${UNKNOWN_NAME}}`;
     const closing = (from) => {
@@ -1239,7 +1249,9 @@ function desugar(command) {
         out += char;
         index += 1;
     }
-    return quoted ? null : { text: out, bodies };
+    if (quoted)
+        return null;
+    return out.length > MAX_REWRITTEN ? 'too-long' : { text: out, bodies };
 }
 /**
  * A command the parser cannot read (heredoc, substitution, subshell, brace group): its whole text, then each word-like piece of it as
@@ -1251,10 +1263,14 @@ function unparsedKind(command, place, dialect) {
     const found = piecesKind(command, place);
     if (found === 'marrow-control')
         return found;
+    // The PowerShell reading keeps the old judgement only: its escape is the backtick, and the Bash reading of the same text is rewritten.
+    if (dialect === 'powershell')
+        return found;
     const sugar = desugar(command);
     if (!sugar)
         return found;
-    if (place.depth >= MAX_NESTED_SHELLS)
+    // A text too long to rewrite and parse (padding, or expansions that multiply) cannot have its write targets judged: held.
+    if (sugar === 'too-long' || place.depth >= MAX_NESTED_SHELLS)
         return stricter(found, UNRESOLVED);
     let rewritten = null;
     for (const body of sugar.bodies) {
@@ -1465,6 +1481,15 @@ function stricter(left, right) {
  * read-only: a Read of ~/.bashrc stays a read.
  */
 function selfProtectKind(event, cwd) {
+    // An error while resolving (a path or pattern the code did not expect) is a path that cannot be resolved: held, never a pass.
+    try {
+        return resolveSelfProtectKind(event, cwd);
+    }
+    catch {
+        return UNRESOLVED;
+    }
+}
+function resolveSelfProtectKind(event, cwd) {
     // Relative words are resolved against the event folder; without one, against the folder the hook runs in (as the system would).
     const folder = cwd && (0, node_path_1.isAbsolute)(cwd) ? cwd : process.cwd();
     const budget = { left: MAX_FS_CALLS, real: new Map(), deadline: Date.now() + MAX_RESOLVE_MS };
