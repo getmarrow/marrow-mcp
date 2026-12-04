@@ -215,7 +215,9 @@ function exitOnceAnswered(): void {
       if (pending === 0) process.exit(code);
     };
     stream.once('error', settle);
-    stream.write('', settle);
+    // fu:4847868f: a write that throws at once (a stream already broken) settles too; it never turns into an uncaught throw
+    // that would replace the answer's exit status.
+    try { stream.write('', settle); } catch { settle(); }
   }
   // Writes that never complete (a reader that stopped reading) end the process anyway.
   setTimeout(() => process.exit(code), 2_000).unref();
@@ -966,11 +968,13 @@ function toolSuccess(id: string | number, value: unknown, isError = false): void
 /** Proof fields Marrow reported missing per decision or gate receipt, for a plain answer on a retry conflict. */
 const commitProofMissing = new Map<string, string[]>();
 
+/** fu:274f8671: as the service's proof check (proof-pack EMPTY_ARRAY_ALLOWED), an explicit `blockers: []` is given ("no blockers"). */
+const PROOF_EMPTY_ARRAY_GIVEN = new Set(['blockers']);
 function proofFieldsGiven(proof: unknown): string[] {
   if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return [];
   return Object.entries(proof as Record<string, unknown>)
-    .filter(([, value]) => value !== null && value !== undefined && value !== ''
-      && !(Array.isArray(value) && value.length === 0)
+    .filter(([key, value]) => value !== null && value !== undefined && value !== ''
+      && !(Array.isArray(value) && value.length === 0 && !PROOF_EMPTY_ARRAY_GIVEN.has(key))
       && !(typeof value === 'object' && !Array.isArray(value) && Object.keys(value as object).length === 0))
     .map(([key]) => key);
 }

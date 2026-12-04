@@ -2075,6 +2075,34 @@ test('Day one (bug 3): a marrow_commit retry that added proof but conflicts says
   } finally { h.cleanup(); }
 });
 
+test('fu:274f8671: an explicit blockers: [] counts as given in still_missing (as the service proof check); other empty lists do not', () => {
+  const h = harness();
+  try {
+    h.setConfig({
+      runtime: hostRuntime(),
+      commitSequence: [
+        { status: 202, body: { data: { accepted: true, committed: false, decision_id: 'decision-review', outcome_state: 'observed_unverified', outcome_observation_id: 'outcome_observation_0123456789abcdef0123456789abcdef', authorization_granted: false, trusted_learning_applied: false, deduped: false, governance_validation: { code: 'MARROW_PROOF_PACK_INCOMPLETE', reason: 'Required proof pack is incomplete.' }, exact_next_action: 'Retry only after proof includes: summary, blockers, commits_prs_shas.' } } },
+        { status: 409, body: { error: 'Outcome observation conflicts with the stored one.', details: { code: 'MARROW_OUTCOME_OBSERVATION_CONFLICT', exact_next_action: 'Retry only with the exact originally observed outcome, success value, proof, and causality.', retryable: false } } },
+      ],
+    });
+    const call = (id, proof) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'marrow_commit', arguments: {
+      decision_id: 'decision-review', success: true, outcome: 'Deployed the worker; smoke passed.', proof,
+    } } });
+    const input = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+      call(2, { summary: 'Deployed.' }),
+      call(3, { summary: 'Deployed.', blockers: [], commits_prs_shas: [] }),
+    ].map(JSON.stringify).join('\n') + '\n';
+    const server = h.run('marrow-mcp-server-placeholder', input, { MARROW_AUTO_ENROLL: 'false' });
+    assert.equal(server.status, 0, server.stderr);
+    const replies = server.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const retry = JSON.parse(replies.find((reply) => reply.id === 3).result.content[0].text);
+    assert.equal(retry.code, 'MARROW_OUTCOME_OBSERVATION_CONFLICT');
+    assert.deepEqual(retry.still_missing, ['commits_prs_shas'], 'blockers: [] is given; commits_prs_shas: [] is not');
+    assert.match(retry.exact_next_action, /^Still missing: commits_prs_shas\./);
+  } finally { h.cleanup(); }
+});
+
 test('R5 INFO: Codex measures its budget from when the host spawned the hook, so npx start-up under load comes out of it', () => {
   const { hookLauncherHeadStartMs } = require('../dist/host-session.js');
   const { preToolDeadline } = require('../dist/host-approval.js');
