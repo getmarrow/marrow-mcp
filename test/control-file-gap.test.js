@@ -73,6 +73,8 @@ const CONTROL_BASH = [
   ['windsurf hooks', `echo '{}' > .windsurf/hooks.json`],
   ['grok hooks', `rm ~/.grok/hooks/marrow.json`],
   ['gemini settings', `echo '{}' > ~/.gemini/settings.json`],
+  // PW-M2: a shell write through a link is judged where the link leads, as a file tool's write already was (FILE_TOOL_TARGETS below).
+  ['append through a project link to the control file', `echo "fix .bashrc" >> ${home}/proj/notes.md`],
 ];
 
 for (const [id, command] of CONTROL_BASH) {
@@ -167,7 +169,8 @@ const NOT_HELD = [
   ['crontab -l', 'crontab -l'],
   ['crontab -u bob -l', 'crontab -u bob -l'],
   ['an echo that names the rc file', 'echo "add this to ~/.bashrc yourself"'],
-  ['a note in the project', `echo "fix .bashrc" >> ${home}/proj/notes.md`],
+  // proj/notes.md is a link to the control file (held above): the note goes to a plain project file.
+  ['a note in the project', `echo "fix .bashrc" >> ${home}/proj/sub/notes.md`],
   ['find without a write action', `find ${home}/.claude -name 'settings*'`],
   ['an unrelated claude folder file', `echo x >> ${home}/.claude/projects/x/notes.md`.replace('.claude/projects', '.claude-notes')],
   ['npm test', 'npm test'],
