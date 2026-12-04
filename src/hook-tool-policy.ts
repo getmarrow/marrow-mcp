@@ -179,6 +179,19 @@ export function isProtectedShellMutation(command: string): boolean {
   return PROTECTED_SHELL_MUTATION_FAMILIES.some((pattern) => pattern.test(bounded));
 }
 
+/**
+ * The command an argument vector runs (Codex may send `command: ["bash", "-lc", "<command>"]`), or null for anything that
+ * is not a non-empty list of strings. `sh -c TEXT` (any of sh, bash, zsh, dash, ksh, by any path, with -c last in its
+ * option word) is TEXT; any other vector runs without a shell, so every word is literal and any word holding a character
+ * the shell reads is single-quoted. The normalized action reads a vector the same way.
+ */
+export function argvCommandText(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((item) => typeof item === 'string')) return null;
+  const words = value as string[];
+  if (words.length === 3 && /^(?:.*\/)?(?:ba|z|da|k)?sh$/.test(words[0]) && /^-[a-z]*c$/.test(words[1])) return words[2];
+  return words.map((word) => (/[\s'"\\$`*?[\]{}~|&;<>()!#]/.test(word) ? `'${word.replace(/'/g, `'\\''`)}'` : word)).join(' ');
+}
+
 export function hookToolCommand(event: ToolPolicyEvent): string {
   if (typeof event.tool_input === 'string') return event.tool_input.trim();
   const input = asRecord(event.tool_input);
@@ -1036,6 +1049,13 @@ export type ToolPolicyReading = {
 
 type BashTwin = { tool_name: string; tool_input: { command: string }; [SHELL_DIALECT]?: ShellDialect };
 
+// The command text of each argument vector a shell tool call carries in `command` or `cmd` (argvCommandText), skipping empty ones.
+function argvShellTexts(event: ToolPolicyEvent): string[] {
+  const input = asRecord(event.tool_input);
+  if (!input) return [];
+  return ['command', 'cmd'].map((key) => argvCommandText(input[key])).filter((text): text is string => text !== null && text.trim() !== '');
+}
+
 function bashTwin(command: string): BashTwin {
   return { tool_name: 'Bash', tool_input: { command } };
 }
@@ -1060,7 +1080,13 @@ export function toolPolicyReading(event: ToolPolicyEvent): ToolPolicyReading {
   const named: ToolPolicyReading = { base: 'named', shell: [], exact: false, bashLabel: false };
   const tool = normalizeHookToolName(event.tool_name);
   // Bash and the other shell tools are read as they always were; Marrow's own and MCP calls keep their reading plus any shell text.
-  if (!tool || SHELL_TOOLS.has(tool)) return named;
+  if (!tool) return named;
+  if (SHELL_TOOLS.has(tool)) {
+    // fu:f6f8c67f: an argument vector in `command` or `cmd` (Codex: ["bash", "-lc", "..."]) is also read as the command it runs.
+    // The call keeps its own reading too, so the answer is the stricter of the two and never looser than before.
+    const argv = argvShellTexts(event);
+    return argv.length ? { ...named, shell: argv.map(bashTwin) } : named;
+  }
   const label = typeof event.tool_name === 'string' ? event.tool_name : '';
   const texts = NON_SHELL_COMMAND_TOOLS.has(tool) ? [] : shellTexts(event);
   const equivalent = isMcpHookTool(event.tool_name) ? undefined : NATIVE_SHELL_EQUIVALENTS.get(label);

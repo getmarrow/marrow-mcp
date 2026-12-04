@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import {
+  argvCommandText,
   hookToolCommand,
   isMcpHookTool,
   isShellGovernedTool,
@@ -1491,12 +1492,8 @@ function shellCommand(event: ToolEvent): string {
   const input = event.tool_input && typeof event.tool_input === 'object' && !Array.isArray(event.tool_input)
     ? event.tool_input as Record<string, unknown> : null;
   const argv = Array.isArray(input?.command) ? input!.command : Array.isArray(input?.cmd) ? input!.cmd : null;
-  if (argv && argv.every((item) => typeof item === 'string')) {
-    const words = argv as string[];
-    if (words.length === 3 && /^(?:.*\/)?(?:ba|z|da|k)?sh$/.test(words[0]) && /^-[a-z]*c$/.test(words[1])) return words[2];
-    // An argument vector runs without a shell: every word is literal, so any character the shell reads is quoted.
-    return words.map((word) => (/[\s'"\\$`*?[\]{}~|&;<>()!#]/.test(word) ? `'${word.replace(/'/g, `'\\''`)}'` : word)).join(' ');
-  }
+  // An argument vector runs without a shell: every word is literal, so any character the shell reads is quoted.
+  if (argv && argv.every((item) => typeof item === 'string')) return argvCommandText(argv) ?? '';
   return hookToolCommand(event as Parameters<typeof hookToolCommand>[0]);
 }
 

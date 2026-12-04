@@ -2608,3 +2608,79 @@ test('Gemini settings at the hook: auto edit, shell allow-lists or a malformed u
   assert.equal(run(autoEdit, ' --approval-mode default').shown, true, 'the flag default overrides settings auto_edit');
   assert.equal(run(null).shown, true, 'no settings file');
 });
+
+// ---------------------------------------------------------------- audit reaudit-hookpush-b0 F2: a protected push is never the host's to decide
+
+const pushCmd = 'git push --force origin main';
+const pushHosts = [
+  ['codex (local TUI)', 'codex-pre-action-hook', (n) => ({ ...fixture('codex-pre-tool-use.json'), tool_use_id: `call_push_${n}`, tool_input: { command: pushCmd } }), codexTuiProcess, (out) => out.json?.hookSpecificOutput?.permissionDecision === 'deny'],
+  ['cline (in the editor)', 'cline-pre-action-hook', (n) => ({ hookName: 'PreToolUse', taskId: 'task-push', preToolUse: { toolName: 'execute_command', parameters: { command: pushCmd } }, n }), editorProcess, (out) => out.json?.cancel === true],
+  ['windsurf (in the editor)', 'windsurf-pre-action-hook', (n) => ({ agent_action_name: 'pre_run_command', trajectory_id: 'traj-push', execution_id: `traj-push-${n}`, tool_info: { command_line: pushCmd, cwd: '/home/operator/project' } }), windsurfProcess, (out) => out.status === 2],
+];
+
+test('F2: on codex, cline and windsurf a protected push hold is held (never passed to the host\'s own step), twice in a row, with the owner\'s link', () => {
+  for (const [label, entrypoint, payload, env, held] of pushHosts) {
+    const h = harness();
+    try {
+      h.setConfig({ runtime: withLink(), status: { 'gate-held': 'pending' } });
+      for (const n of [1, 2]) {
+        const out = h.run(entrypoint, payload(n), env);
+        assert.equal(explicitAllow(out), false, `${label} #${n}: never an explicit allow`);
+        assert.ok(held(out), `${label} #${n}: held (${out.stdout || out.stderr})`);
+        assert.doesNotMatch(out.stdout, /Marrow did not block this held action/, `${label} #${n}: not passed through`);
+      }
+      assert.equal(linkRequests(h).length, 1, `${label}: the owner's one-tap link, once per hold`);
+    } finally { h.cleanup(); }
+  }
+});
+
+test('F2 controls: a deploy hold still passes to the host\'s own step there; a push with the host prompt off or no person still holds quietly', () => {
+  const h = harness();
+  try {
+    h.setConfig({ runtime: withLink(), status: { 'gate-held': 'pending' } });
+    const deploy = h.run('cline-pre-action-hook', clinePre('task-deploy-ctl'), editorProcess);
+    assert.deepEqual(deploy.json, { cancel: false }, 'a deploy hold is the host\'s to decide, as master');
+    assert.equal(linkRequests(h).length, 0);
+  } finally { h.cleanup(); }
+  const quiet = harness();
+  try {
+    quiet.setConfig({ runtime: withLink(), status: { 'gate-held': 'pending' } });
+    const out = quiet.run('cline-pre-action-hook', { hookName: 'PreToolUse', taskId: 'task-push-none', preToolUse: { toolName: 'execute_command', parameters: { command: pushCmd } } }, {});
+    assert.equal(out.json?.cancel, true, 'no person: held quietly, as master');
+    assert.equal(linkRequests(quiet).length, 0, 'no link without a person, as master');
+  } finally { quiet.cleanup(); }
+});
+
+test('F2 unit: planHeldAction never passes a protected push on a pass-through host; protectedPushClass reads the class text as the service does', () => {
+  const { planHeldAction, PASS_THROUGH_HOSTS } = require('../dist/host-approval.js');
+  const { protectedPushClass } = require('../dist/hook-pre-action.js');
+  const { ordinaryApprovalGuidance, normalizeRuntimeResult } = require('../dist/runtime-contract.js');
+  const guidance = ordinaryApprovalGuidance(normalizeRuntimeResult(withLink('gate-unit')));
+  for (const host of PASS_THROUGH_HOSTS) {
+    const base = { guidance, host, hookEvent: 'PreToolUse', reason: 'held', attendedConfirmed: true };
+    assert.equal(planHeldAction(base).kind, 'pass', `${host}: as master`);
+    assert.equal(planHeldAction({ ...base, protectedPush: false }).kind, 'pass', host);
+    const plan = planHeldAction({ ...base, protectedPush: true });
+    assert.equal(plan.kind, 'deny', host);
+    assert.equal(plan.ownerLink, 'now', host);
+    assert.match(plan.agentText, /A protected push or merge is asked each time/);
+  }
+  for (const host of ['claude-code', 'cursor', 'gemini', 'grok']) {
+    const base = { guidance, host, hookEvent: 'PreToolUse', reason: 'held', attendedConfirmed: true };
+    assert.deepEqual(planHeldAction({ ...base, protectedPush: true }), planHeldAction(base), `${host}: unchanged`);
+  }
+  const rows = [
+    [{ action: 'classified Bash action: review on github', risk: 'high', protected: true }, true],
+    [{ action: 'classified Bash action: deploy on production; classified Bash action: review on github', risk: 'high', protected: true }, true],
+    [{ action: 'classified Bash action: review on workspace, github, production', risk: 'high', protected: true }, true],
+    [{ action: 'classified Bash action: review on github', risk: 'medium', protected: false }, false],
+    [{ action: 'classified Bash action: review on workspace', risk: 'high', protected: true }, false],
+    [{ action: 'classified Bash action: deploy on github', risk: 'high', protected: true }, false],
+    [{ action: 'classified Bash action: review on GitHub!', risk: 'high', protected: true }, true],
+    [{ action: 'classified Bash action: reviewer on github', risk: 'high', protected: true }, false],
+    [{ action: 'classified My Tool action: review on github', risk: 'high', protected: true }, true],
+    [{ action: 'classified Bash action: review on workspace; classified Bash action: deploy on github!', risk: 'high', protected: true }, true],
+    [{ action: 'classified Bash action: review on workspace; classified Bash action: deploy on github', risk: 'high', protected: true }, false],
+  ];
+  for (const [classified, want] of rows) assert.equal(protectedPushClass(classified), want, JSON.stringify(classified));
+});

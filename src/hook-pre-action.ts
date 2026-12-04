@@ -533,7 +533,28 @@ export function runtimeGateEnforced(runtime: PreActionControlResult['runtime']):
 // Why the gate held or blocked the action. The runtime's exact_next_action is
 // written for API clients (endpoints to call) and is never relayed by a hook.
 function gateReason(runtime: NonNullable<PreActionControlResult['runtime']>): string {
-  return boundedText(runtime.risk_gate.reasons?.[0]?.message, 240);
+  return heldReasonText(runtime.risk_gate.reasons);
+}
+
+// The decision brief's reason codes, which the runtime lists before its category reasons (agent-runtime.service.ts
+// BRIEF_RISK_REASON_TEXT). They describe the brief, not why this action is held.
+const BRIEF_REASON_CODES: ReadonlySet<string> = new Set([
+  'deploy_or_publish_work', 'external_or_production_change', 'credential_or_permission_surface', 'package_registry_surface',
+  'source_of_truth_docs_surface', 'similar_failure_history', 'low_outcome_signal', 'routine_logged_work',
+]);
+
+/**
+ * The reason a held message quotes: the runtime's first reason, unless that reason is from the decision brief and the gate
+ * also gives a source_control reason, which says why a push or merge is held. Text only: no answer depends on it, and an
+ * owner rule, floor or degraded-authority reason the runtime puts first is still quoted first.
+ */
+export function heldReasonText(reasons: unknown): string {
+  const list = Array.isArray(reasons) ? reasons as Array<{ code?: unknown; message?: unknown } | null | undefined> : [];
+  const first = list[0];
+  const control = typeof first?.code === 'string' && BRIEF_REASON_CODES.has(first.code)
+    ? list.find((reason) => reason?.code === 'source_control' && typeof reason.message === 'string' && reason.message.trim() !== '')
+    : undefined;
+  return boundedText((control ?? first)?.message, 240);
 }
 
 /** A warning for a non-allow gate the runtime does not enforce on this plan. */
@@ -1150,6 +1171,21 @@ function runtimeRole(parts: ClassificationParts): string {
   const displaced = (parts.under ?? []).map((text) => text.split(' on ')[0]).sort((x, y) => rank(x) - rank(y));
   const type = parts.type === 'security' && displaced.length ? displaced[0] : parts.type;
   return type === 'publish' ? 'deploy' : ['deploy', 'review', 'migration', 'audit'].includes(type) ? type : 'general';
+}
+
+/**
+ * A protected push or merge as the service reads one (hook-protected-push.ts, asked each time): a high-risk call with a class
+ * segment `review` whose surfaces include github. A text with any segment outside the service's grammar counts when it names
+ * review and github as whole words anywhere, as the service reads it.
+ */
+export function protectedPushClass(classified: Pick<ToolClassification, 'action' | 'risk' | 'protected'>): boolean {
+  if (classified.protected !== true && classified.risk !== 'high') return false;
+  const text = String(classified.action ?? '').trim();
+  const segments = text.split('; ').map((part) => /^classified [A-Za-z0-9_.:-]{1,64} action: ([a-z]+) on ([a-z, -]{1,160})$/.exec(part));
+  if (segments.some((match) => match === null)) {
+    return /(?<![a-z0-9_])review(?![a-z0-9_])/i.test(text) && /(?<![a-z0-9_])github(?![a-z0-9_])/i.test(text);
+  }
+  return segments.some((match) => match![1] === 'review' && match![2].split(',').map((surface) => surface.trim()).includes('github'));
 }
 
 function classificationFrom(parts: ClassificationParts): ToolClassification {
@@ -2091,9 +2127,13 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
   // Codex stops the hook at 5 s and then lets the call run; Cursor honours the hooks.json timeout
   // (15 s as installed, 9 s used here) and blocks the tool when it kills the hook. Either way the
   // control path ends inside the hook's budget, leaving time to answer.
+  // fu:4fa39891: a process that starts after its own deadline runs no control step (the 1 s floor below would run past it):
+  // its answer is the slow hold at once, for every action (see the timedOut branch).
+  const late = remainingMs(holdContext) <= 0;
   const controlTimeoutMs = Math.max(1_000, Math.min(PRE_ACTION_CONTROL_TIMEOUT_MS, remainingMs(holdContext) - 400));
   const [result] = await Promise.all([
-    withTimeout(control, controlTimeoutMs).catch((error: unknown): PreActionControlResult => (
+    late ? Promise.resolve<PreActionControlResult>({ runtime: null, permit: null, protectedRisk: enforcementRequired, timedOut: true, enforcementError: MARROW_SLOW_WARNING })
+    : withTimeout(control, controlTimeoutMs).catch((error: unknown): PreActionControlResult => (
       isMarrowControlTimeout(error)
         ? {
           runtime: null,
@@ -2132,7 +2172,7 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
   if (result.timedOut) {
     // Marrow is slow, not down: a self-imposed budget is never an outage. An
     // action that can be held stays held; routine actions keep flowing.
-    const holdable = classified.protected || classified.risk === 'high'
+    const holdable = late || classified.protected || classified.risk === 'high'
       || protectedAmong(holdContext, localApprovalCategories(classified)).length > 0;
     if (holdable) {
       emitHeldPlan(identity.harness, { kind: 'deny', agentText: HELD_SLOW_TEXT, userText: HELD_SLOW_TEXT, code: false });
@@ -2184,10 +2224,11 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
         hookEvent,
         // Only why it is held: the server's next-action text is written for API
         // clients and names endpoints, so it is never relayed.
-        reason: boundedText(result.runtime?.risk_gate?.reasons?.[0]?.message, 240),
+        reason: heldReasonText(result.runtime?.risk_gate?.reasons),
         claudePrompt,
         cursorInteractive: cursor?.interactive ?? null,
         typedReply: typedReplyAvailable(holdContext),
+        protectedPush: protectedPushClass(classified),
       });
     } else {
       plan = planArbitrationHold(arbitration!, { unattended: nobodyHere });

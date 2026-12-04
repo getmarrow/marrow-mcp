@@ -383,6 +383,12 @@ export function planHeldAction(input: {
    * access): leaving the action to it would let it run with no one asked.
    */
   hostPromptOff?: boolean;
+  /**
+   * The hold is a protected push or merge (the hook's own protected logic fired on a `review on github` class; the service
+   * asks it each time, hook-protected-push.ts). It is never left to a host's own approval step, which may remember an
+   * earlier allow (audit reaudit-hookpush-b0 F2).
+   */
+  protectedPush?: boolean;
 }): HoldPlan {
   const { guidance, host } = input;
   const unattended = input.unattended === true;
@@ -471,6 +477,13 @@ export function planHeldAction(input: {
   // operator decline (only a marked answer counts then), and not without
   // positive evidence that a person is here.
   if (input.attendedConfirmed === true && input.hostPromptOff !== true && !guidance.operatorOnly && PASS_THROUGH_HOSTS.has(host)) {
+    if (input.protectedPush === true) {
+      // A protected push or merge is asked each time: the host's own step could answer it from an allow it remembers, so
+      // it is held, and the account owner's one-tap link is how it is approved here.
+      const label = `${HOST_LABEL[host].charAt(0).toUpperCase()}${HOST_LABEL[host].slice(1)}`;
+      const agentText = bounded(`${held} A protected push or merge is asked each time, so ${label}'s own approval step does not decide it. ${OWNER_APPROVAL_REQUEST_TEXT} Carry on with other work meanwhile.${tail}`, 500);
+      return { kind: 'deny', agentText, userText: forPerson(agentText), code: false, ownerLink: 'now' };
+    }
     return {
       kind: 'pass',
       contextText: bounded(`Marrow did not block this held action (gate receipt ${id}). ${HOST_LABEL[host].charAt(0).toUpperCase()}${HOST_LABEL[host].slice(1)}'s own approval step decides; Marrow cannot ask here and does not observe that answer. If it runs, Marrow records it as approved through the host's own prompt (client-attested, not an operator answer). Do not report or claim an approval yourself.${reason}`, 500),
