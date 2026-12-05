@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
-const { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { join, resolve } = require('node:path');
+const { dirname, join, resolve } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 
@@ -20,17 +20,21 @@ test('the isolated environment ignores a disabled host control switch and host M
       version: 1, enabled: false, changed_at: '2026-09-29T00:00:00.000Z', change_id: 'ctl_0123456789abcdef0123456789abcdef', changed_by: 'owner_cli',
     })}\n`, { mode: 0o600 });
     const script = `
-      const { homedir } = require('node:os');
+      const { homedir, tmpdir } = require('node:os');
       const { readLocalControlState } = require(${JSON.stringify(resolve(__dirname, '..', 'dist', 'control-state.js'))});
       process.stdout.write(JSON.stringify({
         home: process.env.HOME,
         homedir: homedir(),
+        tmpdir: tmpdir(),
         control: readLocalControlState().state,
         inherited: Object.keys(process.env).filter((key) => /^(?:MARROW_|CLAUDE_CODE_)/.test(key) || key === 'CLAUDECODE' || key === 'CODEX_HOME'),
       }));
     `;
+    // TMPDIR is passed on: the isolated environment makes its HOME in the child's tmpdir(), and a private TMPDIR (the build servers') would
+    // otherwise leave the child on the system default while this process compares against its own.
     const hostEnv = {
       PATH: process.env.PATH,
+      TMPDIR: tmpdir(),
       HOME: hostHome,
       MARROW_API_KEY: 'synthetic-host-key',
       MARROW_FLEET_AGENT_ID: 'host-agent',
@@ -47,6 +51,8 @@ test('the isolated environment ignores a disabled host control switch and host M
     assert.notEqual(result.home, hostHome);
     assert.equal(result.homedir, result.home);
     assert.ok(result.home.startsWith(tmpdir()));
+    assert.equal(realpathSync(result.tmpdir), realpathSync(tmpdir()));
+    assert.equal(realpathSync(dirname(result.home)), realpathSync(result.tmpdir), 'the temporary HOME is made in the tmpdir() the isolated environment reads');
     assert.equal(result.control, 'default_enabled');
     assert.deepEqual(result.inherited, []);
     assert.throws(() => statSync(result.home), { code: 'ENOENT' }, 'the temporary HOME is removed on exit');
