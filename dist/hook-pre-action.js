@@ -15,6 +15,7 @@ exports.controlRejectionMessage = controlRejectionMessage;
 exports.ownerApprovalPrompt = ownerApprovalPrompt;
 exports.runtimeGateAdvisory = runtimeGateAdvisory;
 exports.runtimeGateEnforced = runtimeGateEnforced;
+exports.heldReasonText = heldReasonText;
 exports.advisoryGateNotice = advisoryGateNotice;
 exports.runtimeGateVerdict = runtimeGateVerdict;
 exports.gateDecisionMessage = gateDecisionMessage;
@@ -27,6 +28,7 @@ exports.mayReadApprovalState = mayReadApprovalState;
 exports.mayReadSecret = mayReadSecret;
 exports.controlRouteCall = controlRouteCall;
 exports.selfApproveCall = selfApproveCall;
+exports.protectedPushClass = protectedPushClass;
 exports.cursorPreActionHookOutput = cursorPreActionHookOutput;
 exports.clinePreActionHookOutput = clinePreActionHookOutput;
 exports.windsurfPreActionDecision = windsurfPreActionDecision;
@@ -463,7 +465,26 @@ function runtimeGateEnforced(runtime) {
 // Why the gate held or blocked the action. The runtime's exact_next_action is
 // written for API clients (endpoints to call) and is never relayed by a hook.
 function gateReason(runtime) {
-    return boundedText(runtime.risk_gate.reasons?.[0]?.message, 240);
+    return heldReasonText(runtime.risk_gate.reasons);
+}
+// The decision brief's reason codes, which the runtime lists before its category reasons (agent-runtime.service.ts
+// BRIEF_RISK_REASON_TEXT). They describe the brief, not why this action is held.
+const BRIEF_REASON_CODES = new Set([
+    'deploy_or_publish_work', 'external_or_production_change', 'credential_or_permission_surface', 'package_registry_surface',
+    'source_of_truth_docs_surface', 'similar_failure_history', 'low_outcome_signal', 'routine_logged_work',
+]);
+/**
+ * The reason a held message quotes: the runtime's first reason, unless that reason is from the decision brief and the gate
+ * also gives a source_control reason, which says why a push or merge is held. Text only: no answer depends on it, and an
+ * owner rule, floor or degraded-authority reason the runtime puts first is still quoted first.
+ */
+function heldReasonText(reasons) {
+    const list = Array.isArray(reasons) ? reasons : [];
+    const first = list[0];
+    const control = typeof first?.code === 'string' && BRIEF_REASON_CODES.has(first.code)
+        ? list.find((reason) => reason?.code === 'source_control' && typeof reason.message === 'string' && reason.message.trim() !== '')
+        : undefined;
+    return boundedText((control ?? first)?.message, 240);
 }
 /** A warning for a non-allow gate the runtime does not enforce on this plan. */
 function advisoryGateNotice(runtime) {
@@ -1093,7 +1114,11 @@ function classifyAsNamed(event, options) {
     // surfaces of its command words; protected, readOnly, risk and the merge below are unchanged. Any doubt keeps these labels.
     const shape = options.keyed === true && options.postTool !== true && !readOnly && !secretAccess && selfProtected === null && !headRoute
         && !controlRoute && !selfApprove && !infrastructureDeployment ? (0, hook_label_shapes_1.commandPositionLabels)(event, options.cwd) : null;
-    const full = { tool, type: shape?.type ?? type, surfaces: shape?.surfaces ?? surfaces, readOnly, protected: protectedAction };
+    // T4: a run of a program on the owner's production list takes that entry's class, protected, merged with the rest of the call
+    // (after the closed-shape labels, so a listed program is never lowered by them).
+    const listed = shellGoverned ? (0, hook_tool_policy_1.protectedProgramClasses)(command, options.cwd) : [];
+    const full = listed.map((kind) => ({ tool, type: kind, surfaces: [{ deploy: 'production', publish: 'npm', security: 'secrets' }[kind]], readOnly: false, protected: true }))
+        .reduce(stricterParts, { tool, type: shape?.type ?? type, surfaces: shape?.surfaces ?? surfaces, readOnly, protected: protectedAction });
     // S4 C7: a lowered route stands only when the call's own class is plain process on workspace/github with no other hold.
     if (headRoute && !controlRoute && !(type === 'process' && !protectedAction && selfProtected === null && surfaces.every((s) => s === 'github')))
         controlRoute = true;
@@ -1106,6 +1131,21 @@ function runtimeRole(parts) {
     const displaced = (parts.under ?? []).map((text) => text.split(' on ')[0]).sort((x, y) => rank(x) - rank(y));
     const type = parts.type === 'security' && displaced.length ? displaced[0] : parts.type;
     return type === 'publish' ? 'deploy' : ['deploy', 'review', 'migration', 'audit'].includes(type) ? type : 'general';
+}
+/**
+ * A protected push or merge as the service reads one (hook-protected-push.ts, asked each time): a high-risk call with a class
+ * segment `review` whose surfaces include github. A text with any segment outside the service's grammar counts when it names
+ * review and github as whole words anywhere, as the service reads it.
+ */
+function protectedPushClass(classified) {
+    if (classified.protected !== true && classified.risk !== 'high')
+        return false;
+    const text = String(classified.action ?? '').trim();
+    const segments = text.split('; ').map((part) => /^classified [A-Za-z0-9_.:-]{1,64} action: ([a-z]+) on ([a-z, -]{1,160})$/.exec(part));
+    if (segments.some((match) => match === null)) {
+        return /(?<![a-z0-9_])review(?![a-z0-9_])/i.test(text) && /(?<![a-z0-9_])github(?![a-z0-9_])/i.test(text);
+    }
+    return segments.some((match) => match[1] === 'review' && match[2].split(',').map((surface) => surface.trim()).includes('github'));
 }
 function classificationFrom(parts) {
     const { tool, type, surfaces, readOnly } = parts;
@@ -1404,6 +1444,39 @@ async function closeDeniedDecision(apiKey, baseUrl, held, reason, sessionId, age
     finally {
         if (timer)
             clearTimeout(timer);
+    }
+}
+/**
+ * MARROW_HOOK_TIMING=1 (exactly that value) writes one stderr line per control call, `marrow-hook-timing route=<name> ms=<n>`,
+ * and one `route=total` line when the process exits. Names are fixed literals and n is whole milliseconds: never a URL,
+ * header, body, agent id, key or command text. Any other value, or none, runs no timing code.
+ * The lines are kept in memory and written once, in the 'exit' event: the answer is on stdout and the exit code is
+ * set by then, and no stderr fault (a closed reader, a bad fd, a throwing write, a full pipe) can delay or change
+ * either; a failed write drops the lines (its async error never fires after 'exit'), never retried into stdout.
+ */
+let timingLines;
+function writeTimingLines() {
+    try {
+        const text = `${timingLines?.join('') ?? ''}marrow-hook-timing route=total ms=${Math.round(process.uptime() * 1000)}\n`;
+        process.stderr.on('error', () => { });
+        process.stderr.write(text);
+    }
+    catch { /* a timing line never changes the answer */ }
+}
+async function timed(route, call) {
+    if (process.env.MARROW_HOOK_TIMING !== '1')
+        return call();
+    if (!timingLines) {
+        timingLines = [];
+        process.once('exit', writeTimingLines);
+    }
+    // The monotonic clock: a wall-clock step (NTP, a manual change) during the call never shows as a negative or huge time.
+    const started = performance.now();
+    try {
+        return await call();
+    }
+    finally {
+        timingLines.push(`marrow-hook-timing route=${route} ms=${Math.round(performance.now() - started)}\n`);
     }
 }
 async function withTimeout(operation, timeoutMs = exports.PRE_ACTION_CONTROL_TIMEOUT_MS) {
@@ -1918,19 +1991,21 @@ async function runPreActionHook(input, watch) {
     const reach = { gateAnswered: false };
     const highRisk = classified.protected || classified.risk === 'high';
     const control = async (signal) => {
-        const runtime = await (0, script_attach_1.runtimeWithScripts)(runtimeAction, scripts, (action) => (0, index_1.marrowAgentRuntime)(resolved.apiKey, baseUrl, {
+        const runtime = await (0, script_attach_1.runtimeWithScripts)(runtimeAction, scripts, (action) => timed('runtime', () => (0, index_1.marrowAgentRuntime)(resolved.apiKey, baseUrl, {
             action: classified.action,
             target: classified.target,
             type: classified.type,
             role: classified.role,
             surfaces: classified.surfaces,
+            // The correlation this call's PreToolUse record and hold carry, so Marrow can join the call's result to this decision.
+            ...{ correlation_id: correlation },
             // The exact command or tool call (secrets removed), so Marrow binds the
             // gate and any approval to this action, not to its coarse class.
             normalized_action: action,
             // Without a risk level the runtime may take its low-risk fast path, whose
             // non-durable fast_gate receipt can never back an action permit.
             ...(enforcementRequired ? { risk_level: classified.risk } : {}),
-        }, sessionId, agentId, signal));
+        }, sessionId, agentId, signal)));
         reach.gateAnswered = true;
         const heldIds = [...new Set([runtime.decision_id, runtime.completion_contract?.decision_id, runtime.runtime_authorization?.decision_id]
                 .filter((value) => typeof value === 'string' && SAFE_DECISION_ID.test(value)))];
@@ -1961,7 +2036,7 @@ async function runPreActionHook(input, watch) {
         }
         let decisionId = distinctRuntimeIds[0] || null;
         if (creationRequired === true) {
-            const decision = await (0, index_1.marrowThink)(resolved.apiKey, baseUrl, {
+            const decision = await timed('think', () => (0, index_1.marrowThink)(resolved.apiKey, baseUrl, {
                 action: classified.action,
                 target: classified.target,
                 surfaces: classified.surfaces,
@@ -1970,7 +2045,7 @@ async function runPreActionHook(input, watch) {
                 // Think rejects any source_meta key outside channel, client, agent_id, task_depth and
                 // user_intent with HTTP 400. The gate receipt and correlation bind on the permit below.
                 ...(identity.harness !== 'mcp-client' ? { source_meta: { client: identity.harness } } : {}),
-            }, sessionId, agentId, signal);
+            }, sessionId, agentId, signal));
             decisionId = SAFE_DECISION_ID.test(decision.decision_id) ? decision.decision_id : null;
             // The runtime receipt is not bound to a decision Think creates; closing with it is a scope mismatch.
             held.decisionId = decisionId;
@@ -1984,7 +2059,7 @@ async function runPreActionHook(input, watch) {
                 ...(enforcementRequired ? { enforcementError: 'Marrow runtime did not provide a valid decision and did not authorize decision creation.' } : {}),
             };
         }
-        const issued = await (0, index_1.marrowEnforcement)(resolved.apiKey, baseUrl, {
+        const issued = await timed('issue', () => (0, index_1.marrowEnforcement)(resolved.apiKey, baseUrl, {
             operation: 'issue',
             action: classified.action,
             action_type: classified.type,
@@ -1995,12 +2070,12 @@ async function runPreActionHook(input, watch) {
             gate_receipt_id: gateReceiptId,
             proof_requirements: runtime.proof_pack?.fields || [],
             surfaces: classified.surfaces,
-        }, sessionId, agentId, signal);
+        }, sessionId, agentId, signal));
         const issuedPermitId = typeof issued.permit_id === 'string' ? issued.permit_id.trim() : '';
         if (!issued.permit || !issuedPermitId) {
             return { runtime, permit: { ...issued, verified: false }, protectedRisk: enforcementRequired, enforcementError: 'Marrow did not issue a complete action permit.' };
         }
-        const verified = await (0, index_1.marrowEnforcement)(resolved.apiKey, baseUrl, {
+        const verified = await timed('verify', () => (0, index_1.marrowEnforcement)(resolved.apiKey, baseUrl, {
             operation: 'verify',
             // Verify must declare the permit's protocol; issue defaults to version 1.
             protocol_version: issued.protocol_version === 2 ? 2 : 1,
@@ -2011,7 +2086,7 @@ async function runPreActionHook(input, watch) {
             surfaces: classified.surfaces,
             correlation_id: correlation,
             harness: identity.harness,
-        }, sessionId, agentId, signal);
+        }, sessionId, agentId, signal));
         const verifiedPermitId = typeof verified.permit_id === 'string' ? verified.permit_id.trim() : '';
         const verifiedExactly = verified.verified === true && verifiedPermitId === issuedPermitId;
         return {
@@ -2021,48 +2096,53 @@ async function runPreActionHook(input, watch) {
             ...(verifiedExactly ? {} : { enforcementError: 'Marrow permit verification did not match the issued permit.' }),
         };
     };
-    // Codex and Cursor stop the hook at 5 s (and Codex then lets the call run):
-    // the control path ends inside the hook's budget, leaving time to answer.
+    // Codex stops the hook at 5 s and then lets the call run; Cursor honours the hooks.json timeout
+    // (15 s as installed, 9 s used here) and blocks the tool when it kills the hook. Either way the
+    // control path ends inside the hook's budget, leaving time to answer.
+    // fu:4fa39891: a process that starts after its own deadline runs no control step (the 1 s floor below would run past it):
+    // its answer is the slow hold at once, for every action (see the timedOut branch).
+    const late = (0, host_approval_1.remainingMs)(holdContext) <= 0;
     const controlTimeoutMs = Math.max(1_000, Math.min(exports.PRE_ACTION_CONTROL_TIMEOUT_MS, (0, host_approval_1.remainingMs)(holdContext) - 400));
     const [result] = await Promise.all([
-        withTimeout(control, controlTimeoutMs).catch((error) => (isMarrowControlTimeout(error)
-            ? {
-                runtime: null,
-                permit: null,
-                protectedRisk: enforcementRequired,
-                timedOut: true,
-                enforcementError: hook_contract_1.MARROW_SLOW_WARNING,
-            }
-            : isMarrowControlOutage(error) && !(reach.gateAnswered && highRisk)
+        late ? Promise.resolve({ runtime: null, permit: null, protectedRisk: enforcementRequired, timedOut: true, enforcementError: hook_contract_1.MARROW_SLOW_WARNING })
+            : withTimeout(control, controlTimeoutMs).catch((error) => (isMarrowControlTimeout(error)
                 ? {
                     runtime: null,
                     permit: null,
                     protectedRisk: enforcementRequired,
-                    outage: true,
-                    enforcementError: hook_contract_1.MARROW_OUTAGE_WARNING,
+                    timedOut: true,
+                    enforcementError: hook_contract_1.MARROW_SLOW_WARNING,
                 }
-                : isMarrowControlOutage(error)
+                : isMarrowControlOutage(error) && !(reach.gateAnswered && highRisk)
                     ? {
                         runtime: null,
                         permit: null,
                         protectedRisk: enforcementRequired,
-                        enforcementError: controlRejectionMessage(error, agentId, 'unavailable'),
-                        failure: 'unavailable',
+                        outage: true,
+                        enforcementError: hook_contract_1.MARROW_OUTAGE_WARNING,
                     }
-                    : {
-                        runtime: null,
-                        permit: null,
-                        protectedRisk: enforcementRequired,
-                        enforcementError: controlRejectionMessage(error, agentId),
-                        ...(controlFailureKind(error) ? { failure: controlFailureKind(error) } : {}),
-                    })),
+                    : isMarrowControlOutage(error)
+                        ? {
+                            runtime: null,
+                            permit: null,
+                            protectedRisk: enforcementRequired,
+                            enforcementError: controlRejectionMessage(error, agentId, 'unavailable'),
+                            failure: 'unavailable',
+                        }
+                        : {
+                            runtime: null,
+                            permit: null,
+                            protectedRisk: enforcementRequired,
+                            enforcementError: controlRejectionMessage(error, agentId),
+                            ...(controlFailureKind(error) ? { failure: controlFailureKind(error) } : {}),
+                        })),
         lifecycle,
     ]);
     const claudePrompt = ownerApprovalPrompt(identity.harness, source);
     if (result.timedOut) {
         // Marrow is slow, not down: a self-imposed budget is never an outage. An
         // action that can be held stays held; routine actions keep flowing.
-        const holdable = classified.protected || classified.risk === 'high'
+        const holdable = late || classified.protected || classified.risk === 'high'
             || (0, host_approval_1.protectedAmong)(holdContext, localApprovalCategories(classified)).length > 0;
         if (holdable) {
             emitHeldPlan(identity.harness, { kind: 'deny', agentText: exports.HELD_SLOW_TEXT, userText: exports.HELD_SLOW_TEXT, code: false });
@@ -2115,10 +2195,11 @@ async function runPreActionHook(input, watch) {
                 hookEvent,
                 // Only why it is held: the server's next-action text is written for API
                 // clients and names endpoints, so it is never relayed.
-                reason: boundedText(result.runtime?.risk_gate?.reasons?.[0]?.message, 240),
+                reason: heldReasonText(result.runtime?.risk_gate?.reasons),
                 claudePrompt,
                 cursorInteractive: cursor?.interactive ?? null,
                 typedReply: (0, host_approval_1.typedReplyAvailable)(holdContext),
+                protectedPush: protectedPushClass(classified),
             });
         }
         else {

@@ -250,6 +250,211 @@ test('U-LG9 and RC-3: the ACL proof never runs while the lock is held, one proof
   } finally { cleanup(home, other); }
 });
 
+// ML (loopguard-race, MF-D): the holder's unlink seen half-way. Linux answers an lstat of a file in the middle of its unlink with
+// 0 links; the win32 lock code read that as a hard-linked lock and refused a hook whose neighbour had only released the lock.
+// Only a plain file with 0 links is that release; every other shape at the lock path stays unsafe, inside the same 40 attempts.
+const LOCK_ATTEMPTS = 40;
+const LINUX_FILES = { skip: process.platform === 'win32' && 'Linux-only row: the 0-link answer, links, FIFOs and mode bits are Linux file behaviour; the win32 branch runs here over real Linux files' };
+const realLstat = fs.lstatSync;
+const realOpen = fs.openSync;
+function plantLock(home) {
+  const directory = path.join(home, '.marrow', 'session-loop-guard');
+  fs.mkdirSync(directory, { recursive: true });
+  const lock = path.join(directory, '.state.lock');
+  fs.writeFileSync(lock, '', { mode: 0o600 });
+  return lock;
+}
+/** The bigint lstat answer with some fields changed (nlink, uid, mode); the rest is what the disk says. */
+const forged = (stat, fields) => Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, fields);
+
+/**
+ * Spies node:fs (the compiled guard calls fs.* at call time) for one win32 call. `handlers.open(n)` runs before the n-th open of
+ * the lock; `handlers.lstat(n, stat)` may return another answer for the n-th lstat of the lock (stat is the real answer).
+ * Every open or rename of any other path in the state folder is logged with whether this call held the lock at that moment.
+ */
+function spyWin32(lock, handlers = {}) {
+  const real = { open: fs.openSync, lstat: fs.lstatSync, unlink: fs.unlinkSync, rename: fs.renameSync, wait: Atomics.wait };
+  const directory = path.dirname(lock);
+  const calls = { open: 0, lstat: 0, waits: 0, state: [] };
+  let held = false;
+  const inState = (target) => typeof target === 'string' && path.dirname(target) === directory && target !== lock;
+  fs.openSync = function open(target, ...rest) {
+    if (target === lock) {
+      calls.open += 1;
+      if (calls.open > 250) throw new Error('runaway open of the lock');
+      if (handlers.open) handlers.open(calls.open);
+      const fd = real.open.call(this, target, ...rest);
+      held = true;
+      return fd;
+    }
+    if (inState(target)) calls.state.push({ op: 'open', held });
+    return real.open.call(this, target, ...rest);
+  };
+  fs.lstatSync = function lstat(target, ...rest) {
+    const stat = real.lstat.call(this, target, ...rest);
+    if (target !== lock) {
+      if (inState(target)) calls.state.push({ op: 'lstat', held });
+      return stat;
+    }
+    calls.lstat += 1;
+    const answer = handlers.lstat && handlers.lstat(calls.lstat, stat);
+    return answer || stat;
+  };
+  fs.unlinkSync = function unlink(target, ...rest) {
+    if (target === lock) held = false;
+    return real.unlink.call(this, target, ...rest);
+  };
+  fs.renameSync = function rename(from, to) {
+    if (inState(from) || inState(to)) calls.state.push({ op: 'rename', held });
+    return real.rename.call(this, from, to);
+  };
+  Atomics.wait = () => { calls.waits += 1; return 'timed-out'; };
+  return {
+    calls,
+    restore() {
+      fs.openSync = real.open;
+      fs.lstatSync = real.lstat;
+      fs.unlinkSync = real.unlink;
+      fs.renameSync = real.rename;
+      Atomics.wait = real.wait;
+    },
+  };
+}
+function consultSpied(home, lock, handlers, win = fakeWindows()) {
+  const spy = spyWin32(lock, handlers);
+  let value; let error = null;
+  try { value = onWindows(win, () => guard.consultSessionLoopGuard(operation(), { home })); } catch (thrown) { error = thrown; } finally { spy.restore(); }
+  return { value, error, calls: spy.calls, win };
+}
+const unsafeNoState = (result, message) => {
+  assert.ok(result.error instanceof UnsafeLoopGuardStateError, `${message}: unsafe (${result.error && result.error.name})`);
+  assert.deepEqual(result.calls.state, [], `${message}: no state read or write`);
+  assert.equal(result.win.verifies.length, 0, `${message}: the lock-time check never ran`);
+};
+
+test('ML-1: a plain lock the holder is unlinking (0 links seen) is a release: the next attempt takes the lock and allows', LINUX_FILES, () => {
+  const home = scratch();
+  try {
+    const lock = plantLock(home);
+    const result = consultSpied(home, lock, { lstat: (n, stat) => {
+      if (n !== 1) return null;
+      fs.unlinkSync(lock);
+      return forged(stat, { nlink: 0n });
+    } });
+    assert.equal(result.error, null);
+    assert.equal(result.value.allow, true);
+    assert.equal(result.calls.open, 2, 'one retry, inside the same loop');
+    assert.equal(result.calls.waits, 0, 'no wait added: the 0-link answer is the ENOENT case');
+    assert.equal(result.win.verifies.length, 1, 'the lock finally taken is checked under the lock');
+    assert.ok(result.calls.state.length > 0 && result.calls.state.every((entry) => entry.held), 'state is touched only while the lock is held');
+    assert.equal(fs.existsSync(lock), false, 'the lock is released after the call');
+    onWindows(fakeWindows(), () => {
+      guard.recordSessionLoopOutcome(operation(), true, { ok: 1 }, { home });
+      assert.equal(guard.consultSessionLoopGuard(operation(), { home }).allow, false, 'the loop guard still stops the repeat');
+    });
+  } finally { cleanup(home); }
+});
+
+test('ML-1b: after a 0-link retry the lock taken passes every check: a hard-linked new lock or a failed folder check is unsafe', LINUX_FILES, () => {
+  const home = scratch();
+  const other = scratch();
+  try {
+    const lock = plantLock(home);
+    const linked = consultSpied(home, lock, { lstat: (n, stat) => {
+      if (n === 1) { fs.unlinkSync(lock); return forged(stat, { nlink: 0n }); }
+      fs.linkSync(lock, `${lock}.twin`);
+      return realLstat(lock, { bigint: true });
+    } });
+    unsafeNoState(linked, 'hard link made to the new lock');
+    assert.equal(linked.calls.open, 2);
+    const otherLock = plantLock(other);
+    const refused = consultSpied(other, otherLock, { lstat: (n, stat) => {
+      if (n !== 1) return null;
+      fs.unlinkSync(otherLock);
+      return forged(stat, { nlink: 0n });
+    } }, fakeWindows({ verifyFalse: true }));
+    assert.ok(refused.error instanceof UnsafeLoopGuardStateError, 'a failed lock-time folder check is unsafe after a retry too');
+    assert.deepEqual(refused.calls.state, []);
+    assert.equal(refused.win.verifies.length, 1);
+    assert.equal(fs.existsSync(otherLock), false, 'the refused call releases its own lock');
+  } finally { cleanup(home, other); }
+});
+
+test('ML-2: a real hard link to the lock (2 links) is unsafe on the first attempt, and the lock is left alone', LINUX_FILES, () => {
+  const home = scratch();
+  try {
+    const lock = plantLock(home);
+    fs.linkSync(lock, `${lock}.twin`);
+    const result = consultSpied(home, lock);
+    unsafeNoState(result, 'hard link');
+    assert.equal(result.calls.open, 1);
+    assert.equal(fs.existsSync(lock), true, 'a lock that was not ours is not removed');
+  } finally { cleanup(home); }
+});
+
+test('ML-3 and ML-4: a link (to a file, a folder or nothing), a folder or a FIFO at the lock path is unsafe on the first attempt, also when it answers 0 links', LINUX_FILES, () => {
+  const shapes = [
+    ['symlink to a file', (lock, home) => { fs.writeFileSync(path.join(home, 'file'), ''); fs.symlinkSync(path.join(home, 'file'), lock); }],
+    ['symlink to a folder', (lock, home) => { fs.mkdirSync(path.join(home, 'folder')); fs.symlinkSync(path.join(home, 'folder'), lock); }],
+    ['dangling symlink', (lock, home) => fs.symlinkSync(path.join(home, 'elsewhere'), lock)],
+    ['folder', (lock) => fs.mkdirSync(lock)],
+  ];
+  if (spawnSync('mkfifo', ['--help'], { stdio: 'ignore' }).status === 0) shapes.push(['fifo', (lock) => assert.equal(spawnSync('mkfifo', [lock]).status, 0)]);
+  for (const [name, make] of shapes) {
+    for (const zero of [false, true]) {
+      const home = scratch();
+      try {
+        const lock = plantLock(home);
+        fs.unlinkSync(lock);
+        make(lock, home);
+        const result = consultSpied(home, lock, { lstat: (n, stat) => (zero ? forged(stat, { nlink: 0n }) : null) });
+        unsafeNoState(result, `${name}${zero ? ' answering 0 links' : ''}`);
+        assert.equal(result.calls.open, 1, `${name}: refused on the first attempt, never retried`);
+        assert.ok(realLstat(lock), `${name}: left in place`);
+      } finally { cleanup(home); }
+    }
+  }
+});
+
+test('ML-5: endless 0-link churn (the holder re-creates and unlinks forever) is unsafe after the same 40 attempts, with no state read or write', LINUX_FILES, () => {
+  const home = scratch();
+  try {
+    const lock = plantLock(home);
+    const churn = consultSpied(home, lock, {
+      open: () => { if (!fs.existsSync(lock)) fs.closeSync(realOpen(lock, 'wx', 0o600)); },
+      lstat: (n, stat) => { fs.unlinkSync(lock); return forged(stat, { nlink: 0n }); },
+    });
+    unsafeNoState(churn, 'endless churn');
+    assert.equal(churn.calls.open, LOCK_ATTEMPTS, 'the existing bound, no new budget');
+    assert.equal(churn.calls.lstat, LOCK_ATTEMPTS);
+    assert.equal(churn.calls.waits, 0, 'no sleep added');
+    const phantom = consultSpied(home, plantLock(home), { lstat: (n, stat) => forged(stat, { nlink: 0n }) });
+    unsafeNoState(phantom, 'a lock that stays but answers 0 links forever');
+    assert.equal(phantom.calls.open, LOCK_ATTEMPTS);
+    assert.equal(fs.existsSync(lock), true, 'the 0-link path never removes the lock');
+  } finally { cleanup(home); }
+});
+
+test('ML-6: a lock with another mode or another owner gets the same answer as before: a held lock, unsafe after 40 attempts and 40 waits', LINUX_FILES, () => {
+  const cases = [
+    ['mode 0644', (lock) => fs.chmodSync(lock, 0o644), null],
+    ['mode 0000', (lock) => fs.chmodSync(lock, 0o000), null],
+    ['another owner', () => {}, (n, stat) => forged(stat, { uid: stat.uid + 1n })],
+  ];
+  for (const [name, make, lstat] of cases) {
+    const home = scratch();
+    try {
+      const lock = plantLock(home);
+      make(lock);
+      const result = consultSpied(home, lock, { lstat });
+      unsafeNoState(result, name);
+      assert.equal(result.calls.open, LOCK_ATTEMPTS, name);
+      assert.equal(result.calls.waits, LOCK_ATTEMPTS, name);
+      assert.equal(fs.existsSync(lock), true, `${name}: left in place`);
+    } finally { cleanup(home); }
+  }
+});
+
 test('RC-3 and AB59: four hook processes at once all allow; none says unsafe', async () => {
   const home = scratch();
   const script = `

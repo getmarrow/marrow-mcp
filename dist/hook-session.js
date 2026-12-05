@@ -141,6 +141,18 @@ async function runSessionHookCommand(input) {
             return;
         }
         const baseUrl = (0, index_1.validateBaseUrl)(resolved.baseUrl || 'https://api.getmarrow.ai');
+        const holdContext = {
+            apiKey: resolved.apiKey,
+            baseUrl,
+            sessionId,
+            agentId,
+            harness: identity.harness,
+            host: (0, host_approval_1.approvalHostFor)(identity.harness),
+            hostSessionId: (0, host_approval_1.hostSessionIdFor)([source.session_id, source.conversation_id, source.task_id], sessionId),
+        };
+        // SessionStart and Stop: a declined dialog can end the turn before PostToolBatch. The session's still-open
+        // asked calls are decided from the Claude Code transcript as at UserPromptSubmit; an expired one closes unanswered.
+        await (0, host_approval_1.settleAtPrompt)(holdContext, raw.transcript_path, raw.hook_event_name === 'SessionStart' ? 'SessionStart' : 'Stop').catch(() => 0);
         const workflowId = (0, hook_contract_1.stableSessionWorkflowId)(sessionId, identity.harness === 'cursor'
             ? [source.conversation_id, source.generation_id, source.tool_use_id]
             : identity.harness === 'cline'
@@ -187,15 +199,7 @@ async function runSessionHookCommand(input) {
         catch {
             // The pending lifecycle receipt remains durable for later reconciliation.
         }
-        await (0, host_approval_1.flushHoldOutbox)({
-            apiKey: resolved.apiKey,
-            baseUrl,
-            sessionId,
-            agentId,
-            harness: identity.harness,
-            host: (0, host_approval_1.approvalHostFor)(identity.harness),
-            hostSessionId: (0, host_approval_1.hostSessionIdFor)([source.session_id, source.conversation_id, source.task_id], sessionId),
-        }, 2, 2_000).catch(() => undefined);
+        await (0, host_approval_1.flushHoldOutbox)(holdContext, 2, 2_000).catch(() => undefined);
         if (!['windsurf', 'gemini', 'grok'].includes(identity.harness) && process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
             const usage = (0, habit_loop_copy_1.extractModelUsageFromUnknown)(payload, { ...(0, habit_loop_copy_1.modelUsageCaptureContextFromEnv)(), usage_kind: 'cumulative' });
             if (usage) {

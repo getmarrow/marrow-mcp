@@ -200,6 +200,71 @@ test('D3: placeholders (deadline, size) key the raw input: different inputs diff
   assert.notEqual(corr(huge), corr(hugeAgain), 'the correlation of a nonce never matches (a fresh process sees a fresh nonce)');
 });
 
+// D3b / D3c: the clock cuts a normalization at a chosen read, with no real time. A scripted Date.now() stays inside the deadline for the
+// first `reads` reads and passes it from then on, so the cut lands in the first pass (the placeholder) or in the exact pass (after the
+// first pass finished: its hash is sent, exact_hmac keys the raw input). `reads` = Infinity never cuts and counts the reads.
+const CUT_DEADLINE = 1_000_000;
+const CUT_SALT = crypto.randomBytes(32);
+function cutAfter(event, reads) {
+  const realNow = Date.now;
+  let seen = 0;
+  Date.now = () => (seen++ < reads ? CUT_DEADLINE - 1 : CUT_DEADLINE + 1);
+  try { return { action: normalizedHookAction(event, { deadlineAt: CUT_DEADLINE, salt: CUT_SALT }), reads: seen }; } finally { Date.now = realNow; }
+}
+/** P: cut in the first pass (the placeholder, exact_hmac alone). R: the exact pass cut (the raw input keyed). W: whole (the exact form keyed). */
+function cutClasses(event) {
+  const total = cutAfter(event, Number.POSITIVE_INFINITY).reads;
+  const raw = cutAfter(event, 0).action.tool_input.exact_hmac;
+  return Array.from({ length: total + 1 }, (_, reads) => {
+    const { action } = cutAfter(event, reads);
+    const letter = Object.keys(action.tool_input).join('+') === 'exact_hmac' ? 'P' : action.tool_input.exact_hmac === raw ? 'R' : 'W';
+    return { reads, action, letter };
+  });
+}
+const CUT_ROWS = [
+  ['--token flag', (x, env) => bash(`vercel deploy --prod --token ${x} --env ${env}`), dummySecret],
+  ['credential env', (x, env) => bash(`DB_PASSWORD=${x} ./migrate.sh down --env ${env}`), dummySecret],
+  ['MCP api_key', (x, env) => mcp('mcp__ops__deploy', { api_key: x, env }), dummySecret],
+];
+
+test('D3b: an exact pass cut by the clock keys the raw input: nothing the whole pass keeps apart is merged, a certain credential splits the key', () => {
+  for (const [label, make, gen] of CUT_ROWS) {
+    const x1 = gen(); const x2 = gen();
+    const a = cutClasses(make(x1, 'production'));
+    const b = cutClasses(make(x2, 'production'));
+    const c = cutClasses(make(x1, 'staging'));
+    const shape = a.map((row) => row.letter).join('');
+    assert.match(shape, /^P+R+W+$/, `${label}: more reads allowed never gives an earlier class back, and the clock reaches the exact pass (${shape})`);
+    for (const [index, row] of a.entries()) {
+      assert.equal(row.action.truncated, true, `${label} / ${row.reads}: a replaced credential marks the action truncated in every class`);
+      // Differs only outside the credential: a different key in every class (cut or whole).
+      assert.notEqual(row.action.tool_input.exact_hmac, c[index].action.tool_input.exact_hmac, `${label} / ${row.reads}: another target is another key`);
+      // Differs only in the credential: one key when both passes finished (S1), two keys as soon as either was cut (the raw input holds it).
+      const wholeBoth = row.letter === 'W' && b[index].letter === 'W';
+      assert.equal(row.action.tool_input.exact_hmac === b[index].action.tool_input.exact_hmac, wholeBoth, `${label} / ${row.reads}: the credential alone ${wholeBoth ? 'shares' : 'splits'} the key`);
+      if (row.letter !== 'P') {
+        const whole = a[a.length - 1].action.tool_input;
+        const hashField = 'command_sha256' in whole ? 'command_sha256' : 'input_sha256';
+        assert.equal(row.action.tool_input[hashField], whole[hashField], `${label} / ${row.reads}: the first pass finished, its hash is the same as the whole one`);
+      }
+    }
+  }
+});
+
+test('D3c: a dummy secret in a command the clock cuts is in no part of the cut action, in the first pass or the exact pass', () => {
+  for (const [label, make, gen] of CUT_ROWS) {
+    const secret = gen();
+    const rows = cutClasses(make(secret, 'production'));
+    assert.deepEqual([...new Set(rows.map((row) => row.letter))], ['P', 'R', 'W'], `${label}: both cut classes were reached`);
+    for (const { reads, action, letter } of rows) {
+      const visible = JSON.stringify(action);
+      assert.equal(visible.includes(secret), false, `${label} / ${reads} (${letter}): the secret is in no part of the action`);
+      for (let k = 0; k + 8 <= secret.length; k += 1) assert.equal(visible.includes(secret.slice(k, k + 8)), false, `${label} / ${reads} (${letter}): no 8-character slice of the secret`);
+      assert.match(action.tool_input.exact_hmac, /^[0-9a-f]{32}$/, `${label} / ${reads} (${letter}): the cut action is keyed, never bare`);
+    }
+  }
+});
+
 test('D4: differences after a redacted span still differ (URL query, form, header, env, JSON, flag, heredoc, MCP, write)', () => {
   const s = dummySecret();
   const rows = [
@@ -523,7 +588,8 @@ test('every truncation site has an exact-pass decision (grep count against the l
   assert.deepEqual(unmarked, [], 'every `state.truncated = true` names its exact-pass decision');
   // The list: 18 marked sites, and every `withheld(` call keeps the original in the exact pass.
   // 18 with the n5 hotfix: the first word of a stage that feeds a password program, withheld as a fixed marker.
-  assert.equal(sites.length, 18, `truncation sites: ${sites.length}`);
+  // 19 with fu:5ad84e67: more than 64 distinct delete targets (paths are not exact material; the whole input is).
+  assert.equal(sites.length, 19, `truncation sites: ${sites.length}`);
   // 18 with M2-R1: a URL userinfo span holding `#` or `?` (hidden, kept by the exact pass).
   const withheldCalls = (source.match(/\bwithheld\(state,/g) || []).length;
   assert.equal(withheldCalls, 18, `withheld() sites: ${withheldCalls}`);

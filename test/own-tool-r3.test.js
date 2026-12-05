@@ -13,7 +13,10 @@ const { MARROW_OWN_TOOL_NAMES, normalizedMcpToolName, isOfficialMarrowGeminiCall
 const { isOfficialMarrowMcpEvent, isOfficialMarrowMcpTool } = require('../dist/hook-tool-policy.js');
 const { NATIVE_HOOK_MATCHER, LEGACY_NATIVE_HOOK_MATCHERS, exactHookTarget, normalizeHookEventPayload, stableToolCorrelation } = require('../dist/hook-contract.js');
 const { normalizedHookAction } = require('../dist/normalized-action.js');
-const { classifyTool, runPreActionHookCommand } = require('../dist/hook-pre-action.js');
+const { classifyTool, runPreActionHookCommand: runPreActionHookInProcess } = require('../dist/hook-pre-action.js');
+const { freshHookDeadline } = require('./support/fresh-hook-deadline.cjs');
+// Called in this process: each call's deadline counts from the call, as in the fresh process a host starts.
+const runPreActionHookCommand = freshHookDeadline(runPreActionHookInProcess);
 const { deriveAction } = require('../dist/hook.js');
 const { findHolds, recordHold } = require('../dist/host-approval-state.js');
 

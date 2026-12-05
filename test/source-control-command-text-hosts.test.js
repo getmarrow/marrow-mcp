@@ -101,7 +101,10 @@ function assertHashOnly(entrypoint, payload, text, label) {
     assert.deepEqual(Object.keys(input), ['command_sha256'], `${label}: hash only, no command key`);
     assert.match(input.command_sha256, /^[0-9a-f]{64}$/, label);
     assert.notEqual(input.command_sha256, P(text), `${label}: the keyed hash, not the plain one`);
-    const strip = (b) => JSON.stringify({ ...b, normalized_action: { ...b.normalized_action, tool_input: Object.keys(b.normalized_action.tool_input) } });
+    // The runtime body carries the call's correlation (the PreToolUse record already carried it): at the Claude Code entrypoint
+    // it follows the text switch, so it is checked for shape here and the rest of the body against the opt-out.
+    const strip = ({ correlation_id: _correlation, ...b }) => JSON.stringify({ ...b, normalized_action: { ...b.normalized_action, tool_input: Object.keys(b.normalized_action.tool_input) } });
+    for (const one of [body, off.bodies[i]]) if ('correlation_id' in one) assert.match(one.correlation_id, /^[0-9a-f]{32}$/, label);
     assert.equal(strip(body), strip(off.bodies[i]), `${label}: the opt-out (3.9.111) body`);
   }
   assert.equal(JSON.stringify(sent.requests).includes(text), false, `${label}: no text in any request`);

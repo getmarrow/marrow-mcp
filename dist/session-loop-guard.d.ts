@@ -10,6 +10,11 @@ type LoopEntry = {
     attempts: number;
     updated_at: number;
     receipt: string;
+    /**
+     * Set on an entry keyed by the full-value fingerprint: the first 16 hex of the cut fingerprint of the same call (short, so
+     * the state keeps as many entries; a shared prefix only puts more entries in a cut form's group, the stricter side).
+     */
+    cut?: string;
 };
 type SessionState = {
     work_epoch: number;
@@ -41,6 +46,27 @@ export type LoopGuardDecision = {
 export declare class UnsafeLoopGuardStateError extends Error {
     constructor();
 }
+type DigestLimits = {
+    maxBytes: number;
+    maxNodes: number;
+    maxDepth: number;
+    maxMs: number;
+};
+/**
+ * Bounds of the full-value fingerprint. The hook reads at most 4 MiB of input, so a real call stays far inside them. A bound
+ * reached, any error, or a digest that took longer than maxMs gives no full fingerprint: the call is then judged on its cut
+ * form with the answer the cut fingerprint gave, or a stricter one, and never passed for it.
+ */
+export declare const LOOP_GUARD_DIGEST_LIMITS: Readonly<DigestLimits>;
+/** Tests only: run with other digest bounds (a negative maxMs makes every digest overrun). */
+export declare function withLoopGuardDigestLimits<T>(limits: Partial<DigestLimits>, run: () => T): T;
+/**
+ * HMAC over every code unit of the value, streamed, or null at a bound. The encoding is one-to-one: every value starts with
+ * a type tag, strings and keys carry their length and are fed as UTF-16LE code units (a NUL, a lone surrogate and every other
+ * unit stay apart), arrays and objects carry their count, and object keys are sorted. The first byte is 0xff, which never
+ * starts the JSON text the cut fingerprints hash, so a full fingerprint never equals a cut one.
+ */
+export declare function loopGuardFullDigest(secret: string, value: unknown): string | null;
 export interface LoopGuardPlatform {
     platform: NodeJS.Platform;
     ensure(home: string): WinEnsure;

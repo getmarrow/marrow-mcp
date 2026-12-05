@@ -2446,6 +2446,13 @@ function argvVariants(words: Word[], ctx: Ctx, run: Run): Arg[][] {
 
 interface Exec { cmd: ShellCommand; info: CmdInfo; env: Map<string, string[] | null> }
 
+/** The program a word with a Windows suffix names (`/mnt/c/.../GIT.EXE` -> git, `npm.cmd` -> npm, `wrangler.ps1` -> wrangler), else null. */
+function suffixProgramName(text: string): string | null {
+  const base = text.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+  const m = /^(.+)\.(?:exe|cmd|bat|com|ps1)$/i.exec(base);
+  return m ? m[1].toLowerCase() : null;
+}
+
 function progName(a: Arg, run: Run): string | null {
   if (a.text === null) return null;
   const base = a.text.replace(/\/+$/, '').split('/').pop() || '';
@@ -2468,9 +2475,16 @@ function dispatch(args: Arg[], ctx: Ctx, run: Run, x: Exec): void {
   if (prog === null) return dynamicProgram(args, ctx, run, x);
   // A3b: on native Windows the program is also read by its Windows name (`C:\Program Files\Git\cmd\git.exe`, `GIT.EXE`):
   // a second reading next to the unchanged one, so it can only add stops.
+  let winProg: string | null = null;
   if (run.env.platform === 'win32' && args[0].text !== null) {
-    const winProg = windowsProgramName(args[0].text);
+    winProg = windowsProgramName(args[0].text);
     if (winProg !== prog && winProg !== '') dispatchProgram(winProg, args, args.slice(1), false, ctx, run, x);
+  }
+  // fu:71b238cb: on every platform (WSL runs `git.exe`) a program word with a Windows suffix (`git.exe`, `npm.cmd`,
+  // `wrangler.ps1`) is also read as the program it names: a second reading next to the unchanged one, so it only adds stops.
+  if (args[0].text !== null) {
+    const folded = suffixProgramName(args[0].text);
+    if (folded !== null && folded !== prog && folded !== winProg) dispatchProgram(folded, args, args.slice(1), false, ctx, run, x);
   }
   // A glob in the command word names whatever matches it at run time (`/bin/s[h]`, `np[m]`): read each
   // match as the program, and stop when it matches nothing the mapper can list (audit N1).
@@ -2774,6 +2788,8 @@ function isCommandWord(a: Arg, run: Run): boolean {
     const win = windowsProgramName(a.text);
     if (win !== base && (KNOWN_COMMANDS.has(win) || PATCH_DASH_PROGRAMS.has(win)) && !NESTED_NOT_PROGRAMS.has(win)) return true;
   }
+  const folded = suffixProgramName(a.text);
+  if (folded !== null && folded !== base && (KNOWN_COMMANDS.has(folded) || PATCH_DASH_PROGRAMS.has(folded)) && !NESTED_NOT_PROGRAMS.has(folded)) return true;
   if (a.text.includes('/')) {
     const name = base.toLowerCase();
     if (NON_SCRIPT_NAMES.has(name)) return false;

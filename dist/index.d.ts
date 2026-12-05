@@ -165,6 +165,10 @@ export type AutoOwnerLinkState = {
     expiresAt?: string | null;
     /** The service sent nothing on purpose (owner_ping_off): quiet by default. */
     notSent?: boolean;
+    /** Requested once for a person at the session (person_present: true); the wait text names the channel. */
+    chat?: boolean;
+    /** The chat request got no answer (timeout, dropped connection, unreadable reply): the link may have been sent. */
+    unsure?: boolean;
     channel: string | null;
     attempts: number;
     /** A refusal another request cannot change (no channel, limit reached, receipt not held). */
@@ -197,6 +201,43 @@ export type MarrowAutoParams = {
  * only for the owner's verified approval; anything else is named for what it is.
  */
 export declare function approvalStatement(status: MarrowOwnerApprovalStatus, gateReceiptId: string): string;
+/** `unsure`: the request got no answer (a timeout, a dropped connection or an unreadable reply), so a slow service may have sent it. */
+export type ChatOwnerLinkState = {
+    sent: boolean;
+    alreadySent: boolean;
+    channel: string | null;
+    expiresAt: string | null;
+    unsure?: boolean;
+};
+/**
+ * Whether a person is at the session for this held action: the operator's own
+ * request_owner_link: true (boolean only), or a client that asks its own user
+ * (the host advertised elicitation). A hold the owner already declined needs
+ * the explicit request. No text is read.
+ */
+export declare function chatLinkPersonPresent(guidance: Pick<OrdinaryApprovalGuidance, 'hostApprovalRefusal' | 'linkReason' | 'ownerDeclinedAt'>, presence: {
+    hostAsksUser: boolean;
+    requestOwnerLink: unknown;
+}): boolean;
+/**
+ * One approval-link request (person_present: true) per receipt per process, for as long as the receipt is live; a repeat or a
+ * concurrent call gets the first answer. A memory full of live receipts makes no request and answers null: the caller answers
+ * the hold as a hold with no link request.
+ */
+export declare function requestChatOwnerLink(input: {
+    apiKey: string;
+    baseUrl: string;
+    gateReceiptId: string;
+    receiptExpiresAt?: string | null;
+    sessionId?: string;
+    agentId?: string;
+    timeoutMs: number;
+}): Promise<{
+    state: ChatOwnerLinkState;
+    repeat: boolean;
+} | null>;
+/** What the person at the session is told after the one request: the channel only, never a link, token or recipient. */
+export declare function chatLinkSentence(state: ChatOwnerLinkState): string;
 /**
  * The text an agent follows while auto waits on a held action. It never asks
  * the agent to write an approval: only the account owner (one-tap link) or
@@ -333,6 +374,8 @@ export declare function marrowRequestApprovalLink(apiKey: string, baseUrl: strin
      * link (client-attested); false when nobody asked. Omitted for other links.
      */
     personPresent?: boolean;
+    /** Send exactly one request: never the plain resend a service before round 6 gets. */
+    singleRequest?: boolean;
 }): Promise<MarrowApprovalLinkResult>;
 /** One held action waiting for a person (no action text, link or token). */
 export type MarrowHeldAction = {

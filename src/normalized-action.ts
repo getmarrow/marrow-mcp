@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
+import { posix } from 'node:path';
 import {
+  argvCommandText,
   hookToolCommand,
   isMcpHookTool,
   isShellGovernedTool,
@@ -145,7 +147,8 @@ type ScanBudget = { scanned: number; deadline: number };
  */
 // CLIENT-MISS3: idOk (FX-1): no credential word in the text, so a bare commit id may stay in pass 1; cutVisible (FX-1): an id was
 // kept: the body stays cut, the text may be sent. Env and wrapper words are read as 3.9.114 reads them (main ruling R2).
-type Exactness = { truncated: boolean; budget: ScanBudget; exact: boolean; sigs: string[]; freeText: boolean; idOk?: boolean; cutVisible?: boolean };
+type Exactness = { truncated: boolean; budget: ScanBudget; exact: boolean; sigs: string[]; freeText: boolean; idOk?: boolean; cutVisible?: boolean;
+  deletes?: DeleteTargets };
 
 /** Thrown when normalization runs out of its budget: the caller sends a truncated placeholder instead. */
 class NormalizationLimit extends Error {}
@@ -1239,6 +1242,80 @@ function feederNameKept(program: string, stage: string[]): boolean {
   return LONE_FEEDER_PROGRAMS.has(program) && stage[0] === program;
 }
 
+/** The service delete floor's programs (delete-floor DELETES): their targets are sent in `paths[]`, as `find … -delete`'s. */
+const DELETE_PROGRAMS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'srm', 'wipe', 'trash', 'trash-put', 'rimraf']);
+const UNRESOLVED_PATH = '$unresolved'; // a target the hook cannot make literal (the floor holds it)
+// cwds: the folders a relative target may be in ([]: unknown); paths: at most 64 distinct; overflow: a 65th distinct target was seen.
+type DeleteTargets = { paths: string[]; names: string[]; cwds: string[]; overflow?: boolean };
+const deleteName = (word: string) => basename(word).normalize('NFKC').toLowerCase();
+const tryRead = <T>(read: () => T): T | null => { try { return read(); } catch { return null; } };
+const homeFolder = () => { const home = tryRead(homedir); return home && home.startsWith('/') && home !== '/' ? posix.resolve(home) : null; };
+const otherUser = (path: string) => path.replace(/^(\/(?:home|Users))\/[^/]+(?=\/|$)/, '$1/[user]');
+/** A target's folders on this machine: lexical, joined to each possible cwd; one the hook cannot make literal is unresolved. */
+function resolveTarget(word: string, cwds: string[]): string[] {
+  const homeDir = homeFolder();
+  if (/[$`{}]/.test(word) || /^~[^/]/.test(word) || /^[A-Za-z]:/.test(word) || (word.startsWith('~') && !homeDir)) return [UNRESOLVED_PATH];
+  const path = word.startsWith('~') ? `${homeDir}${word.slice(1)}` : word;
+  if (!path.startsWith('/') && (!cwds.length || posix.normalize(path).split('/')[0] === '..')) return [UNRESOLVED_PATH];
+  return (path.startsWith('/') ? ['/'] : cwds).map((cwd) => posix.resolve(cwd, path)).map((resolved) => (/[*?[]/.test(posix.dirname(resolved))
+    || (/[*?[]/.test(posix.basename(resolved)) && ['/', '/home', '/Users', homeDir].includes(posix.dirname(resolved))) ? UNRESOLVED_PATH : resolved));
+}
+/** A resolved target as sent: the home folder as /home/[user] (its parents as /home or /), another user's as [user]. */
+function sentDeletePath(resolved: string): string {
+  const homeDir = homeFolder();
+  if (!homeDir || resolved === UNRESOLVED_PATH) return otherUser(resolved);
+  if (resolved === homeDir || resolved.startsWith(`${homeDir}/`)) return `/home/[user]${resolved.slice(homeDir.length)}`;
+  const up = homeDir.split('/').length - (resolved === '/' ? 1 : resolved.split('/').length);
+  return homeDir.startsWith(resolved === '/' ? '/' : `${resolved}/`) ? posix.resolve('/home/[user]', '../'.repeat(up)) : otherUser(resolved);
+}
+/** Records the delete targets of one simple command (and a `cd`'s folder for the commands after it). */
+function collectDeleteTargets(words: string[], into: DeleteTargets): void {
+  const parsed = parseSegment(words);
+  let at = parsed.index + (['busybox', 'toybox'].includes(deleteName(words[parsed.index] ?? '')) ? 1 : 0);
+  // A wrapper option's value read as the program (`sudo -u x rm`): the delete program after the option values.
+  for (let j = at; j < words.length && at > 0 && !DELETE_PROGRAMS.has(deleteName(words[at])); j += 1) {
+    if (DELETE_PROGRAMS.has(deleteName(words[j]))) at = j; else if (!(WRAPPERS.has(basename(words[j])) || /^-|^\d+[smhd]?$/.test(words[j]) || ASSIGNMENT.test(words[j]) || /^-[^=]*$/.test(words[j - 1]))) break;
+  }
+  // fu:d599addb: `builtin cd` (also `builtin -- cd`) is cd: the builtin word only names the shell builtin that runs.
+  while (at + 1 < words.length && deleteName(words[at] ?? '') === 'builtin') at += words[at + 1] === '--' && at + 2 < words.length ? 2 : 1;
+  const name = deleteName(words[at] ?? '');
+  const cwds = words.slice(0, at).some((word) => /^(?:-[CD]|--chdir(?:=|$))/.test(word)) ? [] : into.cwds;
+  const operands = parsed.plain.filter((i) => i > at).map((i) => words[i]);
+  if (name === 'cd' || name === 'pushd' || name === 'popd') {
+    // A cd may fail or end in a subshell: a later relative target may be in any folder seen so far (at most 8).
+    // `--` ends cd's options and is never the folder (fu:584baf6b): the folder is the first non-option word before it, else the
+    // word after it (none: the home folder).
+    const ended = operands.indexOf('--');
+    const folder = name === 'cd'
+      ? operands.slice(0, ended < 0 ? undefined : ended).find((word) => !/^-[LPe@]+$/.test(word)) ?? (ended < 0 ? undefined : operands[ended + 1]) ?? '~'
+      : '-';
+    const seen = folder === '-' ? [] : [...new Set([...into.cwds, ...resolveTarget(folder, into.cwds)])];
+    into.cwds = into.cwds.length && seen.length <= 8 && !seen.includes(UNRESOLVED_PATH) ? seen : [];
+  }
+  const execs = name !== 'find' ? [] : operands.filter((word, k) => /^-(?:exec|execdir|ok|okdir)$/.test(operands[k - 1] ?? '') && DELETE_PROGRAMS.has(deleteName(word)));
+  let targets: string[] = [];
+  if (name === 'find' && (operands.includes('-delete') || execs.length)) {
+    const first = operands.findIndex((word) => /^[(!]|^-(?![HLPD]$|O\d*$)/.test(word));
+    targets = operands.slice(0, first < 0 ? undefined : first).filter((word) => !word.startsWith('-'));
+    if (!targets.length) targets.push('.');
+  } else if (DELETE_PROGRAMS.has(name)) {
+    const ended = operands.indexOf('--');
+    targets = operands.filter((word, k) => (ended >= 0 && k > ended) || (!(word.startsWith('-') && word !== '-') && (ended < 0 || k < ended)));
+    if (words.slice(0, at).some((word) => basename(word) === 'xargs')) targets.push(UNRESOLVED_PATH);
+  }
+  // A lone word (no target) deletes nothing and may be a value fed to a password program: never named.
+  if (targets.length) into.names.push(name === 'find' ? deleteName(execs[0] ?? 'find') : name);
+  // fu:5ad84e67: duplicates are dropped BEFORE the 64-target cap, so repeats cannot use it up and hide a later target; a 65th
+  // distinct target marks the list cut (the action is then truncated: held, never bound or reused).
+  for (const target of targets) {
+    for (const path of resolveTarget(target, cwds).map(sentDeletePath)) {
+      if (into.paths.includes(path)) continue;
+      if (into.paths.length >= 64) { into.overflow = true; return; }
+      into.paths.push(path);
+    }
+  }
+}
+
 function normalizeInner(command: string, state: Exactness, depth: number): { text: string; programs: string[] } {
   if (command.length > MAX_COMMAND_CHARS) throw new NormalizationLimit();
   spend(state, 0);
@@ -1292,6 +1369,7 @@ function normalizeInner(command: string, state: Exactness, depth: number): { tex
   }
   segments.forEach((segment, k) => {
     if (segment.words.length) {
+      if (state.deletes) collectDeleteTargets(segment.words, state.deletes);
       const result = redactSegment(segment.words, {
         pipedOut: piped(k),
         downstreamTakes: sinkAfter[k],
@@ -1414,12 +1492,8 @@ function shellCommand(event: ToolEvent): string {
   const input = event.tool_input && typeof event.tool_input === 'object' && !Array.isArray(event.tool_input)
     ? event.tool_input as Record<string, unknown> : null;
   const argv = Array.isArray(input?.command) ? input!.command : Array.isArray(input?.cmd) ? input!.cmd : null;
-  if (argv && argv.every((item) => typeof item === 'string')) {
-    const words = argv as string[];
-    if (words.length === 3 && /^(?:.*\/)?(?:ba|z|da|k)?sh$/.test(words[0]) && /^-[a-z]*c$/.test(words[1])) return words[2];
-    // An argument vector runs without a shell: every word is literal, so any character the shell reads is quoted.
-    return words.map((word) => (/[\s'"\\$`*?[\]{}~|&;<>()!#]/.test(word) ? `'${word.replace(/'/g, `'\\''`)}'` : word)).join(' ');
-  }
+  // An argument vector runs without a shell: every word is literal, so any character the shell reads is quoted.
+  if (argv && argv.every((item) => typeof item === 'string')) return argvCommandText(argv) ?? '';
   return hookToolCommand(event as Parameters<typeof hookToolCommand>[0]);
 }
 
@@ -1970,6 +2044,17 @@ function eligibleHostText(event: ToolEvent, state: Exactness, visible = false): 
   }
 }
 
+/** Paths as sent (an edit's targets, a shell delete's): at most 64, secret spans as `[secret]`, each cut at 512 characters. */
+function sentPaths(targets: string[], state: Exactness, named: (path: string) => string): string[] {
+  if (targets.length > 64) state.truncated = true; // exact: n/a (paths are not exact material; the whole input is)
+  return targets.slice(0, 64).map((path) => {
+    // The paths go to the service's path classifier as they did before the key class: class-free (the class is in the hashes).
+    const redacted = redactPathSpans(redactText(named(path), state)).replace(SECRET_MARKER_ALL, SECRET);
+    if (redacted.length > 512 || redacted.includes(SECRET) || path.length > PATH_SCAN_CHARS) state.truncated = true; // exact: n/a (as above)
+    return redacted.slice(0, 512);
+  });
+}
+
 function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kind'], hostToolName: string, state: Exactness, commandText: 'off' | 'hash' | 'send', hostText: 'off' | 'hash' | 'send' = 'off'): BuiltAction {
   if (kind === 'mcp') {
     return inputAction({ tool_kind: 'mcp', tool_name: hostToolName }, event.tool_input, state);
@@ -1980,7 +2065,11 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
     state.freeText = !isShellTextTool(event as Parameters<typeof isShellTextTool>[0]);
     // FX-1: any credential word anywhere in the text (letters only, any case, quotes and other characters removed) keeps every id withheld.
     state.idOk = raw.length <= MAX_COMMAND_CHARS && !ID_CREDENTIAL_WORD.test(raw.toLowerCase().replace(/[^a-z\s]/g, ''));
+    // Delete targets (pass 1, shell text tools) go out as edit paths do (one redacted whole: unresolved); the delete floor reads them.
+    const deletes: DeleteTargets = { paths: [], names: [], cwds: [tryRead(() => process.cwd()) ?? ''].filter((cwd) => cwd.startsWith('/')) };
+    if (!state.freeText) state.deletes = deletes;
     const { text, programs } = normalizeInner(raw, state, 0);
+    delete state.deletes;
     // A secret was replaced: the action is never bound or reused (it asks each time).
     const marked = hasSecretMarker(text);
     const visible = state.cutVisible === true && !state.truncated && !marked; // FX-1: cut for that alone
@@ -2004,6 +2093,10 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
     const preimage = `${HASH_VERSION}\n${domain}\n${state.truncated || !state.sigs.length ? text : `${text}\n${JSON.stringify(state.sigs)}`}`;
     // A plain push or pull request: the plain hash wherever it is computed; the text only for a caller that sends it.
     const sourceControlText = commandText === 'off' ? null : sourceControlCommandText(event, text, state, programs);
+    if (deletes.overflow) state.truncated = true; // exact: n/a (paths are not exact material; the whole input is)
+    const paths = sentPaths([...new Set(deletes.paths)], state, (path) => path).map((path) => (path.startsWith('/') ? path : UNRESOLVED_PATH));
+    // PR 62: the delete programs and targets go out on every shell body, the 3A plain-hash one included (the delete floor reads them).
+    const allPrograms = [...programs, ...new Set(deletes.names.filter((name) => !programs.includes(name)))];
     // 3A: a deploy, push or pull request whose host text is its grammar text word for word keeps the 3.9.113 body; any other eligible text
     // gets the plain hash of the host text everywhere, and the text itself on the runtime call only.
     const kept = exact === text && (deployText === text || (sourceControlText !== null && sourceControlText === text));
@@ -2011,13 +2104,14 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
     if (host !== null) {
       const tool_input = { command_sha256: sha256(`${HASH_VERSION}\nshell\n${host}`), ...(hostText === 'send' ? { command: host } : {}) };
       if (hostText === 'send') SENT_HOST_TEXT.add(tool_input);
-      return { action: { tool_kind: 'shell', tool_name: hostToolName, programs, tool_input, ...(visible ? { truncated: true } : {}) }, hashField: 'command_sha256', preimage, plain: true, cutPlain: visible };
+      return { action: { tool_kind: 'shell', tool_name: hostToolName, programs: allPrograms, ...(paths.length ? { paths } : {}), tool_input, ...(visible ? { truncated: true } : {}) }, hashField: 'command_sha256', preimage, plain: true, cutPlain: visible };
     }
     return {
       action: withExactness({
         tool_kind: 'shell',
         tool_name: hostToolName,
-        programs,
+        programs: allPrograms,
+        ...(paths.length ? { paths } : {}),
         tool_input: {
           command_sha256: sha256(preimage),
           ...(deployText !== null && deployText === text ? { command: deployText } : {}),
@@ -2033,14 +2127,7 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
     };
   }
   if (kind === 'edit') {
-    const targets = toolTargetPaths(event as Parameters<typeof toolTargetPaths>[0]);
-    if (targets.length > 64) state.truncated = true; // exact: n/a (paths are not exact material; the whole input is)
-    const paths = targets.slice(0, 64).map((path) => {
-      // The paths go to the service's path classifier as they did before the key class: class-free (the class is in the hashes).
-      const redacted = redactPathSpans(redactText(withoutUserName(path, state), state)).replace(SECRET_MARKER_ALL, SECRET);
-      if (redacted.length > 512 || redacted.includes(SECRET) || path.length > PATH_SCAN_CHARS) state.truncated = true; // exact: n/a (as above)
-      return redacted.slice(0, 512);
-    });
+    const paths = sentPaths(toolTargetPaths(event as Parameters<typeof toolTargetPaths>[0]), state, (path) => withoutUserName(path, state));
     return inputAction({ tool_kind: 'edit', tool_name: hostToolName, paths }, event.tool_input, state);
   }
   return inputAction({ tool_kind: 'other', tool_name: hostToolName }, event.tool_input, state);

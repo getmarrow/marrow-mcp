@@ -21,11 +21,14 @@ const {
   isMarrowControlOutage,
   ownerApprovalPrompt,
   preActionHookOutput,
-  runPreActionHookCommand,
+  runPreActionHookCommand: runPreActionHookInProcess,
   runtimeGateAdvisory,
   runtimeGateEnforced,
   windsurfPreActionDecision,
 } = require('../dist/hook-pre-action.js');
+const { freshHookDeadline } = require('./support/fresh-hook-deadline.cjs');
+// Called in this process: each call's deadline counts from the call, as in the fresh process a host starts.
+const runPreActionHookCommand = freshHookDeadline(runPreActionHookInProcess);
 const { MarrowRequestError } = require('../dist/request-reliability.js');
 const { deriveAction } = require('../dist/hook.js');
 const { normalizeHookEventPayload } = require('../dist/hook-contract.js');

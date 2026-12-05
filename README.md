@@ -211,14 +211,27 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.118
+## What's New in v3.9.119
 
-Clearer words in the agent's output, and the seatbelt reads two more command shapes; every other decision is unchanged from 3.9.116. The full entry is in CHANGELOG.md.
+Cursor's hook gets more time, so a keyed commit there shows Marrow's real answer instead of timing out; every other host keeps its time limit. The full entry is in CHANGELOG.md.
 
-- Wording: the hook says Marrow warns instead of Marrow advisory, names an approval gate instead of a named yes, and calls a risk gate with enforced:false warn-only.
-- Seatbelt: reads the shell body after `-c --` and `-c -x`, and reads `hub push` as `git push` (stricter).
-- Tests: the keyless hook fixture home stays outside every temp folder.
-- Version 3.9.118 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned exactly to 3.8.1; dist/ rebuilt from src/.
+- Cursor: the pre-action hook now has 9 s (was 4 s) inside Cursor's 15 s hook timeout, so a keyed commit that needs three calls to Marrow shows Marrow's real answer instead of "did not answer in time". A held or protected action that gets no answer in time is still held; a routine action that cannot be held keeps the same flow as before on a slow server.
+- Timing lines: with `MARROW_HOOK_TIMING=1` (exactly), the hook prints one stderr line per control call when it exits, with a fixed route name and milliseconds and nothing else. If stderr is closed, full or failing, the lines are dropped and the answer is unchanged.
+- Held-call records: every held Claude Code call ends with a record. At SessionStart, Stop and each prompt, a declined dialog is recorded as the operator's decline and a call that got no answer before its receipt expired as unanswered; a call already answered keeps its one verdict.
+- Owner link: with a person at the session, Marrow is asked once per held receipt to send the owner its one-tap link. If the request gets no answer in time, the text says the link may have been sent.
+- Delete targets: the targets of `rm`, `rmdir`, `unlink`, `shred`, `trash`, `rimraf`, `find -delete` and the like are sent for the server's delete floor. `cd -- /usr && rm -rf lib` sends `/usr/lib`; `builtin cd` reads as `cd`; repeated targets cannot use up the 64-target cap.
+- Production list: a program in the owner's `~/.marrow/protected-programs.json` (deploy on production, publish on npm or security on secrets) is held whatever its flags. The list is read only when it is the owner's own file that only the owner may write; an unreadable list holds every `marrow-*` run.
+- Held pushes: a held push or merge quotes the source-control reason. On Codex, Cline and Windsurf a protected push or merge is held, never left to the host's own approval step, and the owner's one-tap link is requested.
+- Hook deadline and exit: a hook that starts after its own deadline makes no control call and holds at once. A stderr write that throws no longer changes the hook's exit status. A shell tool call given as an argument vector (`["bash", "-lc", "..."]`) is also read as the command it runs, and the stricter reading wins.
+- Smaller fixes: `marrow_commit` counts an explicit `blockers: []` as given; `marrow_auto` keeps its reply when the spool refuses a write; the password of `curl -u USER:PASSWORD` is hidden in sent text; the seatbelt reads `git.exe`, `npm.cmd` and `wrangler.ps1` as the program they name on every platform (only adds stops).
+- Loop guard: the call fingerprint covers every byte of a call, so calls that differ only far into a long input no longer count as repeats. On Windows a lock released by its holder mid-check no longer fails the first hook call.
+- Workflow lint (a repository check, not in the npm package): more environment dump forms in R3, `uses` pins inside flow maps and lists in R4, `secrets: inherit` under R5, and an exact job guard.
+- Version 3.9.119 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned exactly to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.117 and still apply.
+
+- **Clearer words.** The hook says Marrow warns, names the approval gate, and calls a risk gate with enforced:false warn-only.
+- **Two more command shapes.** The seatbelt reads the shell body after `-c --` and `-c -x`, and reads `hub push` as `git push` (stricter).
 
 These behaviors shipped in 3.9.116 and still apply.
 
