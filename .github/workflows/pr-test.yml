@@ -1,4 +1,4 @@
-# Full test suite for @getmarrow/mcp on every pull request to master.
+# Full test suite for @getmarrow/mcp on every pull request to master and on every push to master.
 #
 # The suite is `npm test` (the build, then node --test over test/*.test.js), split into
 # shards with node's own --test-shard so a pull request gets its answer quickly. The final
@@ -17,12 +17,19 @@ on:
   pull_request:
     branches:
       - master
+  # Every commit that lands on master gets a same-SHA run of this same workflow (same jobs, same
+  # verdict), so a merged master tree is tested as a whole. No other trigger.
+  push:
+    branches:
+      - master
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-test-${{ github.event.pull_request.number }}
+  # One group per pull request number, or per ref on a push (refs/heads/master): a newer master
+  # push cancels an older master run, and a pull request run is never in the master group.
+  group: pr-test-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
