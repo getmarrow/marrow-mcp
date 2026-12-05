@@ -70,18 +70,21 @@ jobs:
       - name: Run this shard of the tests
         run: node --test --test-shard=${{ matrix.shard }}/6 --require ./test/support/isolated-environment.cjs test/*.test.js
 
+  # VERDICT (design ana-vc-design D1, V3.1 K1/K7). The ONE check the ship and release tools read. needs every other job; always();
+  # red unless every needed job concluded success. No optional job.
   result:
     name: PR tests
     needs: [shard]
-    if: always()
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Require every shard to have succeeded
+      - name: Require every needed job to have succeeded
         env:
-          RESULT: ${{ needs.shard.result }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
-          [ "$RESULT" = success ] || { echo "::error::A test shard did not succeed (result: $RESULT)."; exit 1; }
+          echo "$NEEDS" | jq -e '(keys == ["shard"]) and ([.[].result] | all(. == "success"))' > /dev/null \
+            || { echo "$NEEDS" | jq -r 'to_entries[] | "::error::\(.key)=\(.value.result)"'; exit 1; }
