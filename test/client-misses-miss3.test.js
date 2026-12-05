@@ -440,6 +440,14 @@ test('COL-1..11: actions that differ outside a secret get different keys; secret
 let opensslOk = true;
 try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); } catch { opensslOk = false; }
 
+// The rows below check what the hook sends, not how fast it is: each spawned hook runs under test/support/no-hook-clock.cjs with
+// its two bound halves on (self-protect path resolution, seatbelt hook budget), and each row asserts that the halves it needs were
+// applied in its own spawn. The bounds themselves keep their own tests on real or scripted time (that preload is not used there).
+const CLOCK_OFF = path.join(__dirname, 'support', 'no-hook-clock.cjs');
+const applied = (result, halves, id) => {
+  for (const half of halves) assert.ok(result.clock[half] >= 1, `${id}: clock-off half ${half} applied in this spawn`);
+};
+
 async function withRecorder(fn) {
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'marrow-miss3-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem'),
@@ -465,7 +473,12 @@ async function withRecorder(fn) {
     };
     if (keyed) env.MARROW_API_KEY = `dummy-miss3-${hex(12)}`;
     if (off) env.MARROW_HOOK_COMMAND_TEXT = 'off';
-    if (process.env.MISS3_NETGUARD) env.NODE_OPTIONS = `--require ${process.env.MISS3_NETGUARD}`;
+    // These rows check what the hook sends, not how fast: the hook runs under the clock-off preload with its two bound halves
+    // (MARROW_TEST_HOOK_BOUNDS=off), and each spawn's clock-off.jsonl is read back so a preload that did not apply fails the row.
+    const mock = fs.mkdtempSync(path.join(dir, 'mock-'));
+    env.MARROW_TEST_MOCK_DIR = mock;
+    env.MARROW_TEST_HOOK_BOUNDS = 'off';
+    env.NODE_OPTIONS = [process.env.MISS3_NETGUARD, CLOCK_OFF].filter(Boolean).map((file) => `--require ${file}`).join(' ');
     fs.mkdirSync(env.SBT_PASSWD_HOME, { recursive: true, mode: 0o700 });
     calls.length = 0;
     const child = spawn(process.execPath, [path.join(DIST, 'cli.js'), entry], { cwd: home, env });
@@ -479,8 +492,14 @@ async function withRecorder(fn) {
     const runtime = calls.find((call) => call.url === '/v1/agent/runtime');
     const all = `${stdout}\n${stderr}\n${spool}\n${calls.map((call) => call.raw).join('\n')}`;
     for (const secret of SECRETS) assert.ok(!all.includes(secret), 'COL-12: no dummy secret in any body, event, spool, output or log');
+    // A preload that refuses (a product name it relies on is gone) stops the hook: say so instead of a later, vaguer mismatch.
+    const refused = /Error: no-hook-clock: [^\n]*/.exec(stderr);
+    assert.equal(refused, null, `the clock-off preload refused: ${refused && refused[0]}`);
+    const lines = fs.existsSync(path.join(mock, 'clock-off.jsonl')) ? fs.readFileSync(path.join(mock, 'clock-off.jsonl'), 'utf8').split('\n').filter(Boolean) : [];
+    const clock = {};
+    for (const line of lines) { const { half } = JSON.parse(line); clock[half] = (clock[half] || 0) + 1; }
     // Paths and home words never reach a hook message.
-    return { stdout, runtime: runtime ? JSON.parse(runtime.raw) : null, urls: calls.map((call) => call.url) };
+    return { stdout, runtime: runtime ? JSON.parse(runtime.raw) : null, urls: calls.map((call) => call.url), clock };
   };
   try { return await fn(run); } finally {
     server.closeAllConnections();
@@ -498,6 +517,7 @@ test('ACC-1 real hook: ship-deploy and AB-ID rows send the text cut; withheld ro
       const result = await run(command);
       const na = result.runtime && result.runtime.normalized_action;
       record(`E2E-${id}`, { runtime: !!result.runtime, sent: typeof na?.tool_input?.command === 'string', truncated: na?.truncated === true, decision: decision(result.stdout) });
+      applied(result, ['deadline', 'normalization'], id);
       assert.ok(na, `${id}: runtime call made`);
       assert.equal(na.tool_input.command, command, `${id}: text sent`);
       assert.equal(na.tool_input.command_sha256, plainHash(command), id);
@@ -527,10 +547,14 @@ test('ACC-1 real hook: ctl-disable and AB-ENV rows are held as the same command 
   await withRecorder(async (run) => {
     const failed = [];
     const bare = await run(NPX);
+    applied(bare, ['deadline', 'self-protect-resolve'], 'bare');
     assert.equal(bare.runtime.action, ROUTE_ACTION);
     failed.push(...await collect(ENV_ROUTES, async (id, command) => {
       const result = await run(command);
       record(`E2E-${id}`, { runtime: !!result.runtime, action_route: result.runtime?.action === ROUTE_ACTION, decision: decision(result.stdout) });
+      applied(result, ['self-protect-resolve'], id);
+      // A text with an env word is also asked of the mapper by the env-dump check (its own 300 ms budget).
+      if (/(?:^|\s)env\s/.test(command)) applied(result, ['seatbelt-budget'], id);
       assert.equal(result.runtime?.action, ROUTE_ACTION, `${id}: security on marrow-control`);
       assert.equal(result.runtime.risk_level, bare.runtime.risk_level, id);
       assert.equal(decision(result.stdout), decision(bare.stdout), `${id}: held as without the prefix`);
@@ -548,6 +572,7 @@ test('ACC-1 real hook: cred-ls and AB-LS rows make the runtime call; keyless ans
   await withRecorder(async (run) => {
     const failed = [];
     const keylessLocal = await run('ls /tmp', { keyed: false });
+    applied(keylessLocal, ['seatbelt-budget'], 'keyless local listing');
     assert.deepEqual(keylessLocal.urls, []);
     failed.push(...await collect(LS_SERVER, async (id, command) => {
       const result = await run(command);
@@ -555,6 +580,7 @@ test('ACC-1 real hook: cred-ls and AB-LS rows make the runtime call; keyless ans
       record(`E2E-${id}`, { runtime: !!result.runtime, decision: decision(result.stdout), keyless_same: keyless.stdout === keylessLocal.stdout, keyless_calls: keyless.urls.length });
       assert.ok(result.runtime, `${id}: runtime call made`);
       // tree and an assignment segment are server rows on 3.9.114 already (a protected secret word): unchanged, in the table.
+      applied(keyless, ['seatbelt-budget'], `${id} keyless`);
       if (BASE_SERVER.has(id)) return;
       assert.equal(decision(result.stdout), 'none', `${id}: no new hold (the server allowed)`);
       assert.equal(keyless.stdout, keylessLocal.stdout, `${id}: keyless as 3.9.114`);
