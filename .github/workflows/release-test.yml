@@ -62,3 +62,22 @@ jobs:
         run: |
           set -euo pipefail
           [ -z "$(git status --porcelain=v1 --untracked-files=all)" ] || { echo '::error::Build or tests changed the checkout.'; exit 1; }
+
+  # VERDICT (design ana-vc-design D1, V3.1 K1/K7). The ONE check the ship and release tools read. needs every other job; always();
+  # red unless every needed job concluded success. No optional job.
+  verdict:
+    name: verdict
+    needs: [test]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require every needed job to have succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS" | jq -e '(keys == ["test"]) and ([.[].result] | all(. == "success"))' > /dev/null \
+            || { echo "$NEEDS" | jq -r 'to_entries[] | "::error::\(.key)=\(.value.result)"'; exit 1; }
