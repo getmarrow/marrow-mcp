@@ -411,6 +411,10 @@ export interface MarrowOwnerApprovalStatus {
     retryable: boolean;
     poll_after_ms: number | null;
     exact_next_action: string;
+    waiver?: Record<string, unknown> | null;
+    verdict_retention?: Record<string, unknown> | null;
+    trust?: string | null;
+    answered_by?: string | null;
 }
 export interface MarrowOwnerApprovalStatusResult {
     kind: 'found' | 'not_found';
@@ -712,6 +716,38 @@ export interface ThinkResult {
         };
     }>;
 }
+export interface CommitInput {
+    decision_id: string;
+    success: boolean;
+    outcome: string;
+    caused_by?: string;
+    proof?: Record<string, unknown>;
+    gate_receipt_id?: string;
+    gate_receipt?: string;
+    arbitration_receipt_id?: string;
+    owner_approval_receipt_id?: string;
+    action?: string;
+    target?: string;
+    type?: string;
+    surfaces?: string[];
+    auto_gate?: boolean;
+    visibility?: 'shared' | 'private';
+    identified_workflow_id?: string;
+    identified_workflow?: {
+        id?: string | null;
+    } | null;
+    reused_identified_workflow?: boolean;
+    model_usage?: MarrowModelUsageInput;
+    modelUsage?: MarrowModelUsageInput;
+}
+export interface MarrowAuditBundleParams {
+    limit?: number;
+    cursor?: string;
+    from?: string;
+    to?: string;
+    decision?: string;
+    agent_id?: string;
+}
 export interface CommitResult {
     committed: boolean;
     accepted?: boolean;
@@ -823,6 +859,7 @@ export interface OrientResult {
         type: string;
         failureRate: number;
         message: string;
+        severity?: 'HIGH' | 'MEDIUM' | 'LOW';
     }>;
     serverWarnings?: Array<{
         severity: 'HIGH' | 'MEDIUM' | 'LOW';
@@ -835,6 +872,11 @@ export interface OrientResult {
         lastCommit: string | null;
     };
     shouldPause: boolean;
+    detected_workflows?: unknown[];
+    suggested_workflows?: unknown[];
+    collective_intelligence?: Record<string, unknown> | null;
+    trust?: string | null;
+    answered_by?: string | null;
 }
 export interface WorkflowResult {
     success: boolean;
@@ -860,4 +902,3 @@ export interface MarrowNudgeResult {
         improvement?: unknown;
     } | null;
 }
-//# sourceMappingURL=types.d.ts.map

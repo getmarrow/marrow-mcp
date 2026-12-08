@@ -394,4 +394,3 @@ function installPermissionRequestHook(startDir = process.cwd()) {
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
     return { settingsPath, installed: permission.changed || batch.changed };
 }
-//# sourceMappingURL=hook.js.map

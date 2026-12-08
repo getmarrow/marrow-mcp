@@ -159,4 +159,3 @@ export declare function resetOwnServerIdentityCache(): void;
  */
 export declare function isOfficialMarrowMcpEventOnHost(harness: string, event: OwnToolEvent, raw?: unknown): boolean;
 export {};
-//# sourceMappingURL=own-server-identity.d.ts.map

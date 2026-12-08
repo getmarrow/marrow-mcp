@@ -506,4 +506,3 @@ function scanAssignments(src) {
     finish(false);
     return events;
 }
-//# sourceMappingURL=guards.js.map

@@ -80,4 +80,3 @@ export interface SeatbeltEvent {
 }
 export declare function evaluateSeatbeltShell(command: string, env: SeatbeltEnv): SeatbeltDecision;
 export declare function evaluateSeatbelt(event: SeatbeltEvent, env: SeatbeltEnv): SeatbeltDecision;
-//# sourceMappingURL=mapper.d.ts.map

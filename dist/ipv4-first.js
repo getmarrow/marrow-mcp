@@ -57,4 +57,3 @@ function preferIpv4FirstWithHappyEyeballs() {
     }
     catch { /* older Node */ }
 }
-//# sourceMappingURL=ipv4-first.js.map

@@ -74,4 +74,3 @@ export declare function resolveSeatbeltModeOnHost(options?: {
     /** Tests: the private group answer; default reads the local account files (Linux only). */
     privateGid?: (() => number | null) | number | null;
 }): SeatbeltModeResolution;
-//# sourceMappingURL=seatbelt-mode.d.ts.map

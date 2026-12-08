@@ -41,7 +41,7 @@ import { normalizedHookAction } from './normalized-action';
  *   trusted close).
  */
 
-export type ApprovalHost = 'claude-code' | 'codex' | 'cursor' | 'cline' | 'windsurf' | 'gemini' | 'grok' | 'other';
+export type ApprovalHost = 'claude-code' | 'codex' | 'cursor' | 'cline' | 'windsurf' | 'gemini' | 'antigravity' | 'grok' | 'other';
 
 export const HOST_LABEL: Record<ApprovalHost, string> = {
   'claude-code': 'Claude Code',
@@ -50,6 +50,7 @@ export const HOST_LABEL: Record<ApprovalHost, string> = {
   cline: 'Cline',
   windsurf: 'Windsurf',
   gemini: 'Gemini CLI',
+  antigravity: 'Antigravity',
   grok: 'Grok',
   other: 'the host',
 };

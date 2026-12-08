@@ -69,6 +69,7 @@ exports.HOST_LABEL = {
     cline: 'Cline',
     windsurf: 'Windsurf',
     gemini: 'Gemini CLI',
+    antigravity: 'Antigravity',
     grok: 'Grok',
     other: 'the host',
 };
@@ -1564,4 +1565,3 @@ async function settleTypedReply(ctx, prompt, interactive = host_session_1.localI
         agentText: null,
     };
 }
-//# sourceMappingURL=host-approval.js.map

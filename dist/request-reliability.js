@@ -89,7 +89,8 @@ class MarrowRequestError extends Error {
 }
 exports.MarrowRequestError = MarrowRequestError;
 function boundedTimeout(url) {
-    const configured = Number(process.env.MARROW_REQUEST_TIMEOUT_MS);
+    const raw = process.env.MARROW_REQUEST_TIMEOUT_MS;
+    const configured = raw !== undefined && raw.trim() !== '' ? Number(raw) : NaN;
     if (Number.isFinite(configured))
         return Math.min(10_000, Math.max(150, Math.floor(configured)));
     // These are hard transport ceilings. Last-known guidance is an outage fallback;
@@ -397,4 +398,3 @@ function structuredRequestFailure(error) {
         client_update: clientUpdate,
     };
 }
-//# sourceMappingURL=request-reliability.js.map

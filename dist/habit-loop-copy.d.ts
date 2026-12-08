@@ -19,4 +19,3 @@ export interface ModelUsageCaptureContext {
 }
 export declare function modelUsageCaptureContextFromEnv(): ModelUsageCaptureContext;
 export declare function extractModelUsageFromUnknown(source: unknown, context?: ModelUsageCaptureContext): MarrowModelUsageInput | null;
-//# sourceMappingURL=habit-loop-copy.d.ts.map

@@ -1251,4 +1251,3 @@ function isOfficialMarrowMcpEventOnHost(harness, event, raw) {
     }
     return memo.get(key).official;
 }
-//# sourceMappingURL=own-server-identity.js.map

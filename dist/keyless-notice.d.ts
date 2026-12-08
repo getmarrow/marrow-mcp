@@ -7,4 +7,3 @@
  */
 export declare const KEYLESS_NOTICE_TEXT = "Marrow hooks in this session have no API key, so holds and approvals are NOT recorded. Put MARROW_API_KEY in ~/.marrow/env (chmod 600) or start the host with it, then restart the session.";
 export declare function armKeylessNotice(harness: string, sessionId: unknown): boolean;
-//# sourceMappingURL=keyless-notice.d.ts.map

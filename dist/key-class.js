@@ -34,4 +34,3 @@ function keyClassOf(span) {
     const canonical = probe.match(CANONICAL_TEST);
     return PLAIN_ASCII.test(probe) && canonical !== null && canonical.length === tests.length ? 'test' : 'live';
 }
-//# sourceMappingURL=key-class.js.map

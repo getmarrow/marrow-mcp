@@ -8,4 +8,3 @@
  *   npx @getmarrow/mcp --help
  */
 export {};
-//# sourceMappingURL=cli.d.ts.map

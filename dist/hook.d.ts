@@ -46,4 +46,3 @@ export declare function runHookCommand(input?: unknown): Promise<void>;
 export declare function runPermissionRequestHookCommand(input?: unknown): Promise<void>;
 export declare function installPermissionRequestHook(startDir?: string): HookInstallResult;
 export {};
-//# sourceMappingURL=hook.d.ts.map

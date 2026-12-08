@@ -13,4 +13,3 @@
 export type KeyClass = 'live' | 'test';
 /** The class of the Stripe-style key(s) in `span`, or null when it holds none. Linear in the span. */
 export declare function keyClassOf(span: string): KeyClass | null;
-//# sourceMappingURL=key-class.d.ts.map

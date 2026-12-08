@@ -1328,4 +1328,3 @@ function isWholeInputNativeTool(event) {
     // A Monitor or PowerShell call is keyed as shell text only when it is a plain one.
     return ((reading.exact && reading.bashLabel) || reading.dialect === 'powershell') && shellCommandToolText(event) === null;
 }
-//# sourceMappingURL=hook-tool-policy.js.map

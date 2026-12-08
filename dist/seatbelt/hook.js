@@ -397,4 +397,3 @@ function outageRisk(event, deadlineAt) {
         return { shell: false, risk: 'unknown' };
     }
 }
-//# sourceMappingURL=hook.js.map

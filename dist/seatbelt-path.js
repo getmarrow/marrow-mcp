@@ -479,4 +479,3 @@ function classifyReal(fs, workspace, real, children) {
         return 'in_workspace';
     return 'outside_workspace';
 }
-//# sourceMappingURL=seatbelt-path.js.map

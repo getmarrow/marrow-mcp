@@ -15,7 +15,7 @@ import type { MarrowOwnerApprovalStatus } from './types';
  *   commit without proof would leave an unverified observation that blocks the
  *   trusted close).
  */
-export type ApprovalHost = 'claude-code' | 'codex' | 'cursor' | 'cline' | 'windsurf' | 'gemini' | 'grok' | 'other';
+export type ApprovalHost = 'claude-code' | 'codex' | 'cursor' | 'cline' | 'windsurf' | 'gemini' | 'antigravity' | 'grok' | 'other';
 export declare const HOST_LABEL: Record<ApprovalHost, string>;
 export declare function approvalHostFor(harness: NativeHookHarness, env?: NodeJS.ProcessEnv): ApprovalHost;
 /** Claude Code entrypoints with no one at a dialog (claude -p, the Agent SDKs, its GitHub Action); hooks inherit it. */
@@ -489,4 +489,3 @@ export type TypedReplyResult = {
  * "marrow approve CODE" / "marrow decline CODE" typed by the operator.
  */
 export declare function settleTypedReply(ctx: HoldContext, prompt: unknown, interactive?: (host: string) => boolean | null): Promise<TypedReplyResult | null>;
-//# sourceMappingURL=host-approval.d.ts.map

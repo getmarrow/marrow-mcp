@@ -69,7 +69,7 @@ function chatApprovalNotice(context, event) {
 }
 exports.CONTEXT_HOOK_COMMAND = hook_contract_1.CONTEXT_HOOK_COMMAND;
 const HOOK_DEBUG = process.env.MARROW_CONTEXT_HOOK_DEBUG === 'true' || process.env.MARROW_HOOK_DEBUG === 'true';
-const MARROW_API_TIMEOUT_MS = 400;
+const MARROW_API_TIMEOUT_MS = 1200;
 const MAX_CONTEXT_BYTES = 4000; // safety cap on injected context size
 const PASSIVE_BRIEF_MODE = process.env.MARROW_PASSIVE_BRIEF || 'auto';
 const RISKY_PROMPT_TERMS = /\b(?:audit|auth|cloudflare|commit|config|credential|database|deploy|environment|github|incident|key|merge|migration|npm|package|patch|permission|production|publish|release|rollback|secret|security|token|upgrade|worker|write)\b/i;
@@ -901,4 +901,3 @@ function installUserPromptSubmitHook(startDir = process.cwd()) {
         installed: reconciled.changed,
     };
 }
-//# sourceMappingURL=hook-context.js.map

@@ -10,4 +10,3 @@ export declare function unreadableControlNotice(home?: string): string;
  * true: a repeated notice is better than a silent one, and nothing is ever written through a link.
  */
 export declare function claimUnreadableControlNotice(sessionKey: string, home?: string): boolean;
-//# sourceMappingURL=control-notice.d.ts.map

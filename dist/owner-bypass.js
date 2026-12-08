@@ -76,4 +76,3 @@ async function recordSessionBypass(reason, identity, input) {
     }
     catch { /* telemetry never changes what a hook allows */ }
 }
-//# sourceMappingURL=owner-bypass.js.map

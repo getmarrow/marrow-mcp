@@ -374,4 +374,3 @@ exports.FIND_LONG = longList('H L P D= O0 O1 O2 O3 - help version daystart depth
     'wholename= writable xtype= context= print print0 prune quit ls printf= not and or a o d E s x X f= acl ' +
     'flags= mnewer= sparse neweraa= neweraB= newerac= neweram= newerat= newerBa= newerBB= newerBc= newerBm= ' +
     'newerBt= newerca= newercB= newercc= newercm= newerct= newerma= newermB= newermc= newermm= newermt=');
-//# sourceMappingURL=longopts.js.map

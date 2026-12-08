@@ -11,4 +11,3 @@ export type ShapeLabels = {
 };
 /** The labels of a call that is WHOLLY one closed shape, else null (keep 3.9.114). A thrown error is null. */
 export declare function commandPositionLabels(event: unknown, cwd: string | undefined): ShapeLabels | null;
-//# sourceMappingURL=hook-label-shapes.d.ts.map

@@ -222,7 +222,7 @@ export type PreToolUseEvent = {
   cwd?: string;
 };
 
-type HookHarness = 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client';
+type HookHarness = 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'antigravity' | 'grok' | 'windsurf' | 'mcp-client';
 
 /** Fixed, privacy-preserving hold texts for hosts whose adapters accept only fixed strings. */
 export const HOLD_OWNER_DENIAL = 'Marrow is holding this action for approval. Retry it after approval.';
@@ -432,7 +432,7 @@ const NO_OWNER_PROMPT: OwnerApprovalPrompt = { available: false, unavailableReas
  * asks, is decided here once.
  */
 export function ownerApprovalPrompt(
-  harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client',
+  harness: HookHarness,
   event: Pick<PreToolUseEvent, 'permission_mode' | 'scratchpad_dir'>,
   env: NodeJS.ProcessEnv = process.env,
 ): OwnerApprovalPrompt {
@@ -598,7 +598,7 @@ export function gateDecisionMessage(verdict: GateVerdict, ask: boolean, prompt: 
 
 const SAFE_DECISION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 
-export function localControlAllowOutput(harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client'): Record<string, unknown> | null {
+export function localControlAllowOutput(harness: HookHarness): Record<string, unknown> | null {
   if (harness === 'windsurf') return null;
   if (harness === 'cursor') return { permission: 'allow' };
   if (harness === 'cline') return { cancel: false };
@@ -630,7 +630,7 @@ export const SEATBELT_CURSOR_ASK_AGENT_TEXT = 'Cursor is asking the user to appr
  *   as 3.9.103 did. Any other or missing Cursor event name is treated as preToolUse.
  */
 export function seatbeltPassOutput(
-  harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client',
+  harness: HookHarness,
   hookEventName: unknown,
   heldBefore: boolean,
 ): Record<string, unknown> | null {
@@ -648,7 +648,7 @@ export function seatbeltPassOutput(
 }
 
 export function localLoopGuardDenyOutput(
-  harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client',
+  harness: HookHarness,
   reason: string,
 ): Record<string, unknown> | null {
   const bounded = fitHookText(reason, hostTextLimit(harness));
@@ -662,7 +662,7 @@ export function localLoopGuardDenyOutput(
 }
 
 function emitLoopGuardDenial(
-  harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client',
+  harness: HookHarness,
   reason: string,
 ): void {
   if (harness === 'windsurf') {
@@ -1349,7 +1349,7 @@ function plainUnprotectedAllow(result: PreActionControlResult): boolean {
 
 export function preActionHookOutput(
   result: PreActionControlResult,
-  harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client' = 'claude-code',
+  harness: HookHarness = 'claude-code',
   prompt: OwnerApprovalPrompt = NO_OWNER_PROMPT,
   /** An older service without host approvals: Claude Code asks in its dialog exactly as 3.9.98 did. */
   legacyServiceAsk = false,
@@ -1430,7 +1430,7 @@ type EmittedDecision = { denied: boolean; reason: string };
 
 function emitDecision(
   result: PreActionControlResult,
-  harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client' = 'claude-code',
+  harness: HookHarness = 'claude-code',
   prompt: OwnerApprovalPrompt = NO_OWNER_PROMPT,
   legacyServiceAsk = false,
 ): EmittedDecision {
@@ -1877,7 +1877,7 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
       else process.stdout.write(JSON.stringify(answer));
       return;
     }
-  } else {
+  } else if (!(classified.readOnly && !isShellGovernedTool(source))) {
     watch.harness = identity.harness;
     watch.event = seatbeltEvent(source, rawEvent);
     let floor: SeatbeltModule | null = null;

@@ -424,7 +424,7 @@ test('M-10 tools/list: 17 primary tools; decision_trace and buyer_proof carry th
       const proof = result.tools.find((tool) => tool.name === 'marrow_buyer_proof');
       assert.deepEqual(Object.keys(trace.inputSchema.properties), ['decisionId', 'gateReceiptId']);
       assert.deepEqual(trace.inputSchema.required, []);
-      assert.deepEqual(Object.keys(proof.inputSchema.properties), ['agentId', 'periodDays', 'gateReceiptId']);
+      assert.deepEqual(Object.keys(proof.inputSchema.properties), ['agentId', 'periodDays', 'gateReceiptId', 'bundle', 'limit', 'cursor', 'from', 'to', 'decision', 'agent_id']);
       assert.deepEqual(proof.inputSchema.required, []);
       for (const tool of [trace, proof]) {
         assert.equal(tool.inputSchema.properties.gateReceiptId.type, 'string');

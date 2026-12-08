@@ -295,4 +295,3 @@ function regexMatchesAny(pattern, candidates) {
     }
     return unsure ? 'unsure' : 'no';
 }
-//# sourceMappingURL=env-names.js.map

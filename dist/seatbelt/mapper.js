@@ -1008,7 +1008,7 @@ function newRun(rawEnv, source, deadline) {
     const operandRegexes = [...protectedPatterns.filter((p) => !OPERAND_RULE_OMITS.has(p)), ...OPERAND_RULE_EXTRA]
         .map((p) => classifierModule.globToRegex(fold ? p.toLowerCase() : p, fold ? home.toLowerCase() : home));
     for (const root of wsRoots) {
-        for (const rel of ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json', '.cursor/mcp.json', '.cursor/hooks.json', '.codex', '.gemini/settings.json', '.windsurf', '.clinerules/hooks', '.grok', '.marrow', '.git/hooks', '.git/config']) {
+        for (const rel of ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json', '.cursor/mcp.json', '.cursor/hooks.json', '.codex', '.gemini/settings.json', '.gemini/config/hooks.json', '.windsurf', '.clinerules/hooks', '.grok', '.marrow', '.git/hooks', '.git/config']) {
             anchors.push(path.posix.join(root, rel));
             operandAnchors.push(path.posix.join(root, rel));
         }
@@ -12635,4 +12635,3 @@ function handleStartProcess(rest, ctx, run) {
     }
     psNested(`${shellQuote(program.text)} ${argv.map(dynText).join(' ').replace(/,/g, ' ')}`.trim(), ctx, run);
 }
-//# sourceMappingURL=mapper.js.map

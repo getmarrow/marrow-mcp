@@ -54,4 +54,3 @@ export type ReliableFetchOptions<T = Response> = {
 export declare function reliableFetch<T = Response>(url: string | URL, init?: RequestInit, options?: ReliableFetchOptions<T>): Promise<T>;
 export declare function localClientUpdate(): Record<string, unknown>;
 export declare function structuredRequestFailure(error: unknown): Record<string, unknown>;
-//# sourceMappingURL=request-reliability.d.ts.map

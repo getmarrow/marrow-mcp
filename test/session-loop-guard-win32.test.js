@@ -253,7 +253,7 @@ test('U-LG9 and RC-3: the ACL proof never runs while the lock is held, one proof
 // ML (loopguard-race, MF-D): the holder's unlink seen half-way. Linux answers an lstat of a file in the middle of its unlink with
 // 0 links; the win32 lock code read that as a hard-linked lock and refused a hook whose neighbour had only released the lock.
 // Only a plain file with 0 links is that release; every other shape at the lock path stays unsafe, inside the same 40 attempts.
-const LOCK_ATTEMPTS = 40;
+const LOCK_ATTEMPTS = 80;
 const LINUX_FILES = { skip: process.platform === 'win32' && 'Linux-only row: the 0-link answer, links, FIFOs and mode bits are Linux file behaviour; the win32 branch runs here over real Linux files' };
 const realLstat = fs.lstatSync;
 const realOpen = fs.openSync;

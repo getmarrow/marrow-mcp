@@ -28,4 +28,3 @@ export declare function redactSensitiveValue(value: unknown, depth?: number): un
  * name is replaced whole. Past depth 32 a value is withheld.
  */
 export declare function redactSensitiveStrings<T>(value: T, depth?: number): T;
-//# sourceMappingURL=redact.d.ts.map

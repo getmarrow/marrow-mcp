@@ -97,4 +97,3 @@ export declare function readGcloudProject(fs: SeatbeltFs, home: string | null, e
     project: string;
 }>;
 export {};
-//# sourceMappingURL=seatbelt-deploy.d.ts.map

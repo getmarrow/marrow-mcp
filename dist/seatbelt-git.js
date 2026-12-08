@@ -841,4 +841,3 @@ function implicitPushTargets(config, head, remote) {
     out.branches = [...new Set(out.branches)];
     return out;
 }
-//# sourceMappingURL=seatbelt-git.js.map

@@ -49,6 +49,7 @@ exports.marrowCompletionContracts = marrowCompletionContracts;
 exports.marrowEvaluateCompletionContract = marrowEvaluateCompletionContract;
 exports.marrowGovernanceTimeline = marrowGovernanceTimeline;
 exports.marrowBuyerProof = marrowBuyerProof;
+exports.marrowAuditBundle = marrowAuditBundle;
 exports.marrowCoordinate = marrowCoordinate;
 exports.marrowReplayCompare = marrowReplayCompare;
 exports.marrowRecommendGovernanceMode = marrowRecommendGovernanceMode;
@@ -84,7 +85,7 @@ const hook_contract_1 = require("./hook-contract");
 const request_reliability_1 = require("./request-reliability");
 const runtime_contract_1 = require("./runtime-contract");
 const fetch = request_reliability_1.reliableFetch;
-const SOURCE_CLIENTS = new Set(['claude-code', 'cursor', 'windsurf', 'openclaw', 'codex', 'gemini', 'grok', 'deepseek', 'qwen', 'kimi', 'minimax', 'cline', 'opencode', 'hermes', 'glm', 'custom', 'unknown']);
+const SOURCE_CLIENTS = new Set(['claude-code', 'cursor', 'windsurf', 'openclaw', 'codex', 'gemini', 'antigravity', 'grok', 'deepseek', 'qwen', 'kimi', 'minimax', 'cline', 'opencode', 'hermes', 'glm', 'custom', 'unknown']);
 const SAFE_ARBITRATION_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 const SAFE_ARBITRATION_EVIDENCE_KIND = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,39}$/;
 const SAFE_ARBITRATION_EVIDENCE_REFERENCE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -188,6 +189,8 @@ function defaultSourceClient() {
         'openai-codex': 'codex',
         gemini: 'gemini',
         google: 'gemini',
+        antigravity: 'antigravity',
+        agy: 'antigravity',
         grok: 'grok',
         deepseek: 'deepseek',
         qwen: 'qwen',
@@ -414,7 +417,10 @@ async function drainRetryQueue() {
         for (const item of queued) {
             try {
                 const res = await fetch(item.url, item.init);
-                if (!res.ok && isRetryableStatus(res.status) && item.attempts < 2) {
+                const ok = res.ok;
+                const status = res.status;
+                await res.body?.cancel().catch(() => undefined);
+                if (!ok && isRetryableStatus(status) && item.attempts < 2) {
                     remaining.push({ ...item, attempts: item.attempts + 1 });
                 }
             }
@@ -1017,6 +1023,8 @@ async function marrowCommit(apiKey, baseUrl, params, sessionId, agentId, signal,
         body.arbitration_receipt_id = params.arbitration_receipt_id;
     if (params.owner_approval_receipt_id)
         body.owner_approval_receipt_id = params.owner_approval_receipt_id;
+    if (params.visibility === 'shared' || params.visibility === 'private')
+        body.visibility = params.visibility;
     const identifiedWorkflowId = typeof params.identified_workflow_id === 'string' && params.identified_workflow_id.trim()
         ? params.identified_workflow_id.trim().slice(0, 128)
         : typeof params.identified_workflow?.id === 'string' && params.identified_workflow.id.trim()
@@ -1094,7 +1102,7 @@ function createTimeoutSignal(timeoutMs, startedAt) {
     };
 }
 const SAFE_AUTO_OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,79}$/;
-const AUTO_OPERATION_BINDING_TTL_MS = 30 * 60 * 1_000;
+const AUTO_OPERATION_BINDING_TTL_MS = 120 * 60 * 1_000;
 const AUTO_OPERATION_BINDING_LIMIT = 256;
 const AUTO_RESPONSE_BUDGET_DEFAULT_MS = 8_000;
 exports.MARROW_AUTO_RESPONSE_BUDGET_MAX_MS = 8_000;
@@ -2135,22 +2143,7 @@ async function marrowAgentPatterns(apiKey, baseUrl, params, sessionId, agentId) 
     });
     return json.data;
 }
-/**
- * Get the current before-action warning from the canonical runtime contract.
- * The retired orient/pattern routes required broader legacy scopes and could
- * leave otherwise valid agent-bound keys unable to start a session.
- */
-async function marrowOrient(apiKey, baseUrl, params, sessionId, agentId, signal) {
-    const taskType = params?.taskType || 'general';
-    const runtime = await marrowAgentRuntime(apiKey, baseUrl, {
-        action: `Orient before ${taskType} work`,
-        type: taskType,
-        context: {
-            source: 'mcp',
-            event_kind: 'session_orientation',
-            auto_warn: params?.autoWarn !== false,
-        },
-    }, sessionId, agentId, signal);
+function orientResultFromRuntime(runtime, params) {
     const intervention = runtime.intervention;
     const interventionDecision = intervention?.decision ? String(intervention.decision) : '';
     const gateDecision = runtime.risk_gate?.decision ? String(runtime.risk_gate.decision) : '';
@@ -2236,6 +2229,128 @@ async function marrowOrient(apiKey, baseUrl, params, sessionId, agentId, signal)
             lastCommit: null,
         },
         shouldPause,
+        ...(Array.isArray(runtime.detected_workflows) ? { detected_workflows: runtime.detected_workflows } : {}),
+        ...(Array.isArray(runtime.suggested_workflows) ? { suggested_workflows: runtime.suggested_workflows } : {}),
+        ...(runtime.collective_intelligence && typeof runtime.collective_intelligence === 'object' && !Array.isArray(runtime.collective_intelligence)
+            ? { collective_intelligence: runtime.collective_intelligence }
+            : {}),
+        ...(typeof runtime.trust === 'string' ? { trust: runtime.trust } : {}),
+        ...(typeof runtime.answered_by === 'string' ? { answered_by: runtime.answered_by } : {}),
+    };
+}
+/**
+ * Get the current before-action orientation from GET /v1/agent/orient,
+ * falling back to POST /v1/agent/runtime on 404/405 for backwards compatibility.
+ */
+async function marrowOrient(apiKey, baseUrl, params, sessionId, agentId, signal) {
+    const taskType = params?.taskType || 'general';
+    const qs = new URLSearchParams();
+    if (params?.taskType)
+        qs.set('task_type', params.taskType);
+    if (params?.autoWarn !== undefined)
+        qs.set('auto_warn', String(params.autoWarn));
+    if (agentId)
+        qs.set('agent_id', agentId);
+    if (sessionId)
+        qs.set('session_id', sessionId);
+    const query = qs.toString();
+    let rawData = null;
+    try {
+        const json = await fetchJsonResponse(`${baseUrl}/v1/agent/orient${query ? `?${query}` : ''}`, {
+            method: 'GET',
+            headers: buildHeaders(apiKey, sessionId, undefined, agentId),
+            signal,
+        });
+        rawData = requireObjectData(json?.data);
+    }
+    catch (err) {
+        if (err instanceof request_reliability_1.MarrowRequestError && (err.status === 404 || err.status === 405)) {
+            const runtime = await marrowAgentRuntime(apiKey, baseUrl, {
+                action: `Orient before ${taskType} work`,
+                type: taskType,
+                context: {
+                    source: 'mcp',
+                    event_kind: 'session_orientation',
+                    auto_warn: params?.autoWarn !== false,
+                },
+            }, sessionId, agentId, signal);
+            return orientResultFromRuntime(runtime, params);
+        }
+        throw err;
+    }
+    // If the server returned runtime gate fields (risk_gate / intervention / gate_receipt),
+    // apply the strict fail-closed runtime evaluator while preserving Phase 1-4 fields.
+    if ((rawData.risk_gate && typeof rawData.risk_gate === 'object')
+        || (rawData.intervention && typeof rawData.intervention === 'object')
+        || (rawData.gate_receipt && typeof rawData.gate_receipt === 'object')) {
+        return orientResultFromRuntime(rawData, params);
+    }
+    const hasOrientShape = Array.isArray(rawData.warnings)
+        || Array.isArray(rawData.serverWarnings)
+        || Array.isArray(rawData.server_warnings)
+        || Array.isArray(rawData.detected_workflows)
+        || Array.isArray(rawData.suggested_workflows)
+        || (rawData.collective_intelligence !== undefined && rawData.collective_intelligence !== null && typeof rawData.collective_intelligence === 'object')
+        || typeof rawData.shouldPause === 'boolean'
+        || typeof rawData.should_pause === 'boolean'
+        || (rawData.loopState !== undefined && rawData.loopState !== null && typeof rawData.loopState === 'object')
+        || (rawData.loop_state !== undefined && rawData.loop_state !== null && typeof rawData.loop_state === 'object');
+    if (!hasOrientShape) {
+        throw (0, request_reliability_1.invalidResponseError)();
+    }
+    const rawWarnings = Array.isArray(rawData.warnings) ? rawData.warnings : [];
+    const warnings = rawWarnings
+        .filter((w) => Boolean(w && typeof w === 'object' && !Array.isArray(w)))
+        .map((w) => ({
+        type: typeof w.type === 'string' ? w.type : typeof w.pattern === 'string' ? w.pattern : 'orient_warning',
+        failureRate: typeof w.failureRate === 'number' && Number.isFinite(w.failureRate)
+            ? w.failureRate
+            : typeof w.failure_rate === 'number' && Number.isFinite(w.failure_rate)
+                ? w.failure_rate
+                : 0,
+        message: typeof w.message === 'string' ? w.message : '',
+        ...(w.severity === 'HIGH' || w.severity === 'MEDIUM' || w.severity === 'LOW'
+            ? { severity: w.severity }
+            : {}),
+    }));
+    const rawServerWarnings = Array.isArray(rawData.serverWarnings)
+        ? rawData.serverWarnings
+        : Array.isArray(rawData.server_warnings)
+            ? rawData.server_warnings
+            : [];
+    const serverWarnings = rawServerWarnings
+        .filter((w) => Boolean(w && typeof w === 'object' && !Array.isArray(w)))
+        .map((w) => ({
+        severity: (w.severity === 'HIGH' || w.severity === 'MEDIUM' || w.severity === 'LOW' ? w.severity : 'LOW'),
+        message: typeof w.message === 'string' ? w.message : '',
+        pattern: typeof w.pattern === 'string' ? w.pattern : typeof w.type === 'string' ? w.type : 'orient_warning',
+        ...(typeof w.recommendation === 'string' ? { recommendation: w.recommendation } : {}),
+    }));
+    const rawLoopState = (rawData.loopState && typeof rawData.loopState === 'object' && !Array.isArray(rawData.loopState))
+        ? rawData.loopState
+        : (rawData.loop_state && typeof rawData.loop_state === 'object' && !Array.isArray(rawData.loop_state))
+            ? rawData.loop_state
+            : null;
+    const shouldPause = rawData.shouldPause === true || rawData.should_pause === true;
+    return {
+        warnings,
+        serverWarnings,
+        loopState: {
+            isOpen: Boolean(rawLoopState?.isOpen ?? rawLoopState?.is_open),
+            lastCommit: typeof rawLoopState?.lastCommit === 'string'
+                ? rawLoopState.lastCommit
+                : typeof rawLoopState?.last_commit === 'string'
+                    ? rawLoopState.last_commit
+                    : null,
+        },
+        shouldPause,
+        ...(Array.isArray(rawData.detected_workflows) ? { detected_workflows: rawData.detected_workflows } : {}),
+        ...(Array.isArray(rawData.suggested_workflows) ? { suggested_workflows: rawData.suggested_workflows } : {}),
+        ...(rawData.collective_intelligence && typeof rawData.collective_intelligence === 'object' && !Array.isArray(rawData.collective_intelligence)
+            ? { collective_intelligence: rawData.collective_intelligence }
+            : {}),
+        ...(typeof rawData.trust === 'string' ? { trust: rawData.trust } : {}),
+        ...(typeof rawData.answered_by === 'string' ? { answered_by: rawData.answered_by } : {}),
     };
 }
 /**
@@ -2545,6 +2660,14 @@ function normalizeOwnerApprovalStatus(value, gateReceiptId) {
     if (view.gate_receipt_id !== gateReceiptId)
         return null;
     const state = typeof view.state === 'string' && OWNER_APPROVAL_STATES.has(view.state) ? view.state : 'unavailable';
+    const waiver = view.waiver && typeof view.waiver === 'object' && !Array.isArray(view.waiver)
+        ? (0, redact_1.redactSensitiveValue)(view.waiver)
+        : undefined;
+    const verdictRetention = view.verdict_retention && typeof view.verdict_retention === 'object' && !Array.isArray(view.verdict_retention)
+        ? (0, redact_1.redactSensitiveValue)(view.verdict_retention)
+        : undefined;
+    const trust = SAFE_STATUS_TEXT(view.trust, 64);
+    const answeredBy = SAFE_STATUS_TEXT(view.answered_by, 64);
     return {
         gate_receipt_id: gateReceiptId,
         decision_id: SAFE_STATUS_ID(view.decision_id),
@@ -2560,6 +2683,10 @@ function normalizeOwnerApprovalStatus(value, gateReceiptId) {
         retryable: view.retryable === true,
         poll_after_ms: typeof view.poll_after_ms === 'number' && Number.isFinite(view.poll_after_ms) ? (0, runtime_contract_1.boundedPollAfterMs)(view.poll_after_ms) : null,
         exact_next_action: SAFE_STATUS_TEXT(view.exact_next_action, 600) || '',
+        ...(waiver ? { waiver } : {}),
+        ...(verdictRetention ? { verdict_retention: verdictRetention } : {}),
+        ...(trust ? { trust } : {}),
+        ...(answeredBy ? { answered_by: answeredBy } : {}),
     };
 }
 /**
@@ -2944,6 +3071,36 @@ async function marrowBuyerProof(apiKey, baseUrl, options = {}, sessionId, agentI
     return requireObjectData(json.data);
 }
 /**
+ * Retrieve a paginated Ed25519-signed compliance audit bundle from GET /v1/agent/audit/bundle.
+ */
+async function marrowAuditBundle(apiKey, baseUrl, params = {}, sessionId, agentId, signal) {
+    const qs = new URLSearchParams();
+    if (typeof params.limit === 'number' && Number.isFinite(params.limit) && params.limit > 0) {
+        qs.set('limit', String(Math.floor(params.limit)));
+    }
+    if (typeof params.cursor === 'string' && params.cursor.trim())
+        qs.set('cursor', params.cursor.trim());
+    if (typeof params.from === 'string' && params.from.trim())
+        qs.set('from', params.from.trim());
+    if (typeof params.to === 'string' && params.to.trim())
+        qs.set('to', params.to.trim());
+    if (typeof params.decision === 'string' && params.decision.trim())
+        qs.set('decision', params.decision.trim());
+    const requestedAgentId = typeof params.agent_id === 'string' && params.agent_id.trim() ? params.agent_id.trim() : undefined;
+    if (requestedAgentId || agentId)
+        qs.set('agent_id', requestedAgentId || agentId || '');
+    const query = qs.toString();
+    const json = await fetchJsonResponse(`${baseUrl}/v1/agent/audit/bundle${query ? `?${query}` : ''}`, {
+        method: 'GET',
+        headers: buildHeaders(apiKey, sessionId, undefined, agentId),
+        signal,
+    });
+    if (json && typeof json === 'object' && !Array.isArray(json) && 'data' in json) {
+        return requireObjectData(json.data);
+    }
+    return requireObjectData(json);
+}
+/**
  * Coordinate tenant agents through resource leases and compact proof packets.
  * This is intentionally one MCP surface over the existing governance routes.
  */
@@ -3323,4 +3480,3 @@ async function marrowInstallTemplate(apiKey, baseUrl, slug, sessionId, agentId) 
     });
     return json.data;
 }
-//# sourceMappingURL=index.js.map

@@ -49,4 +49,3 @@ export declare function runtimeWithScripts<T extends {
     tool_input?: unknown;
 }, R>(action: T, attached: ScriptAttachments, send: (body: T) => Promise<R>): Promise<R>;
 export {};
-//# sourceMappingURL=script-attach.d.ts.map

@@ -92,4 +92,3 @@ export declare function r2NativeHookMatcher(names?: Iterable<string>): string;
  */
 export declare function normalizedMcpToolName(own: boolean, tool: string, server: string, rawServer: unknown, rawTool: unknown): string;
 export {};
-//# sourceMappingURL=own-tool.d.ts.map

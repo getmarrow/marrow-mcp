@@ -38,4 +38,3 @@ export declare function resolveMarrowEnv(options?: {
     home?: string;
     trustedOnly?: boolean;
 }): ResolvedMarrowEnv;
-//# sourceMappingURL=env.d.ts.map

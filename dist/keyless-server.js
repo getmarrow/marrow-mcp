@@ -227,4 +227,3 @@ function serveKeylessMcp(serverVersion, texts) {
             exitAsNoKey(); // empty stdin, or an end before any initialize: no MCP host ever spoke
     });
 }
-//# sourceMappingURL=keyless-server.js.map

@@ -373,4 +373,3 @@ function parsePatchCall(kind, words) {
     }
     return call;
 }
-//# sourceMappingURL=patch-text.js.map

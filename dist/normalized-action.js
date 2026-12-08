@@ -2136,4 +2136,3 @@ function normalizedOfKind(event, kind, hostToolName, state, commandText, hostTex
     }
     return inputAction({ tool_kind: 'other', tool_name: hostToolName }, event.tool_input, state);
 }
-//# sourceMappingURL=normalized-action.js.map

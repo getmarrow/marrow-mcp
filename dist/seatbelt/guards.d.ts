@@ -7,4 +7,3 @@ export interface AssignEvent {
     array?: string[] | null;
 }
 export declare function scanAssignments(src: string): AssignEvent[] | null;
-//# sourceMappingURL=guards.d.ts.map

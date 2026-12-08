@@ -42,6 +42,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -104,6 +105,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -215,6 +220,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -277,6 +283,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -375,6 +385,11 @@ export declare const TOOLS: ({
             };
             auto_gate: {
                 type: string;
+                description: string;
+            };
+            visibility: {
+                type: string;
+                enum: string[];
                 description: string;
             };
             model_usage: {
@@ -478,6 +493,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -621,6 +640,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -682,6 +702,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -771,6 +795,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             request_owner_link?: undefined;
             operation_id?: undefined;
@@ -832,6 +857,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -935,6 +964,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             query?: undefined;
@@ -995,6 +1025,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -1068,6 +1102,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -1129,6 +1164,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -1198,6 +1237,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -1260,6 +1300,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -1356,6 +1400,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -1413,6 +1458,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -1486,6 +1535,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -1547,6 +1597,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -1635,6 +1689,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -1693,6 +1748,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -1789,6 +1848,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -1845,6 +1905,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -1926,6 +1990,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -1985,6 +2050,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -2069,6 +2138,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -2128,6 +2198,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -2212,6 +2286,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -2271,6 +2346,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -2366,6 +2445,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -2426,6 +2506,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -2531,6 +2615,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -2585,6 +2670,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -2738,6 +2827,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             request_owner_link?: undefined;
             operation_id?: undefined;
@@ -2788,6 +2878,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -2861,6 +2955,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -2922,6 +3017,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -2999,6 +3098,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -3059,6 +3159,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -3132,6 +3236,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -3193,6 +3298,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -3292,6 +3401,7 @@ export declare const TOOLS: ({
             owner_approval_receipt_id?: undefined;
             target?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -3350,6 +3460,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -3451,6 +3565,7 @@ export declare const TOOLS: ({
             owner_approval_receipt_id?: undefined;
             target?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -3510,6 +3625,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -3594,6 +3713,10 @@ export declare const TOOLS: ({
                 type: string;
                 description: string;
             };
+            request_owner_link: {
+                type: string;
+                description: string;
+            };
             taskType?: undefined;
             autoWarn?: undefined;
             idempotency_key?: undefined;
@@ -3615,9 +3738,9 @@ export declare const TOOLS: ({
             owner_approval_receipt_id?: undefined;
             target?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
-            request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
             name?: undefined;
@@ -3673,6 +3796,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -3838,6 +3965,7 @@ export declare const TOOLS: ({
             owner_approval_receipt_id?: undefined;
             target?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -3894,6 +4022,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -4021,6 +4153,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -4072,6 +4205,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -4235,6 +4372,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -4291,6 +4429,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -4390,6 +4532,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -4449,6 +4592,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -4528,6 +4675,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -4588,6 +4736,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -4665,6 +4817,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -4725,6 +4878,10 @@ export declare const TOOLS: ({
             risk_level?: undefined;
             evidence?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -4780,6 +4937,36 @@ export declare const TOOLS: ({
                 type: string;
                 description: string;
             };
+            bundle: {
+                type: string;
+                description: string;
+            };
+            limit: {
+                type: string;
+                description: string;
+                minimum?: undefined;
+                maximum?: undefined;
+            };
+            cursor: {
+                type: string;
+                description: string;
+            };
+            from: {
+                type: string;
+                description: string;
+            };
+            to: {
+                type: string;
+                description: string;
+            };
+            decision: {
+                type: string;
+                description: string;
+            };
+            agent_id: {
+                type: string;
+                description: string;
+            };
             taskType?: undefined;
             autoWarn?: undefined;
             idempotency_key?: undefined;
@@ -4806,6 +4993,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -4818,7 +5006,6 @@ export declare const TOOLS: ({
             expires_at?: undefined;
             id?: undefined;
             status?: undefined;
-            limit?: undefined;
             text?: undefined;
             source?: undefined;
             tags?: undefined;
@@ -4828,8 +5015,6 @@ export declare const TOOLS: ({
             format?: undefined;
             memories?: undefined;
             mode?: undefined;
-            from?: undefined;
-            to?: undefined;
             shared?: undefined;
             workflowId?: undefined;
             instanceId?: undefined;
@@ -4956,6 +5141,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -5018,6 +5204,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             rules?: undefined;
             project_key?: undefined;
             profile_id?: undefined;
@@ -5097,6 +5287,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             request_owner_link?: undefined;
             operation_id?: undefined;
@@ -5157,6 +5348,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -5233,6 +5428,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -5295,6 +5491,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -5382,6 +5582,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -5444,6 +5645,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             selected_mode?: undefined;
             selection_source?: undefined;
             rules?: undefined;
@@ -5528,6 +5733,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             request_owner_link?: undefined;
             operation_id?: undefined;
@@ -5589,6 +5795,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -5674,6 +5884,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -5733,6 +5944,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -5837,6 +6052,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -5898,6 +6114,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -5976,6 +6196,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -6037,6 +6258,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -6115,6 +6340,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -6176,6 +6402,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -6257,6 +6487,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -6316,6 +6547,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -6389,6 +6624,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -6451,6 +6687,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -6523,6 +6763,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -6585,6 +6826,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -6667,6 +6912,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -6728,6 +6974,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -6799,6 +7049,7 @@ export declare const TOOLS: ({
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
+            visibility?: undefined;
             model_usage?: undefined;
             description?: undefined;
             request_owner_link?: undefined;
@@ -6861,6 +7112,10 @@ export declare const TOOLS: ({
             decisionId?: undefined;
             gateReceiptId?: undefined;
             periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
             project?: undefined;
             workflow?: undefined;
             agent?: undefined;
@@ -6900,4 +7155,3 @@ export declare const TOOLS: ({
 })[];
 export declare const CORE_TOOL_NAMES: ReadonlySet<string>;
 export declare const PRIMARY_TOOL_NAMES: ReadonlySet<string>;
-//# sourceMappingURL=tool-catalog.d.ts.map

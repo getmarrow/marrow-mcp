@@ -25,4 +25,3 @@ export declare function approvalReportUrl(text: string): boolean;
  * program or an interpreter's script. A grep, a printf, a cat or a commit message that only names it is not one.
  */
 export declare function selfApproveRoute(command: string): boolean;
-//# sourceMappingURL=control-routes.d.ts.map

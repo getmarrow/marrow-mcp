@@ -82,6 +82,7 @@ export const HOOK_CONFIG_FILES = [
   '.codex/hooks.json',
   '.cursor/hooks.json',
   '.gemini/settings.json',
+  '.gemini/config/hooks.json',
   '.codeium/windsurf/hooks.json',
   '.grok/hooks/marrow.json',
   '.claude/settings.local.json',
@@ -97,7 +98,7 @@ export const HOOK_CONFIG_DIRS = ['Documents/Cline/Hooks', '.cline/hooks'];
 const MAX_HOOK_DIR_ENTRIES = 64;
 
 /** Directories under a home whose owner and mode are checked (others could delete evidence in them). */
-const EVIDENCE_DIRS = ['.marrow/device', '.marrow/host-approvals', '.marrow/spool', '.marrow/runner-holds', '.claude', '.codex', '.cursor', '.gemini', '.codeium', '.codeium/windsurf', '.grok', '.grok/hooks', 'Documents', 'Documents/Cline', ...HOOK_CONFIG_DIRS, '.cline'];
+const EVIDENCE_DIRS = ['.marrow/device', '.marrow/host-approvals', '.marrow/spool', '.marrow/runner-holds', '.claude', '.codex', '.cursor', '.gemini', '.gemini/config', '.codeium', '.codeium/windsurf', '.grok', '.grok/hooks', 'Documents', 'Documents/Cline', ...HOOK_CONFIG_DIRS, '.cline'];
 
 const MAX_HOOK_CONFIG_BYTES = 1024 * 1024;
 const CLAIMED_TOKEN = /(?:^|[\s"'\\])--claimed(?:$|[\s"'=\\])/;

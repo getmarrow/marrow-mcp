@@ -224,4 +224,3 @@ async function runSessionHookCommand(input) {
             process.stdout.write('{}');
     }
 }
-//# sourceMappingURL=hook-session.js.map

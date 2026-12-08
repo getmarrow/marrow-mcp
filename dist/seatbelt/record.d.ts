@@ -91,4 +91,3 @@ export declare function deviceSalt(options?: Pick<ReceiptOptions, 'home' | 'uid'
 /** The record hook U5 calls once per decision. It never throws, writes no output and never changes a decision. */
 export declare function recordSeatbeltDecision(record: SeatbeltRecord, context?: SeatbeltRecordContext): void;
 export {};
-//# sourceMappingURL=record.d.ts.map

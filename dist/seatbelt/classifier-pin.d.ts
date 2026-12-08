@@ -12,4 +12,3 @@ export declare const CLASSIFIER_PIN: Readonly<{
         git_blob: string;
     }>>;
 }>;
-//# sourceMappingURL=classifier-pin.d.ts.map

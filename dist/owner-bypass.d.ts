@@ -6,4 +6,3 @@ import { type resolveNativeHookIdentity } from './hook-contract';
  */
 export type BypassReason = 'hooks_switched_off' | 'control_state_unsafe';
 export declare function recordSessionBypass(reason: BypassReason, identity: ReturnType<typeof resolveNativeHookIdentity>, input?: unknown): Promise<void>;
-//# sourceMappingURL=owner-bypass.d.ts.map

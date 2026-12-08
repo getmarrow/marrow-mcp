@@ -211,22 +211,16 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.119
+## What's New in v3.9.120
 
-Cursor's hook gets more time, so a keyed commit there shows Marrow's real answer instead of timing out; every other host keeps its time limit. The full entry is in CHANGELOG.md.
+Reliability, backend parity, Antigravity CLI hook support, and smaller npm tarball.
 
-- Cursor: the pre-action hook now has 9 s (was 4 s) inside Cursor's 15 s hook timeout, so a keyed commit that needs three calls to Marrow shows Marrow's real answer instead of "did not answer in time". A held or protected action that gets no answer in time is still held; a routine action that cannot be held keeps the same flow as before on a slow server.
-- Timing lines: with `MARROW_HOOK_TIMING=1` (exactly), the hook prints one stderr line per control call when it exits, with a fixed route name and milliseconds and nothing else. If stderr is closed, full or failing, the lines are dropped and the answer is unchanged.
-- Held-call records: every held Claude Code call ends with a record. At SessionStart, Stop and each prompt, a declined dialog is recorded as the operator's decline and a call that got no answer before its receipt expired as unanswered; a call already answered keeps its one verdict.
-- Owner link: with a person at the session, Marrow is asked once per held receipt to send the owner its one-tap link. If the request gets no answer in time, the text says the link may have been sent.
-- Delete targets: the targets of `rm`, `rmdir`, `unlink`, `shred`, `trash`, `rimraf`, `find -delete` and the like are sent for the server's delete floor. `cd -- /usr && rm -rf lib` sends `/usr/lib`; `builtin cd` reads as `cd`; repeated targets cannot use up the 64-target cap.
-- Production list: a program in the owner's `~/.marrow/protected-programs.json` (deploy on production, publish on npm or security on secrets) is held whatever its flags. The list is read only when it is the owner's own file that only the owner may write; an unreadable list holds every `marrow-*` run.
-- Held pushes: a held push or merge quotes the source-control reason. On Codex, Cline and Windsurf a protected push or merge is held, never left to the host's own approval step, and the owner's one-tap link is requested.
-- Hook deadline and exit: a hook that starts after its own deadline makes no control call and holds at once. A stderr write that throws no longer changes the hook's exit status. A shell tool call given as an argument vector (`["bash", "-lc", "..."]`) is also read as the command it runs, and the stricter reading wins.
-- Smaller fixes: `marrow_commit` counts an explicit `blockers: []` as given; `marrow_auto` keeps its reply when the spool refuses a write; the password of `curl -u USER:PASSWORD` is hidden in sent text; the seatbelt reads `git.exe`, `npm.cmd` and `wrangler.ps1` as the program they name on every platform (only adds stops).
-- Loop guard: the call fingerprint covers every byte of a call, so calls that differ only far into a long input no longer count as repeats. On Windows a lock released by its holder mid-check no longer fails the first hook call.
-- Workflow lint (a repository check, not in the npm package): more environment dump forms in R3, `uses` pins inside flow maps and lists in R4, `secrets: inherit` under R5, and an exact job guard.
-- Version 3.9.119 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned exactly to 3.8.1; dist/ rebuilt from src/.
+- **Key management & timeouts:** `marrow-mcp keys` now respects `MARROW_BASE_URL` across all six subcommands and redacts stderr errors; blank `MARROW_REQUEST_TIMEOUT_MS=""` falls back to default timeouts instead of 150 ms.
+- **Lock safety & long workflows:** concurrent stale-lock cleanup retries on `ENOENT` with an 80×5 ms (400 ms) wait budget and inode-verified unlink in `finally`; long-workflow receipt bindings and hold TTLs support 120-minute workflows (with outbox preservation up to 240 minutes).
+- **Orient, audit bundles & team learning:** `marrow_orient` reads `GET /v1/agent/orient` (falling back to `POST /v1/agent/runtime` on 404/405) and preserves Phase 1–4 fields; `marrow_buyer_proof` (`bundle: true`) and `marrow-mcp audit-bundle` expose `GET /v1/agent/audit/bundle` without changing the 58-tool (`17` primary / `7` core) catalog; `marrow_commit` accepts `visibility: 'shared' | 'private'`; `marrow_agent_runtime` documents `request_owner_link`; owner-approval status preserves `waiver`, `verdict_retention`, `trust`, and `answered_by`.
+- **Antigravity CLI (`agy`) & Codex `0.1.4`:** adds `antigravity-context-hook`, `antigravity-pre-action-hook`, `antigravity-hook`, and `antigravity-session-hook` entrypoints, protects `.gemini/config/hooks.json`, and pins `marrow@0.1.4` / `marrow-advisory@0.1.4` beside `0.1.1` and `0.1.3`.
+- **Hardening & footprint:** validates required string args on `marrow_agent_runtime`, `marrow_arbitrate`, and `marrow_workflow_gate`; redacts Memory API inputs and stderr error paths; skips watch-mode seatbelt mapper loading on keyed non-shell read-only calls; excludes `*.map` from the published npm tarball.
+- Version 3.9.120 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned exactly to 3.8.1; dist/ rebuilt from src/.
 
 These behaviors shipped in 3.9.117 and still apply.
 

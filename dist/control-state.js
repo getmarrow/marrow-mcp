@@ -109,4 +109,3 @@ function localControlEvidence(bypassRecordingAvailable) {
         return { enabled: false, state: 'error', changed_at: null, bypass_recording_available: false, exact_next_action: 'Inspect and replace unsafe ~/.marrow/control.json, then run npx @getmarrow/install control status; protected actions remain blocked.' };
     }
 }
-//# sourceMappingURL=control-state.js.map

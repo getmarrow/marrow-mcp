@@ -335,4 +335,3 @@ async function runtimeWithScripts(action, attached, send) {
         throw error;
     }
 }
-//# sourceMappingURL=script-attach.js.map

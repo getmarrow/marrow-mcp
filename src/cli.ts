@@ -37,6 +37,7 @@ import {
   marrowGovernanceTimeline,
   marrowDecisionTrace,
   marrowBuyerProof,
+  marrowAuditBundle,
   marrowGovernanceChain,
   marrowSignedReceiptExport,
   marrowModelUsage,
@@ -126,19 +127,19 @@ function parseArgs(): CliArgs {
     if (args[i] === 'setup' || args[i] === '--setup') {
       result.setup = true;
     }
-    if (['hook', '--hook', 'claude-hook', 'cline-hook', 'codex-hook', 'cursor-hook', 'gemini-hook', 'grok-hook', 'windsurf-hook'].includes(args[i])) {
+    if (['hook', '--hook', 'claude-hook', 'cline-hook', 'codex-hook', 'cursor-hook', 'gemini-hook', 'antigravity-hook', 'grok-hook', 'windsurf-hook'].includes(args[i])) {
       result.hook = true;
     }
     if (['permission-request-hook', 'claude-permission-request-hook'].includes(args[i])) {
       result.permissionRequestHook = true;
     }
-    if (['context-hook', '--context-hook', 'claude-context-hook', 'codex-context-hook', 'grok-context-hook', 'cursor-context-hook', 'gemini-context-hook'].includes(args[i])) {
+    if (['context-hook', '--context-hook', 'claude-context-hook', 'codex-context-hook', 'grok-context-hook', 'cursor-context-hook', 'gemini-context-hook', 'antigravity-context-hook'].includes(args[i])) {
       result.contextHook = true;
     }
-    if (['pre-action-hook', '--pre-action-hook', 'claude-pre-action-hook', 'cline-pre-action-hook', 'codex-pre-action-hook', 'cursor-pre-action-hook', 'gemini-pre-action-hook', 'grok-pre-action-hook', 'windsurf-pre-action-hook'].includes(args[i])) {
+    if (['pre-action-hook', '--pre-action-hook', 'claude-pre-action-hook', 'cline-pre-action-hook', 'codex-pre-action-hook', 'cursor-pre-action-hook', 'gemini-pre-action-hook', 'antigravity-pre-action-hook', 'grok-pre-action-hook', 'windsurf-pre-action-hook'].includes(args[i])) {
       result.preActionHook = true;
     }
-    if (['session-hook', '--session-hook', 'claude-session-hook', 'cline-session-hook', 'codex-session-hook', 'cursor-session-hook', 'gemini-session-hook', 'grok-session-hook', 'windsurf-session-hook'].includes(args[i])) {
+    if (['session-hook', '--session-hook', 'claude-session-hook', 'cline-session-hook', 'codex-session-hook', 'cursor-session-hook', 'gemini-session-hook', 'antigravity-session-hook', 'grok-session-hook', 'windsurf-session-hook'].includes(args[i])) {
       result.sessionHook = true;
     }
     if (args[i] === 'spool-status' || args[i] === '--spool-status') {
@@ -375,6 +376,7 @@ Commands:
   spool-status              show the local lifecycle spool
   drain-spool               deliver the local lifecycle spool
   loop-guard-self-test      offline check of the local session loop guard
+  audit-bundle [options]    fetch a paginated signed compliance audit bundle
   keys <create|list|get|rotate|revoke|audit>   manage API keys
   --help, -h                show this text (works without a key)
 
@@ -655,10 +657,11 @@ if (process.argv[2] === 'keys') {
 
   const runCli = async () => {
     try {
+      const KEYS_BASE_URL = validateBaseUrl(resolvedEnv.baseUrl || 'https://api.getmarrow.ai');
       if (cmd === 'create') {
         const name = getFlagValue('name', 'n');
         if (!name) { process.stderr.write('Error: --name required\n'); process.exit(1); }
-        const result = await marrowCreateKey(API_KEY, 'https://api.getmarrow.ai', {
+        const result = await marrowCreateKey(API_KEY, KEYS_BASE_URL, {
           name,
           key_type: (getFlagValue('type', 't') || 'live') as 'live' | 'test',
           scopes: getFlagList('scopes', 'scope') as any,
@@ -667,26 +670,26 @@ if (process.argv[2] === 'keys') {
         }, undefined, undefined);
         process.stdout.write(JSON.stringify({ ...result, warning: formatKeyMaterialWarning() }, null, 2) + '\n');
       } else if (cmd === 'list') {
-        const result = await marrowListKeys(API_KEY, 'https://api.getmarrow.ai', undefined, undefined);
+        const result = await marrowListKeys(API_KEY, KEYS_BASE_URL, undefined, undefined);
         process.stdout.write(JSON.stringify(result, null, 2) + '\n');
       } else if (cmd === 'get') {
         const id = getFlag('id', 'i') || process.argv[4];
         if (!id) { process.stderr.write('Error: --id required\n'); process.exit(1); }
-        const result = await marrowGetKey(API_KEY, 'https://api.getmarrow.ai', id, undefined, undefined);
+        const result = await marrowGetKey(API_KEY, KEYS_BASE_URL, id, undefined, undefined);
         process.stdout.write(JSON.stringify(result, null, 2) + '\n');
       } else if (cmd === 'rotate') {
         const id = getFlag('id', 'i') || process.argv[4];
         if (!id) { process.stderr.write('Error: --id required\n'); process.exit(1); }
-        const result = await marrowRotateKey(API_KEY, 'https://api.getmarrow.ai', id, undefined, undefined);
+        const result = await marrowRotateKey(API_KEY, KEYS_BASE_URL, id, undefined, undefined);
         process.stdout.write(JSON.stringify({ ...result, warning: formatKeyMaterialWarning() }, null, 2) + '\n');
       } else if (cmd === 'revoke') {
         const id = getFlag('id', 'i') || process.argv[4];
         if (!id) { process.stderr.write('Error: --id required\n'); process.exit(1); }
-        const result = await marrowRevokeKey(API_KEY, 'https://api.getmarrow.ai', id, undefined, undefined);
+        const result = await marrowRevokeKey(API_KEY, KEYS_BASE_URL, id, undefined, undefined);
         process.stdout.write(JSON.stringify(result, null, 2) + '\n');
       } else if (cmd === 'audit') {
         const limit = parseInt(getFlag('limit', 'l') || '20', 10);
-        const result = await marrowGetKeyAudit(API_KEY, 'https://api.getmarrow.ai', { limit }, undefined, undefined);
+        const result = await marrowGetKeyAudit(API_KEY, KEYS_BASE_URL, { limit }, undefined, undefined);
         process.stdout.write(JSON.stringify(result, null, 2) + '\n');
       } else {
         process.stderr.write(`Usage: npx @getmarrow/mcp keys <create|list|get|rotate|revoke|audit> [options]\n\n`);
@@ -700,15 +703,58 @@ if (process.argv[2] === 'keys') {
         process.exit(1);
       }
     } catch (e: any) {
-      process.stderr.write(`Error: ${e.message || e}\n`);
+      process.stderr.write(`Error: ${redactSensitiveText(e?.message || String(e))}\n`);
       process.exit(1);
     }
   };
   void runCli().then(() => process.exit(0));
 }
 
+// ─── Standalone CLI: signed compliance audit bundle ───
+if (process.argv[2] === 'audit-bundle') {
+  const resolvedEnv = resolveMarrowEnv();
+  emitBaseUrlNotice(resolvedEnv);
+  const API_KEY = cliArgs.apiKey || resolvedEnv.apiKey || '';
+  if (!API_KEY) {
+    process.stderr.write(`${keylessKeyError(resolvedEnv.exactFix)}\n`);
+    process.exit(1);
+  }
+  const getBundleFlag = (name: string): string | undefined => {
+    const idx = process.argv.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+    if (idx < 0) return undefined;
+    const arg = process.argv[idx];
+    return arg.startsWith(`--${name}=`) ? arg.slice(name.length + 3) : process.argv[idx + 1];
+  };
+  const runAuditBundleCli = async () => {
+    try {
+      const BUNDLE_BASE_URL = validateBaseUrl(resolvedEnv.baseUrl || 'https://api.getmarrow.ai');
+      const rawLimit = getBundleFlag('limit');
+      const parsedLimit = rawLimit !== undefined && rawLimit.trim() !== '' ? Number(rawLimit) : undefined;
+      const result = await marrowAuditBundle(
+        API_KEY,
+        BUNDLE_BASE_URL,
+        {
+          limit: parsedLimit !== undefined && Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : undefined,
+          cursor: getBundleFlag('cursor'),
+          from: getBundleFlag('from'),
+          to: getBundleFlag('to'),
+          decision: getBundleFlag('decision'),
+          agent_id: getBundleFlag('agent-id'),
+        },
+        resolvedEnv.sessionId,
+        resolvedEnv.agentId,
+      );
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    } catch (e: any) {
+      process.stderr.write(`Error: ${redactSensitiveText(e?.message || String(e))}\n`);
+      process.exit(1);
+    }
+  };
+  void runAuditBundleCli().then(() => process.exit(0));
+}
+
 // Only start MCP server if not handling a CLI command
-if (process.argv[2] !== 'keys') {
+if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
 
 if (cliArgs.hook) {
   void runHookCommand().finally(launchBackgroundLifecycleNudge);
@@ -819,7 +865,7 @@ function noteClientCapabilities(params: unknown): string {
   const info = record.clientInfo && typeof record.clientInfo === 'object' ? record.clientInfo as Record<string, unknown> : {};
   const name = typeof info.name === 'string' ? info.name.toLowerCase() : '';
   clientHost = /claude/.test(name) ? 'claude-code' : /cursor/.test(name) ? 'cursor' : /hermes/.test(name) ? 'hermes'
-    : /codex/.test(name) ? 'codex' : /gemini/.test(name) ? 'gemini' : 'other';
+    : /codex/.test(name) ? 'codex' : /antigravity|\bagy\b/.test(name) ? 'antigravity' : /gemini/.test(name) ? 'gemini' : 'other';
   clientElicitation = Boolean(capabilities.elicitation && typeof capabilities.elicitation === 'object')
     && ELICITATION_PROTOCOL_VERSIONS.includes(requested);
   // Elicitation needs the protocol version that defines it; otherwise keep the version this server always spoke.
@@ -885,8 +931,12 @@ function autoElicitationOptions(): import('./index').MarrowAutoOptions | undefin
 }
 
 function formatWarningActionably(w: { type: string; failureRate: number; message: string }): string {
-  const pct = Math.round(w.failureRate * 100);
-  return `⚠️ ${w.type} has ${pct}% failure rate — check what went wrong last time before proceeding`;
+  if (typeof w.failureRate === 'number' && Number.isFinite(w.failureRate) && w.failureRate > 0) {
+    const pct = Math.round(w.failureRate * 100);
+    return `⚠️ ${w.type} has ${pct}% failure rate — check what went wrong last time before proceeding`;
+  }
+  const detail = typeof w.message === 'string' && w.message.trim() ? w.message.trim() : w.type;
+  return `⚠️ ${detail}`;
 }
 
 // [FIX #4] Log orient refresh failures instead of silently ignoring
@@ -895,7 +945,7 @@ async function refreshOrientWarnings(): Promise<void> {
     const r = await marrowOrient(API_KEY, BASE_URL, undefined, SESSION_ID, FLEET_AGENT_ID);
     cachedOrientWarnings = r.warnings;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = redactSensitiveText(err instanceof Error ? err.message : String(err));
     process.stderr.write(`[marrow] Warning: failed to refresh orient warnings: ${msg}\n`);
   }
 }
@@ -920,7 +970,7 @@ async function autoCommitOnClose(): Promise<void> {
         FLEET_AGENT_ID
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactSensitiveText(err instanceof Error ? err.message : String(err));
       process.stderr.write(`[marrow] Warning: auto-commit on close failed: ${msg}\n`);
     }
   }
@@ -1125,7 +1175,8 @@ async function withControlDeadline<T>(
   options: { highRisk?: boolean; cacheAware?: boolean; toolName?: string } = {},
 ): Promise<T> {
   const toolName = options.toolName || 'marrow_control';
-  const configuredTimeoutMs = Number(process.env.MARROW_REQUEST_TIMEOUT_MS);
+  const rawTimeout = process.env.MARROW_REQUEST_TIMEOUT_MS;
+  const configuredTimeoutMs = rawTimeout !== undefined && rawTimeout.trim() !== '' ? Number(rawTimeout) : NaN;
   const runtimeBudget = toolName === 'marrow_agent_runtime' || toolName === 'marrow_auto.runtime';
   const commitBudget = toolName === 'marrow_commit';
   const timeoutMs = Number.isFinite(configuredTimeoutMs)
@@ -1176,38 +1227,62 @@ function refreshStatusInBackground(): void {
     .catch(() => undefined);
 }
 
+function memoryTimeoutMs(): number {
+  const raw = process.env.MARROW_REQUEST_TIMEOUT_MS;
+  const configured = raw !== undefined && raw.trim() !== '' ? Number(raw) : NaN;
+  return Number.isFinite(configured)
+    ? Math.min(10_000, Math.max(150, Math.floor(configured)))
+    : 8_000;
+}
+
+function buildMemoryHeaders(
+  apiKey: string,
+  sessionId?: string,
+  agentId?: string,
+  contentType?: string,
+): Record<string, string> {
+  const safeAgent = typeof agentId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(agentId.trim()) ? agentId.trim() : undefined;
+  return {
+    Authorization: `Bearer ${apiKey}`,
+    'X-Marrow-Package': '@getmarrow/mcp',
+    'X-Marrow-Package-Version': MCP_ADAPTER_VERSION,
+    ...(contentType ? { 'Content-Type': contentType } : {}),
+    ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
+    ...(safeAgent ? { 'X-Marrow-Agent-Id': safeAgent } : {}),
+  };
+}
+
 // [FIX #6 & #7] Safe JSON response helper for memory API functions
 async function safeMemoryResponse(res: Response): Promise<any> {
   if (!res.ok) {
     let detail = '';
     try { detail = await res.text(); } catch { /* ignore */ }
-    throw new Error(`API error ${res.status}: ${detail.slice(0, 200)}`);
+    throw new Error(`API error ${res.status}: ${redactSensitiveText(detail).slice(0, 200)}`);
   }
   const json: any = await res.json();
   if (json.error) {
-    throw new Error(json.error);
+    throw new Error(redactSensitiveText(String(json.error)));
   }
   return json;
 }
 
-// Memory API functions — all patched with safeMemoryResponse and validatePathParam
+// Memory API functions — all patched with bounded timeouts, agent/package headers, redaction, safeMemoryResponse and validatePathParam
 async function marrowListMemories(
   apiKey: string,
   baseUrl: string,
   params?: { status?: string; query?: string; limit?: number; agentId?: string },
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<MarrowMemory[]> {
   const qs = new URLSearchParams();
   if (params?.status) qs.set('status', params.status);
-  if (params?.query) qs.set('query', params.query);
+  if (params?.query) qs.set('query', redactSensitiveText(params.query));
   if (params?.limit) qs.set('limit', String(params.limit));
   if (params?.agentId) qs.set('agent_id', params.agentId);
 
   const res = await fetch(`${baseUrl}/v1/memories?${qs.toString()}`, {
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data?.memories || [];
@@ -1217,14 +1292,13 @@ async function marrowGetMemory(
   apiKey: string,
   baseUrl: string,
   id: string,
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<MarrowMemory | null> {
   const safeId = validatePathParam(id, 'id');
   const res = await fetch(`${baseUrl}/v1/memories/${safeId}`, {
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data?.memory || null;
@@ -1235,17 +1309,21 @@ async function marrowUpdateMemory(
   baseUrl: string,
   id: string,
   patch: { text?: string; source?: string | null; tags?: string[]; actor?: string; note?: string },
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<MarrowMemory> {
   const safeId = validatePathParam(id, 'id');
+  const redactedPatch = {
+    ...patch,
+    ...(typeof patch.text === 'string' ? { text: redactSensitiveText(patch.text) } : {}),
+    ...(typeof patch.note === 'string' ? { note: redactSensitiveText(patch.note) } : {}),
+    ...(typeof patch.source === 'string' ? { source: redactSensitiveText(patch.source) } : {}),
+  };
   const res = await fetch(`${baseUrl}/v1/memories/${safeId}`, {
     method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
-    body: JSON.stringify(patch),
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
+    body: JSON.stringify(redactedPatch),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data?.memory;
@@ -1256,17 +1334,18 @@ async function marrowDeleteMemory(
   baseUrl: string,
   id: string,
   meta?: { actor?: string; note?: string },
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<MarrowMemory> {
   const safeId = validatePathParam(id, 'id');
+  const redactedMeta = meta
+    ? { ...meta, ...(typeof meta.note === 'string' ? { note: redactSensitiveText(meta.note) } : {}) }
+    : {};
   const res = await fetch(`${baseUrl}/v1/memories/${safeId}`, {
     method: 'DELETE',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
-    body: JSON.stringify(meta || {}),
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
+    body: JSON.stringify(redactedMeta),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data?.memory;
@@ -1277,17 +1356,18 @@ async function marrowMarkOutdated(
   baseUrl: string,
   id: string,
   meta?: { actor?: string; note?: string },
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<MarrowMemory> {
   const safeId = validatePathParam(id, 'id');
+  const redactedMeta = meta
+    ? { ...meta, ...(typeof meta.note === 'string' ? { note: redactSensitiveText(meta.note) } : {}) }
+    : {};
   const res = await fetch(`${baseUrl}/v1/memories/${safeId}/outdated`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
-    body: JSON.stringify(meta || {}),
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
+    body: JSON.stringify(redactedMeta),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data?.memory;
@@ -1298,17 +1378,21 @@ async function marrowSupersedeMemory(
   baseUrl: string,
   id: string,
   replacement: { text: string; source?: string; tags?: string[]; actor?: string; note?: string },
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<{ old: MarrowMemory; replacement: MarrowMemory }> {
   const safeId = validatePathParam(id, 'id');
+  const redactedReplacement = {
+    ...replacement,
+    text: redactSensitiveText(replacement.text),
+    ...(typeof replacement.note === 'string' ? { note: redactSensitiveText(replacement.note) } : {}),
+    ...(typeof replacement.source === 'string' ? { source: redactSensitiveText(replacement.source) } : {}),
+  };
   const res = await fetch(`${baseUrl}/v1/memories/${safeId}/supersede`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
-    body: JSON.stringify(replacement),
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
+    body: JSON.stringify(redactedReplacement),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data;
@@ -1320,17 +1404,15 @@ async function marrowShareMemory(
   id: string,
   agentIds: string[],
   actor?: string,
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<MarrowMemory> {
   const safeId = validatePathParam(id, 'id');
   const res = await fetch(`${baseUrl}/v1/memories/${safeId}/share`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
     body: JSON.stringify({ agent_ids: agentIds, actor }),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data?.memory;
@@ -1340,7 +1422,8 @@ async function marrowExportMemories(
   apiKey: string,
   baseUrl: string,
   params?: { format?: string; status?: string; tags?: string },
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<{ exported_at: string; account_id: string; count: number; memories: MarrowMemory[] }> {
   const qs = new URLSearchParams();
   if (params?.format) qs.set('format', params.format);
@@ -1348,10 +1431,8 @@ async function marrowExportMemories(
   if (params?.tags) qs.set('tags', params.tags);
 
   const res = await fetch(`${baseUrl}/v1/memories/export?${qs.toString()}`, {
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data;
@@ -1362,16 +1443,23 @@ async function marrowImportMemories(
   baseUrl: string,
   memories: Array<{ text: string; source?: string; tags?: string[] }>,
   mode: 'merge' | 'replace',
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<{ imported: number; skipped: number; errors: string[] }> {
+  const redactedMemories = Array.isArray(memories)
+    ? memories.map((item) => (item && typeof item === 'object'
+      ? {
+          ...item,
+          ...(typeof item.text === 'string' ? { text: redactSensitiveText(item.text) } : {}),
+          ...(typeof item.source === 'string' ? { source: redactSensitiveText(item.source) } : {}),
+        }
+      : item))
+    : [];
   const res = await fetch(`${baseUrl}/v1/memories/import`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
-    body: JSON.stringify({ memories, mode }),
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
+    body: JSON.stringify({ memories: redactedMemories, mode }),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data;
@@ -1382,7 +1470,8 @@ async function marrowRetrieveMemories(
   baseUrl: string,
   query: string,
   params?: { limit?: number; from?: string; to?: string; tags?: string; source?: string; status?: string; shared?: boolean },
-  sessionId?: string
+  sessionId?: string,
+  agentId?: string,
 ): Promise<{ memories: MarrowMemory[]; query: string; count: number }> {
   const qs = new URLSearchParams();
   // The query leaves the process redacted, like every other tool's text.
@@ -1396,10 +1485,8 @@ async function marrowRetrieveMemories(
   if (params?.shared !== undefined) qs.set('shared', String(params.shared));
 
   const res = await fetch(`${baseUrl}/v1/memories/retrieve?${qs.toString()}`, {
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      ...(sessionId ? { 'X-Marrow-Session-Id': sessionId } : {}),
-    },
+    headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+    signal: AbortSignal.timeout(memoryTimeoutMs()),
   });
   const json = await safeMemoryResponse(res);
   return json.data;
@@ -1842,6 +1929,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
               type: args.type as string,
               surfaces: args.surfaces as string[],
               auto_gate: args.auto_gate as boolean,
+              visibility: args.visibility as 'shared' | 'private' | undefined,
               model_usage: args.model_usage as any,
             },
             commitSessionId,
@@ -1908,7 +1996,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         try {
           await marrowOrient(API_KEY, BASE_URL, undefined, SESSION_ID, FLEET_AGENT_ID);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
+          const msg = redactSensitiveText(err instanceof Error ? err.message : String(err));
           process.stderr.write(`[marrow] marrow_run orient failed (continuing): ${msg}\n`);
         }
 
@@ -1943,7 +2031,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             FLEET_AGENT_ID
           );
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
+          const msg = redactSensitiveText(err instanceof Error ? err.message : String(err));
           process.stderr.write(`[marrow] marrow_run commit failed: ${msg}\n`);
           success(id, {
             content: [{
@@ -2233,7 +2321,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const result = await marrowListMemories(
           API_KEY, BASE_URL,
           { status: args.status as string, query: args.query as string, limit: args.limit as number, agentId: args.agentId as string },
-          SESSION_ID
+          SESSION_ID, FLEET_AGENT_ID
         );
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
@@ -2241,7 +2329,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
 
       if (toolName === 'marrow_get_memory') {
         const memId = requireString(args, 'id');
-        const result = await marrowGetMemory(API_KEY, BASE_URL, memId, SESSION_ID);
+        const result = await marrowGetMemory(API_KEY, BASE_URL, memId, SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
@@ -2250,21 +2338,21 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const memId = requireString(args, 'id');
         const result = await marrowUpdateMemory(API_KEY, BASE_URL, memId,
           { text: args.text as string, source: args.source as string | null, tags: args.tags as string[], actor: args.actor as string, note: args.note as string },
-          SESSION_ID);
+          SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
 
       if (toolName === 'marrow_delete_memory') {
         const memId = requireString(args, 'id');
-        const result = await marrowDeleteMemory(API_KEY, BASE_URL, memId, { actor: args.actor as string, note: args.note as string }, SESSION_ID);
+        const result = await marrowDeleteMemory(API_KEY, BASE_URL, memId, { actor: args.actor as string, note: args.note as string }, SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
 
       if (toolName === 'marrow_mark_outdated') {
         const memId = requireString(args, 'id');
-        const result = await marrowMarkOutdated(API_KEY, BASE_URL, memId, { actor: args.actor as string, note: args.note as string }, SESSION_ID);
+        const result = await marrowMarkOutdated(API_KEY, BASE_URL, memId, { actor: args.actor as string, note: args.note as string }, SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
@@ -2274,14 +2362,14 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const newText = requireString(args, 'text');
         const result = await marrowSupersedeMemory(API_KEY, BASE_URL, memId,
           { text: newText, source: args.source as string, tags: args.tags as string[], actor: args.actor as string, note: args.note as string },
-          SESSION_ID);
+          SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
 
       if (toolName === 'marrow_share_memory') {
         const memId = requireString(args, 'id');
-        const result = await marrowShareMemory(API_KEY, BASE_URL, memId, (args.agentIds as string[]) || [], args.actor as string, SESSION_ID);
+        const result = await marrowShareMemory(API_KEY, BASE_URL, memId, (args.agentIds as string[]) || [], args.actor as string, SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
@@ -2289,7 +2377,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
       if (toolName === 'marrow_export_memories') {
         const result = await marrowExportMemories(API_KEY, BASE_URL,
           { format: args.format as string, status: args.status as string, tags: args.tags as string },
-          SESSION_ID);
+          SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
@@ -2298,7 +2386,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const result = await marrowImportMemories(API_KEY, BASE_URL,
           (args.memories as Array<{ text: string; source?: string; tags?: string[] }>) || [],
           (args.mode as 'merge' | 'replace') || 'merge',
-          SESSION_ID);
+          SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
@@ -2307,7 +2395,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const query = requireString(args, 'query');
         const result = await marrowRetrieveMemories(API_KEY, BASE_URL, query,
           { limit: args.limit as number, from: args.from as string, to: args.to as string, tags: args.tags as string, source: args.source as string, status: args.status as string, shared: args.shared as boolean },
-          SESSION_ID);
+          SESSION_ID, FLEET_AGENT_ID);
         success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
         return;
       }
@@ -2347,6 +2435,8 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
       }
 
       if (toolName === 'marrow_agent_status') {
+        const explicitAgentId = typeof args.agentId === 'string' && args.agentId.trim() ? args.agentId.trim() : undefined;
+        const headerAgentId = FLEET_AGENT_ID || explicitAgentId;
         const result = await withControlDeadline(
           async (signal) => {
             const [analyticsStatus, context] = await Promise.all([
@@ -2354,12 +2444,12 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                 API_KEY,
                 BASE_URL,
                 (args.period as string) || '7d',
-                (args.agentId as string) || FLEET_AGENT_ID,
+                explicitAgentId || FLEET_AGENT_ID,
                 SESSION_ID,
-                FLEET_AGENT_ID,
+                headerAgentId,
                 signal,
               ),
-              marrowAgentContext(API_KEY, BASE_URL, SESSION_ID, FLEET_AGENT_ID, signal)
+              marrowAgentContext(API_KEY, BASE_URL, SESSION_ID, headerAgentId, signal)
                 .catch(() => null),
             ]);
             const contextProjection = recordValue(context)?.primary_tool_availability;
@@ -2451,11 +2541,16 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
       }
 
       if (toolName === 'marrow_agent_runtime') {
+        const action = requireString(args, 'action');
+        const explicitAgentId = typeof args.agentId === 'string' && args.agentId.trim() ? args.agentId.trim() : undefined;
+        // Preserve the env-bound FLEET_AGENT_ID on X-Marrow-Agent-Id when configured (prevents caller header spoofing, guarded by MB4/E6S-1);
+        // when FLEET_AGENT_ID is unset, pass explicit args.agentId consistently in X-Marrow-Agent-Id.
+        const headerAgentId = FLEET_AGENT_ID || explicitAgentId;
         const runtimeInput = {
-            action: redactSensitiveText(args.action as string),
+            action: redactSensitiveText(action),
             type: args.type as string | undefined,
             role: args.role as string | undefined,
-            agent_id: (args.agentId as string) || FLEET_AGENT_ID,
+            agent_id: explicitAgentId || FLEET_AGENT_ID,
             session_id: (args.sessionId as string) || SESSION_ID,
             surfaces: Array.isArray(args.surfaces) ? args.surfaces as string[] : undefined,
             context: args.context && typeof args.context === 'object' && !Array.isArray(args.context)
@@ -2472,7 +2567,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             BASE_URL,
             runtimeInput,
             SESSION_ID,
-            FLEET_AGENT_ID,
+            headerAgentId,
             signal,
           ),
           { highRisk: isHighRiskAction(runtimeInput.action, runtimeInput.type), toolName: 'marrow_agent_runtime' },
@@ -2483,7 +2578,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         // Marrow is asked once for this receipt to send the owner its one-tap link. The reply names the channel, never a link.
         const held = ordinaryApprovalGuidance(result);
         const chatLink = held && chatLinkPersonPresent(held, { hostAsksUser: clientElicitation, requestOwnerLink: args.request_owner_link })
-          ? await requestChatOwnerLink({ apiKey: API_KEY, baseUrl: BASE_URL, gateReceiptId: held.gateReceiptId, receiptExpiresAt: result.gate_receipt?.expires_at, sessionId: SESSION_ID, agentId: FLEET_AGENT_ID, timeoutMs: 2_000 })
+          ? await requestChatOwnerLink({ apiKey: API_KEY, baseUrl: BASE_URL, gateReceiptId: held.gateReceiptId, receiptExpiresAt: result.gate_receipt?.expires_at, sessionId: SESSION_ID, agentId: headerAgentId, timeoutMs: 2_000 })
           : null;
         toolSuccess(id, clientOperationalPayload('marrow_agent_runtime', held && chatLink ? {
           ...result,
@@ -2499,11 +2594,12 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
       }
 
       if (toolName === 'marrow_arbitrate') {
+        const objective = requireString(args, 'objective');
         const result = await marrowArbitrate(
           API_KEY,
           BASE_URL,
           {
-            objective: redactSensitiveText(args.objective as string),
+            objective: redactSensitiveText(objective),
             owner_intent: typeof args.ownerIntent === 'string' ? redactSensitiveText(args.ownerIntent) : undefined,
             conflict_type: args.conflictType as 'action_conflict' | 'policy_conflict' | 'evidence_conflict' | 'authority_conflict' | 'risk_conflict' | undefined,
             proposals: Array.isArray(args.proposals)
@@ -2629,6 +2725,28 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
           success(id, { content: [{ type: 'text', text: body }, { type: 'text', text: JSON.stringify(label, null, 2) }] });
           return;
         }
+        if (args.bundle === true) {
+          const result = await marrowAuditBundle(
+            API_KEY,
+            BASE_URL,
+            {
+              limit: typeof args.limit === 'number' ? args.limit : undefined,
+              cursor: typeof args.cursor === 'string' ? args.cursor : undefined,
+              from: typeof args.from === 'string' ? args.from : undefined,
+              to: typeof args.to === 'string' ? args.to : undefined,
+              decision: typeof args.decision === 'string' ? args.decision : undefined,
+              agent_id: (typeof args.agent_id === 'string' && args.agent_id.trim())
+                ? args.agent_id.trim()
+                : (typeof args.agentId === 'string' && args.agentId.trim())
+                  ? args.agentId.trim()
+                  : FLEET_AGENT_ID,
+            },
+            SESSION_ID,
+            FLEET_AGENT_ID,
+          );
+          success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
+          return;
+        }
         const result = await marrowBuyerProof(
           API_KEY,
           BASE_URL,
@@ -2729,11 +2847,12 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
       }
 
       if (toolName === 'marrow_workflow_gate') {
+        const action = requireString(args, 'action');
         const result = await marrowWorkflowGate(
           API_KEY,
           BASE_URL,
           {
-            action: redactSensitiveText(args.action as string),
+            action: redactSensitiveText(action),
             description: args.description ? redactSensitiveText(args.description as string) : undefined,
             risk_tolerance: args.riskTolerance as 'low' | 'medium' | 'high' | undefined,
             requires_approval: args.requiresApproval as boolean | undefined,
@@ -2911,7 +3030,7 @@ process.stdin.on('data', (chunk: string) => {
     try {
       msg = JSON.parse(trimmed);
     } catch (parseErr) {
-      process.stderr.write(`[marrow] JSON parse error: ${parseErr}\n`);
+      process.stderr.write(`[marrow] JSON parse error: ${redactSensitiveText(parseErr instanceof Error ? parseErr.message : String(parseErr))}\n`);
       send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
       continue;
     }
@@ -2923,7 +3042,7 @@ process.stdin.on('data', (chunk: string) => {
     pendingRequests++;
     handleRequest(msg)
       .catch((err) => {
-        process.stderr.write(`[marrow] Handler error: ${err}\n`);
+        process.stderr.write(`[marrow] Handler error: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}\n`);
       })
       .finally(() => {
         pendingRequests--;
@@ -2939,7 +3058,7 @@ process.stdin.on('end', () => {
     try {
       msg = JSON.parse(buffer.trim());
     } catch (err) {
-      process.stderr.write(`[marrow] JSON parse error on remaining buffer: ${err}\n`);
+      process.stderr.write(`[marrow] JSON parse error on remaining buffer: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}\n`);
       checkExit();
       return;
     }
@@ -2947,10 +3066,14 @@ process.stdin.on('end', () => {
       checkExit();
       return;
     }
+    if (settleClientResponse(msg)) {
+      checkExit();
+      return;
+    }
     pendingRequests++;
     handleRequest(msg)
       .catch((err) => {
-        process.stderr.write(`[marrow] Handler error on remaining: ${err}\n`);
+        process.stderr.write(`[marrow] Handler error on remaining: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}\n`);
       })
       .finally(() => {
         pendingRequests--;
@@ -2962,7 +3085,7 @@ process.stdin.on('end', () => {
 });
 
 process.stdin.on('error', (err) => {
-  process.stderr.write(`[marrow] stdin error: ${err}\n`);
+  process.stderr.write(`[marrow] stdin error: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}\n`);
   process.exit(1);
 });
 } // Close the keyless-start else

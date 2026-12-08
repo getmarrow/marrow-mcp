@@ -23,4 +23,3 @@ exports.CLASSIFIER_PIN = Object.freeze({
         'shell-parse.js': { sha256: '59bb5f850eb797ea0c3cb6250725b7b2e9b3022e70297ef6c6d5c7e6d38e7c7c', git_blob: '451344cc34a5df4c4695beae33e56487f854ea58' },
     }),
 });
-//# sourceMappingURL=classifier-pin.js.map

@@ -1276,4 +1276,3 @@ function withWindowsProtected(decision, event, env, parts, startedAt) {
         return decision;
     return mergeWindowsHits(decision, windowsProtectedHits(event, env, parts, startedAt));
 }
-//# sourceMappingURL=win-protected.js.map

@@ -27,4 +27,3 @@ export declare function observeCodexNativeUsage(input: unknown, previous?: Codex
 /** Compact private checkpoint avoids duplicate uploads across native hook processes. */
 export declare function captureCodexNativeUsage(input: unknown, apiKey: string, baseUrl: string, agentId?: string): Promise<void>;
 export {};
-//# sourceMappingURL=codex-native-usage.d.ts.map

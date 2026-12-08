@@ -45,6 +45,10 @@ function startBackend({ warn }) {
     req.on('end', () => {
       const send = (status, data) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ data })); };
       const url = req.url.split('?')[0];
+      if (req.method === 'GET' && url === '/v1/agent/orient') {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Not found' }));
+      }
       if (req.method === 'POST' && url === '/v1/agent/runtime') {
         seen.runtime += 1;
         return send(200, {

@@ -334,10 +334,12 @@ function withStateLockWindows<T>(home: string | undefined, callback: () => T): T
   const proven = proveWindows(resolved);
   const lock = join(proven.paths.directory, '.state.lock');
   let fd = -1;
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  let openedIno: bigint | null = null;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
       fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0), 0o600);
       if (!windowsPlainFile(fd, lock)) { closeSync(fd); fd = -1; return unsafe(); }
+      openedIno = fstatSync(fd, { bigint: true }).ino;
       break;
     } catch (error) {
       if (fd >= 0) { try { closeSync(fd); } catch { /* already unsafe */ } fd = -1; }
@@ -354,7 +356,11 @@ function withStateLockWindows<T>(home: string | undefined, callback: () => T): T
       if (stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 0n) continue;
       if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) return unsafe();
       if (Date.now() - Number(stat.mtimeMs) > 30_000) {
-        unlinkSync(lock);
+        try {
+          unlinkSync(lock);
+        } catch (unlinkError) {
+          if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError;
+        }
         continue;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
@@ -369,7 +375,9 @@ function withStateLockWindows<T>(home: string | undefined, callback: () => T): T
   } finally {
     lockScoped = null;
     closeSync(fd);
-    try { unlinkSync(lock); } catch { /* a stopped process leaves a bounded stale lock */ }
+    try {
+      if (openedIno !== null && lstatSync(lock, { bigint: true }).ino === openedIno) unlinkSync(lock);
+    } catch { /* a stopped process leaves a bounded stale lock */ }
   }
 }
 
@@ -414,11 +422,13 @@ function withStateLock<T>(home: string | undefined, callback: () => T): T {
   const { directory } = ensureDirectories(home);
   const lock = join(directory, '.state.lock');
   let fd = -1;
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  let openedIno: number | null = null;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
       fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0), 0o600);
       const opened = fstatSync(fd);
       if (!opened.isFile() || !exactPrivate(opened, 0o600)) return unsafe();
+      openedIno = opened.ino;
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return unsafe();
@@ -432,7 +442,11 @@ function withStateLock<T>(home: string | undefined, callback: () => T): T {
       }
       if (!stat.isFile() || !exactPrivate(stat, 0o600)) return unsafe();
       if (Date.now() - stat.mtimeMs > 30_000) {
-        unlinkSync(lock);
+        try {
+          unlinkSync(lock);
+        } catch (unlinkError) {
+          if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError;
+        }
         continue;
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
@@ -443,7 +457,9 @@ function withStateLock<T>(home: string | undefined, callback: () => T): T {
     return callback();
   } finally {
     closeSync(fd);
-    try { unlinkSync(lock); } catch { /* a stopped process leaves a bounded stale lock */ }
+    try {
+      if (openedIno !== null && lstatSync(lock).ino === openedIno) unlinkSync(lock);
+    } catch { /* a stopped process leaves a bounded stale lock */ }
   }
 }
 

@@ -13,4 +13,3 @@ export declare function setupUnconfirmedText(code?: string | null): string;
 /** Every hold text setupUnconfirmedText can return: one per row of the table, generated from it and from no input. */
 export declare function setupUnconfirmedTexts(): string[];
 export {};
-//# sourceMappingURL=fallback-copy.d.ts.map

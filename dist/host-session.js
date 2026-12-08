@@ -774,4 +774,3 @@ function hookLauncherHeadStartMs(reader = defaultReader(), selfPid = process.pid
     const headStart = Math.max(0, (self.startTicks - earliest) * TICK_MS);
     return headStart > MAX_HEAD_START_MS ? 0 : headStart;
 }
-//# sourceMappingURL=host-session.js.map

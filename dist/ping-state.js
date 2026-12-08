@@ -65,4 +65,3 @@ function updatePingState(input) {
         p99_ms: percentile(state.samples_ms, 0.99),
     };
 }
-//# sourceMappingURL=ping-state.js.map

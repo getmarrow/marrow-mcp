@@ -12,4 +12,3 @@ export declare function updatePingState(input: {
     p50_ms: number | null;
     p99_ms: number | null;
 };
-//# sourceMappingURL=ping-state.d.ts.map

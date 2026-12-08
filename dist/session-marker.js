@@ -39,4 +39,3 @@ function claimSessionMarker(kind, sessionId, home = (0, node_os_1.homedir)()) {
         return false;
     }
 }
-//# sourceMappingURL=session-marker.js.map

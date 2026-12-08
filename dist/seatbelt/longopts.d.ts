@@ -65,4 +65,3 @@ export declare const GIT_RESET_LONG: LongList;
 export declare const GIT_RM_LONG: LongList;
 export declare const GIT_RESTORE_LONG: LongList;
 export declare const FIND_LONG: LongList;
-//# sourceMappingURL=longopts.d.ts.map

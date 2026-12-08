@@ -29,4 +29,3 @@ function marrowSessionId(base, agentId) {
     const head = base.length <= MAX_RAW_BASE ? base : `h${(0, node_crypto_1.createHash)('sha256').update(base).digest('hex').slice(0, 32)}`;
     return `${head}.m${tag}`;
 }
-//# sourceMappingURL=session-id.js.map

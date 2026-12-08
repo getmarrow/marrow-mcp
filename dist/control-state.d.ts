@@ -22,4 +22,3 @@ export declare function readLocalControlState(options?: {
     home?: string;
 }): LocalControlState;
 export declare function localControlEvidence(bypassRecordingAvailable: boolean): Record<string, unknown>;
-//# sourceMappingURL=control-state.d.ts.map

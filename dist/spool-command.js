@@ -23,4 +23,3 @@ function lifecycleSpoolCommandOutcome(status, drain) {
         exitCode,
     };
 }
-//# sourceMappingURL=spool-command.js.map

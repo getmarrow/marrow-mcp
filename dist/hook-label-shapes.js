@@ -257,4 +257,3 @@ function sourcePath(path, cwd) {
     const dot = name.lastIndexOf('.');
     return dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot + 1)) && !(0, hook_tool_policy_1.isProtectedWriteTarget)(path, cwd);
 }
-//# sourceMappingURL=hook-label-shapes.js.map

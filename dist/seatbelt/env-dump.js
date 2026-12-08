@@ -330,4 +330,3 @@ function tmuxRunsEnvironmentPrinter(args) {
     }
     return false;
 }
-//# sourceMappingURL=env-dump.js.map

@@ -81,4 +81,3 @@ exports.MODEL_USAGE_EVIDENCE_PROPERTIES = {
     occurred_at: { type: 'string', format: 'date-time', maxLength: 40 },
     pricing_dimensions: { type: 'object', maxProperties: 16, additionalProperties: { anyOf: [{ type: 'string', maxLength: 80 }, { type: 'number', minimum: 0 }] } },
 };
-//# sourceMappingURL=model-usage.js.map

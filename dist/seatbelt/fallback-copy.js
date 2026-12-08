@@ -65,4 +65,3 @@ function setupUnconfirmedText(code) {
 function setupUnconfirmedTexts() {
     return Object.keys(REASON_TEXT).map((code) => setupUnconfirmedText(code));
 }
-//# sourceMappingURL=fallback-copy.js.map

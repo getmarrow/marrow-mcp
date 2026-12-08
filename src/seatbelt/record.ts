@@ -83,7 +83,7 @@ class Refusal extends Error {
 // ---------------------------------------------------------------------------
 
 const HARNESS_ENUM: Record<string, string> = {
-  'claude-code': 'claude_code', cline: 'cline', codex: 'codex', cursor: 'cursor', gemini: 'gemini', grok: 'grok', windsurf: 'windsurf', 'mcp-client': 'mcp_client',
+  'claude-code': 'claude_code', cline: 'cline', codex: 'codex', cursor: 'cursor', gemini: 'gemini', antigravity: 'antigravity', grok: 'grok', windsurf: 'windsurf', 'mcp-client': 'mcp_client',
 };
 const HARNESSES = new Set([...Object.values(HARNESS_ENUM), 'other']);
 const READ_TOOLS = new Set(['read', 'notebookread', 'read_file', 'view', 'view_file', 'grep', 'grep_files', 'search', 'rg', 'glob', 'ls', 'list_dir', 'list_directory']);

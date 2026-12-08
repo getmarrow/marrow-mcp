@@ -198,10 +198,12 @@ function withLock(path, ownsParent, operation) {
     ensureParent(path, ownsParent);
     const lockPath = `${path}.lock`;
     let descriptor = null;
+    let openedIno = null;
     const deadline = Date.now() + LOCK_WAIT_BUDGET_MS;
     for (;;) {
         try {
             descriptor = (0, node_fs_1.openSync)(lockPath, 'wx', 0o600);
+            openedIno = (0, node_fs_1.fstatSync)(descriptor).ino;
             break;
         }
         catch (error) {
@@ -235,7 +237,8 @@ function withLock(path, ownsParent, operation) {
     finally {
         (0, node_fs_1.closeSync)(descriptor);
         try {
-            (0, node_fs_1.unlinkSync)(lockPath);
+            if (openedIno !== null && (0, node_fs_1.lstatSync)(lockPath).ino === openedIno)
+                (0, node_fs_1.unlinkSync)(lockPath);
         }
         catch { /* lock already removed */ }
     }
@@ -506,10 +509,11 @@ async function deliver(baseUrl, apiKey, queued, timeoutMs) {
             }),
         ]);
         const status = response.status;
+        const guidance = status >= 200 && status < 300 ? undefined : (retryable(status) ? retryAfter(response) : {});
+        await response.body?.cancel().catch(() => undefined);
         if (status >= 200 && status < 300)
             return { status };
-        const guidance = retryable(status) ? retryAfter(response) : {};
-        return { status, ...guidance, reason: guidance.retryBlocked ? 'retry_after_invalid'
+        return { status, ...guidance, reason: guidance?.retryBlocked ? 'retry_after_invalid'
                 : status === 401 || status === 403 ? 'authentication_rejected'
                     : status === 400 || status === 422 ? 'schema_rejected'
                         : status === 429 ? 'rate_limited'
@@ -1132,4 +1136,3 @@ function releaseBackgroundNudgeLock(input) {
     }
     catch { /* already gone or not ours */ }
 }
-//# sourceMappingURL=lifecycle-spool.js.map

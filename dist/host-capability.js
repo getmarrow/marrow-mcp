@@ -16,6 +16,7 @@ const KNOWN_HOST_LABELS = new Set([
     'cursor',
     'windsurf',
     'gemini',
+    'antigravity',
     'kimi',
     'qwen',
     'deepseek',
@@ -95,4 +96,3 @@ function hostCapabilityInstructions(capability) {
         capability.exact_next_action,
     ].join(' ');
 }
-//# sourceMappingURL=host-capability.js.map

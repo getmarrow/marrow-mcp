@@ -145,4 +145,3 @@ export declare function releaseBackgroundNudgeLock(input: {
     nonce: string;
 }): void;
 export {};
-//# sourceMappingURL=lifecycle-spool.d.ts.map

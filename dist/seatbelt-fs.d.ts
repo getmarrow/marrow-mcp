@@ -27,4 +27,3 @@ export interface SeatbeltFs {
  * probed directory.
  */
 export declare function nodeSeatbeltFs(): SeatbeltFs;
-//# sourceMappingURL=seatbelt-fs.d.ts.map

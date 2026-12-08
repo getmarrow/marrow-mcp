@@ -18,4 +18,3 @@ export declare function readStatusCache(input: {
     freshness: 'fresh' | 'stale';
 } | null;
 export declare function cachedStatusPayload(cached: NonNullable<ReturnType<typeof readStatusCache>>): Record<string, unknown>;
-//# sourceMappingURL=status-cache.d.ts.map

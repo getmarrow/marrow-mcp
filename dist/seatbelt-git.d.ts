@@ -209,4 +209,3 @@ export interface ImplicitPushTargets {
  * branch's upstream.
  */
 export declare function implicitPushTargets(config: GitConfig, head: GitHead, remote: string | null): ImplicitPushTargets;
-//# sourceMappingURL=seatbelt-git.d.ts.map

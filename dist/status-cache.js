@@ -174,4 +174,3 @@ function cachedStatusPayload(cached) {
             : 'The live status refresh did not complete. Use this status as context only and obtain a fresh runtime gate before high-risk work.',
     };
 }
-//# sourceMappingURL=status-cache.js.map

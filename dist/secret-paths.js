@@ -56,4 +56,3 @@ exports.PROC_ENVIRON = /^\/proc\/[^/]+\/(?:task\/[^/]+\/)?environ$/;
  * walks, reaching the `environ` of every process under it. `/proc/cpuinfo` and `/proc/sys` hold none.
  */
 exports.PROC_PROCESS_TREE = /^\/proc(?:\/(?:\d+|self|thread-self|[^/]*[*?[][^/]*)(?:\/task(?:\/(?:\d+|self|thread-self|[^/]*[*?[][^/]*))?)?)?\/?$/;
-//# sourceMappingURL=secret-paths.js.map

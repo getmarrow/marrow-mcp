@@ -628,4 +628,3 @@ function runtimeDecisionMatchesAutoScope(runtime, scope) {
         && Array.isArray(fields)
         && ['decision_id', 'success', 'outcome', 'gate_receipt_id'].every((field) => fields.includes(field)));
 }
-//# sourceMappingURL=runtime-contract.js.map

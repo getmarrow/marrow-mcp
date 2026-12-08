@@ -2,7 +2,7 @@ import type { ThinkResult, CommitResult, StatusResult, AgentPatternsResult, Orie
 import { type CreateApiKeyParams, type CreateApiKeyResult, type GetKeyAuditParams, type GetKeyAuditResult, type ListApiKeysResult, type MarrowApiKey, type RevokeApiKeyResult, type RotateApiKeyResult } from '@getmarrow/sdk';
 import { type LifecycleEvent } from './lifecycle-spool';
 import { type OrdinaryApprovalGuidance } from './runtime-contract';
-export type { Narrative, CommitResult } from './types';
+export type { Narrative, CommitResult, CommitInput, MarrowAuditBundleParams } from './types';
 /**
  * Delay before resuming a pending write. A server-requested wait (lease field,
  * retry_after_ms or Retry-After, whichever is larger) is honored with a 250 ms floor
@@ -102,6 +102,7 @@ export declare function marrowCommit(apiKey: string, baseUrl: string, params: {
     type?: string;
     surfaces?: string[];
     auto_gate?: boolean;
+    visibility?: 'shared' | 'private';
     identified_workflow_id?: string;
     identified_workflow?: {
         id?: string | null;
@@ -285,9 +286,8 @@ export declare function marrowAgentPatterns(apiKey: string, baseUrl: string, par
     limit?: number;
 }, sessionId?: string, agentId?: string): Promise<AgentPatternsResult>;
 /**
- * Get the current before-action warning from the canonical runtime contract.
- * The retired orient/pattern routes required broader legacy scopes and could
- * leave otherwise valid agent-bound keys unable to start a session.
+ * Get the current before-action orientation from GET /v1/agent/orient,
+ * falling back to POST /v1/agent/runtime on 404/405 for backwards compatibility.
  */
 export declare function marrowOrient(apiKey: string, baseUrl: string, params?: {
     taskType?: string;
@@ -446,6 +446,17 @@ export declare function marrowBuyerProof(apiKey: string, baseUrl: string, option
     periodDays?: number;
 }, sessionId?: string, agentId?: string): Promise<Record<string, unknown>>;
 /**
+ * Retrieve a paginated Ed25519-signed compliance audit bundle from GET /v1/agent/audit/bundle.
+ */
+export declare function marrowAuditBundle(apiKey: string, baseUrl: string, params?: {
+    limit?: number;
+    cursor?: string;
+    from?: string;
+    to?: string;
+    decision?: string;
+    agent_id?: string;
+}, sessionId?: string, agentId?: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
+/**
  * Coordinate tenant agents through resource leases and compact proof packets.
  * This is intentionally one MCP surface over the existing governance routes.
  */
@@ -507,4 +518,3 @@ export declare function marrowListTemplates(apiKey: string, baseUrl: string, par
  * Install a workflow template as an active workflow.
  */
 export declare function marrowInstallTemplate(apiKey: string, baseUrl: string, slug: string, sessionId?: string, agentId?: string): Promise<unknown>;
-//# sourceMappingURL=index.d.ts.map

@@ -62,7 +62,7 @@ test('R1 pins: the shipped pins match the official plugins at b446393 (recompute
   assert.equal(run.status, 0, run.stdout);
   assert.equal((run.stdout.match(/^ok /gm) || []).length, 12);
   // 0.1.1 stays pinned so installs of the older release are still proven; 0.1.3 is the current release (codex-plugins-0.1.3.test.js); the 0.1.2 drafts were never shipped.
-  assert.deepEqual(Object.keys(OFFICIAL_CODEX_PLUGIN_PINS).sort(), ['marrow-advisory@0.1.1', 'marrow-advisory@0.1.3', 'marrow@0.1.1', 'marrow@0.1.3']);
+  assert.deepEqual(Object.keys(OFFICIAL_CODEX_PLUGIN_PINS).sort(), ['marrow-advisory@0.1.1', 'marrow-advisory@0.1.3', 'marrow-advisory@0.1.4', 'marrow@0.1.1', 'marrow@0.1.3', 'marrow@0.1.4']);
   for (const pins of Object.values(OFFICIAL_CODEX_PLUGIN_PINS)) {
     assert.deepEqual(Object.keys(pins).sort(), ['.codex-plugin/plugin.json', '.mcp.json', 'package-lock.json', 'package.json', 'scripts/marrow-launch.cjs', 'scripts/mcp-manifest.json']);
   }

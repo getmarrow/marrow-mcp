@@ -1057,4 +1057,3 @@ function readScriptFile(fs, path) {
         return { status: 'ok', path: read.path, interpreter: 'shell', text: read.text };
     return { status: 'ok', path: read.path, interpreter: 'other', text: read.text, ...(result.command !== undefined ? { shebangCommand: result.command } : {}) };
 }
-//# sourceMappingURL=seatbelt-scripts.js.map

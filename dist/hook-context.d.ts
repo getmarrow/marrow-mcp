@@ -46,4 +46,3 @@ export declare function runContextHookCommand(): Promise<void>;
  */
 export declare function installUserPromptSubmitHook(startDir?: string): InstallResult;
 export {};
-//# sourceMappingURL=hook-context.d.ts.map

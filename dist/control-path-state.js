@@ -43,4 +43,3 @@ function controlPathStats(tool) {
 function resetControlPathState() {
     histories.clear();
 }
-//# sourceMappingURL=control-path-state.js.map

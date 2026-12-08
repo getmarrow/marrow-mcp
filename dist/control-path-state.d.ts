@@ -11,4 +11,3 @@ export type ControlPathStats = {
 export declare function recordControlPathSample(tool: string, elapsedMs: number, success: boolean): ControlPathStats;
 export declare function controlPathStats(tool: string): ControlPathStats;
 export declare function resetControlPathState(): void;
-//# sourceMappingURL=control-path-state.d.ts.map

@@ -63,7 +63,7 @@ function home(t) {
 }
 
 test('0.1.3 pins: 0.1.3 is pinned beside 0.1.1, six files each, and the CI check recomputes them from the 0.1.3 plugins', () => {
-  assert.deepEqual(Object.keys(OFFICIAL_CODEX_PLUGIN_PINS).sort(), ['marrow-advisory@0.1.1', 'marrow-advisory@0.1.3', 'marrow@0.1.1', 'marrow@0.1.3']);
+  assert.deepEqual(Object.keys(OFFICIAL_CODEX_PLUGIN_PINS).sort(), ['marrow-advisory@0.1.1', 'marrow-advisory@0.1.3', 'marrow-advisory@0.1.4', 'marrow@0.1.1', 'marrow@0.1.3', 'marrow@0.1.4']);
   for (const [key, pins] of Object.entries(OFFICIAL_CODEX_PLUGIN_PINS)) assert.deepEqual(Object.keys(pins).sort(), SIX, key);
   for (const plugin of PLUGINS) {
     const oldPins = OFFICIAL_CODEX_PLUGIN_PINS[`${plugin}@0.1.1`];
@@ -432,13 +432,13 @@ test('0.1.3 pins collide nowhere: one key, one digest set, no shared six-file se
   const sets = keys.map((key) => SIX.map((file) => OFFICIAL_CODEX_PLUGIN_PINS[key][file]).join(' '));
   assert.equal(new Set(sets).size, sets.length, 'no two entries share a full six-file digest set');
   // Per file: the two plugins differ in plugin.json, package.json and package-lock.json of the same release.
-  for (const version of ['0.1.1', '0.1.3']) {
+  for (const version of ['0.1.1', '0.1.3', '0.1.4']) {
     for (const file of ['.codex-plugin/plugin.json', 'package.json', 'package-lock.json']) {
       assert.notEqual(OFFICIAL_CODEX_PLUGIN_PINS[`marrow@${version}`][file], OFFICIAL_CODEX_PLUGIN_PINS[`marrow-advisory@${version}`][file], `${version} ${file}`);
     }
   }
   // Keys are `<name>@<version>` of the manifest, and each names the same version the manifest in its own fixture says.
-  for (const key of keys) assert.match(key, /^(?:marrow|marrow-advisory)@0\.1\.[13]$/);
+  for (const key of keys) assert.match(key, /^(?:marrow|marrow-advisory)@0\.1\.[134]$/);
   // The draft bytes: no entry holds any draft six-file set, and no pinned release holds the draft manifest.
   for (const plugin of PLUGINS) {
     const draftSet = SIX.map((file) => digestOf(join(DRAFT, 'codex', plugin, file))).join(' ');

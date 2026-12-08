@@ -82,7 +82,7 @@ function chatApprovalNotice(context: HoldContext, event: UserPromptSubmitEvent):
 
 export const CONTEXT_HOOK_COMMAND = CONTRACT_CONTEXT_HOOK_COMMAND;
 const HOOK_DEBUG = process.env.MARROW_CONTEXT_HOOK_DEBUG === 'true' || process.env.MARROW_HOOK_DEBUG === 'true';
-const MARROW_API_TIMEOUT_MS = 400;
+const MARROW_API_TIMEOUT_MS = 1200;
 const MAX_CONTEXT_BYTES = 4000; // safety cap on injected context size
 const PASSIVE_BRIEF_MODE = process.env.MARROW_PASSIVE_BRIEF || 'auto';
 

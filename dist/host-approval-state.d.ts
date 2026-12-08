@@ -1,5 +1,7 @@
-/** A hold outlives its 30-minute gate receipt only long enough to settle a late report. */
+/** A hold outlives its 120-minute gate receipt with a 30-minute settlement grace. */
 export declare const HOLD_RECORD_TTL_MS: number;
+/** Hard cap for holds that still carry an undelivered outbox report/commit. */
+export declare const HOLD_OUTBOX_MAX_TTL_MS: number;
 export declare const APPROVAL_CODE: RegExp;
 export type HoldMode = 'ask' | 'wait';
 export type HoldState = 'open' | 'allowed' | 'resolved';
@@ -167,4 +169,3 @@ export declare function sessionMarker(kind: 'interactive' | 'prompt_hook', scope
 export declare function hasOpenChatOnlyHold(scope: HoldScope, hostSessionId: string, home?: string, now?: number): boolean;
 /** True when this key has any hold that still needs work (cheap check before network). */
 export declare function hasPendingHolds(scope: HoldScope, query?: HoldQuery, home?: string): boolean;
-//# sourceMappingURL=host-approval-state.d.ts.map

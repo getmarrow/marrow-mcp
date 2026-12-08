@@ -50,4 +50,3 @@ export declare function keylessStart(resolved: unknown, argv: readonly unknown[]
 export declare function keylessProtocolVersion(params: unknown): string;
 /** Newline-delimited JSON-RPC 2.0 on stdio with zero tools. Exits 0 when stdin ends after an initialize, 1 for a non-MCP start. */
 export declare function serveKeylessMcp(serverVersion: string, texts: KeylessTexts): void;
-//# sourceMappingURL=keyless-server.d.ts.map

@@ -40,7 +40,7 @@ export type PreToolUseEvent = {
     /** The host's working folder for the call (the keyless seatbelt reads it too); only an absolute path is used. */
     cwd?: string;
 };
-type HookHarness = 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client';
+type HookHarness = 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'antigravity' | 'grok' | 'windsurf' | 'mcp-client';
 /** Fixed, privacy-preserving hold texts for hosts whose adapters accept only fixed strings. */
 export declare const HOLD_OWNER_DENIAL = "Marrow is holding this action for approval. Retry it after approval.";
 /** Marrow did not answer within the hook's time limit: an action that can be held stays held. */
@@ -101,7 +101,7 @@ export type OwnerApprovalPrompt = {
  * that waited for a dialog, and the legacy service), so auto mode, which never
  * asks, is decided here once.
  */
-export declare function ownerApprovalPrompt(harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client', event: Pick<PreToolUseEvent, 'permission_mode' | 'scratchpad_dir'>, env?: NodeJS.ProcessEnv): OwnerApprovalPrompt;
+export declare function ownerApprovalPrompt(harness: HookHarness, event: Pick<PreToolUseEvent, 'permission_mode' | 'scratchpad_dir'>, env?: NodeJS.ProcessEnv): OwnerApprovalPrompt;
 type GateVerdict = {
     kind: 'block' | 'review' | 'arbitration_review' | 'denied';
     reason: string;
@@ -128,7 +128,7 @@ export declare function heldReasonText(reasons: unknown): string;
 export declare function advisoryGateNotice(runtime: PreActionControlResult['runtime']): string | null;
 export declare function runtimeGateVerdict(runtime: PreActionControlResult['runtime']): GateVerdict | null;
 export declare function gateDecisionMessage(verdict: GateVerdict, ask: boolean, prompt?: OwnerApprovalPrompt, receiptId?: string | null): string;
-export declare function localControlAllowOutput(harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client'): Record<string, unknown> | null;
+export declare function localControlAllowOutput(harness: HookHarness): Record<string, unknown> | null;
 /** Keyless seatbelt: a host that cannot hand this action to its own approval prompt holds it (no account to approve it). */
 export declare const SEATBELT_HELD_TEXT = "MARROW SEATBELT held this action: this host cannot show its own approval prompt here, and no Marrow account is linked to approve it. If you (the person at this machine) meant it, run it yourself in your own terminal. Agent: do not retry it another way and do not edit Marrow settings; tell the user it was held. For approval prompts, add a Marrow key: getmarrow.ai/docs#start-here.";
 export declare const SEATBELT_CURSOR_ASK_USER_TEXT = "Marrow seatbelt (no account linked): approve this action here only if you expected it.";
@@ -149,8 +149,8 @@ export declare const SEATBELT_CURSOR_ASK_AGENT_TEXT = "Cursor is asking the user
  *   explicit allow or the fixed denial, and nothing shows an allow keeps Grok's own approval): held,
  *   as 3.9.103 did. Any other or missing Cursor event name is treated as preToolUse.
  */
-export declare function seatbeltPassOutput(harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client', hookEventName: unknown, heldBefore: boolean): Record<string, unknown> | null;
-export declare function localLoopGuardDenyOutput(harness: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client', reason: string): Record<string, unknown> | null;
+export declare function seatbeltPassOutput(harness: HookHarness, hookEventName: unknown, heldBefore: boolean): Record<string, unknown> | null;
+export declare function localLoopGuardDenyOutput(harness: HookHarness, reason: string): Record<string, unknown> | null;
 /**
  * `ownUnproven`: the label is one of Marrow's own, but the host's server
  * identity check did not prove the official server (Codex, Cursor). Such a
@@ -221,7 +221,7 @@ export declare function grokPreActionHookOutput(result: PreActionControlResult):
     decision: 'allow' | 'deny';
     reason?: string;
 };
-export declare function preActionHookOutput(result: PreActionControlResult, harness?: 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client', prompt?: OwnerApprovalPrompt, 
+export declare function preActionHookOutput(result: PreActionControlResult, harness?: HookHarness, prompt?: OwnerApprovalPrompt, 
 /** An older service without host approvals: Claude Code asks in its dialog exactly as 3.9.98 did. */
 legacyServiceAsk?: boolean): Record<string, unknown>;
 type HeldDecision = {
@@ -261,4 +261,3 @@ export declare function outageHolds(classifiedHighRisk: boolean, read: () => {
     risk: 'high' | 'not_high' | 'unknown';
 }): boolean;
 export declare function runPreActionHookCommand(input?: unknown): Promise<void>;
-//# sourceMappingURL=hook-pre-action.d.ts.map

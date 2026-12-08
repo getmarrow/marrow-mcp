@@ -13,6 +13,7 @@ const CONTROL_FILES = [
     /\.(?:codex|cursor|windsurf)\/hooks\.json/i,
     /\.grok\/hooks(?![A-Za-z0-9_-])/i,
     /\.gemini\/settings\.json/i,
+    /\.gemini\/config\/hooks\.json/i,
 ];
 const PERSISTENCE_FILES = [
     new RegExp(`${BEFORE}\\.(?:bashrc|bash_profile|bash_aliases|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|zlogin|zlogout)(?![A-Za-z0-9_-])`, 'i'),
@@ -1802,4 +1803,3 @@ function resolveSelfProtectKind(event, cwd) {
     }
     return found;
 }
-//# sourceMappingURL=self-protect.js.map

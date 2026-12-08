@@ -146,4 +146,3 @@ export declare function shellCommandToolText(event: ToolPolicyEvent): string | n
 export declare function shellCommandToolRunOptions(event: ToolPolicyEvent): Record<string, unknown> | null;
 /** A Claude Code built-in keyed by its whole input (a native git equivalent, Skill, or a call whose words are not actions). */
 export declare function isWholeInputNativeTool(event: ToolPolicyEvent): boolean;
-//# sourceMappingURL=hook-tool-policy.d.ts.map

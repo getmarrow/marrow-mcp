@@ -126,4 +126,3 @@ export declare function runtimeDecisionMatchesAutoScope(runtime: MarrowAgentRunt
     agentId?: string;
     sessionId?: string;
 }): boolean;
-//# sourceMappingURL=runtime-contract.d.ts.map

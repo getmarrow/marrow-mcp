@@ -34,8 +34,10 @@ const STATE_FILENAME = 'state.json';
 const STATE_MAX_BYTES = 512 * 1024;
 const MAX_HOLDS = 64;
 const MAX_MARKERS = 128;
-/** A hold outlives its 30-minute gate receipt only long enough to settle a late report. */
-export const HOLD_RECORD_TTL_MS = 2 * 60 * 60 * 1000;
+/** A hold outlives its 120-minute gate receipt with a 30-minute settlement grace. */
+export const HOLD_RECORD_TTL_MS = 150 * 60 * 1000;
+/** Hard cap for holds that still carry an undelivered outbox report/commit. */
+export const HOLD_OUTBOX_MAX_TTL_MS = 240 * 60 * 1000;
 const MARKER_TTL_MS = 24 * 60 * 60 * 1000;
 /** How long an owner-protected category seen from Marrow is remembered for outages. */
 const PROTECTED_CATEGORY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -190,11 +192,13 @@ function withLock<T>(home: string | undefined, callback: () => T): T {
   const { directory } = ensureDirectories(home);
   const lock = join(directory, '.state.lock');
   let fd = -1;
+  let openedIno: number | null = null;
   for (let attempt = 0; attempt < 200; attempt += 1) {
     try {
       fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0), 0o600);
       const opened = fstatSync(fd);
       if (!opened.isFile() || !exactPrivate(opened, 0o600)) return unsafe();
+      openedIno = opened.ino;
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return unsafe();
@@ -213,7 +217,9 @@ function withLock<T>(home: string | undefined, callback: () => T): T {
     return callback();
   } finally {
     closeSync(fd);
-    try { unlinkSync(lock); } catch { /* a stopped process leaves a bounded stale lock */ }
+    try {
+      if (openedIno !== null && lstatSync(lock).ino === openedIno) unlinkSync(lock);
+    } catch { /* a stopped process leaves a bounded stale lock */ }
   }
 }
 
@@ -340,7 +346,8 @@ function prune(state: ApprovalState, now: number): void {
     const expiry = hold.expires_at ? Date.parse(hold.expires_at) : NaN;
     const settled = hold.state === 'resolved' && !hold.outbox;
     const pastExpiry = Number.isFinite(expiry) && now > expiry + 10 * 60_000 && !hold.outbox;
-    if (now - hold.created_at > HOLD_RECORD_TTL_MS || pastExpiry || (settled && now - hold.updated_at > 10 * 60_000)) delete state.holds[id];
+    const maxAge = hold.outbox ? HOLD_OUTBOX_MAX_TTL_MS : HOLD_RECORD_TTL_MS;
+    if (now - hold.created_at > maxAge || pastExpiry || (settled && now - hold.updated_at > 10 * 60_000)) delete state.holds[id];
   }
   const holds = Object.values(state.holds).sort((a, b) => b.updated_at - a.updated_at);
   for (const hold of holds.slice(MAX_HOLDS)) delete state.holds[hold.id];

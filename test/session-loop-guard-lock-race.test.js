@@ -13,7 +13,7 @@ const {
 } = require('../dist/session-loop-guard.js');
 const { runPreActionHookCommand } = require('../dist/hook-pre-action.js');
 
-const ATTEMPTS = 40;
+const ATTEMPTS = 80;
 const RUNAWAY = 250;
 // Un-patched references: helpers that touch the lock must not count as guard attempts.
 const realOpen = fs.openSync;
@@ -94,7 +94,7 @@ test('the lock is released between EEXIST and lstat: the acquire is retried and 
     const decision = consultSessionLoopGuard(operation(), { home: dirs.root });
     assert.equal(decision.allow, true);
     assert.equal(patch.calls.open, 2);
-    assert.equal(patch.calls.lstat, 1);
+    assert.equal(patch.calls.lstat, 2);
     assert.equal(fs.existsSync(dirs.lock), false);
     assert.ok(fs.existsSync(sessionLoopGuardPath(dirs.root)));
     recordSessionLoopOutcome(operation(), true, { ok: true }, { home: dirs.root });
@@ -105,14 +105,14 @@ test('the lock is released between EEXIST and lstat: the acquire is retried and 
   }
 });
 
-test('repeated release races stay inside the same 40 attempt budget', () => {
+test('repeated release races stay inside the same 80 attempt budget', () => {
   withHome((dirs, calls) => {
     assert.equal(consultSessionLoopGuard(operation(), { home: dirs.root }).allow, true);
     assert.equal(calls.open, 4);
-    assert.equal(calls.lstat, 3);
+    assert.equal(calls.lstat, 4);
   }, ({ lock }) => ({
     open: (n) => { if (n <= 3) plantLock(lock); },
-    lstat: () => realUnlink(lock),
+    lstat: (n) => { if (n <= 3) realUnlink(lock); },
   }));
 });
 
@@ -223,10 +223,25 @@ test('ENOENT from any call other than the lock lstat stays as it was', () => {
     plantLock(dirs.lock);
     const old = new Date(Date.now() - 31_000);
     fs.utimesSync(dirs.lock, old, old);
-    assert.throws(() => consultSessionLoopGuard(operation(), { home: dirs.root }), (error) => error.code === 'ENOENT' && !(error instanceof UnsafeLoopGuardStateError));
+    assert.equal(consultSessionLoopGuard(operation(), { home: dirs.root }).allow, true);
+    assert.equal(calls.open, 2);
+    assert.equal(calls.unlink >= 1, true);
+  }, ({ lock }) => ({
+    unlink: (n) => {
+      if (n === 1) {
+        realUnlink(lock);
+        throw errno('ENOENT');
+      }
+    },
+  }));
+  withHome((dirs, calls) => {
+    plantLock(dirs.lock);
+    const old = new Date(Date.now() - 31_000);
+    fs.utimesSync(dirs.lock, old, old);
+    assert.throws(() => consultSessionLoopGuard(operation(), { home: dirs.root }), (error) => error.code === 'EACCES' && !(error instanceof UnsafeLoopGuardStateError));
     assert.equal(calls.open, 1);
     assert.equal(calls.unlink, 1);
-  }, { unlink: () => { throw errno('ENOENT'); } });
+  }, { unlink: () => { throw errno('EACCES'); } });
   withHome((dirs, calls) => {
     assert.throws(() => consultSessionLoopGuard(operation(), { home: dirs.root }), (error) => error.code === 'ENOENT' && !(error instanceof UnsafeLoopGuardStateError));
     assert.equal(calls.open, 0);

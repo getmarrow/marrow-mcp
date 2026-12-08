@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GEMINI_CONTEXT_HOOK_COMMAND = exports.GEMINI_SESSION_END_HOOK_COMMAND = exports.GEMINI_ACTION_RESULT_HOOK_COMMAND = exports.GEMINI_PRE_ACTION_HOOK_COMMAND = exports.WINDSURF_SESSION_END_HOOK_COMMAND = exports.WINDSURF_ACTION_RESULT_HOOK_COMMAND = exports.WINDSURF_PRE_ACTION_HOOK_COMMAND = exports.CLINE_SESSION_END_HOOK_COMMAND = exports.CLINE_ACTION_RESULT_HOOK_COMMAND = exports.CLINE_PRE_ACTION_HOOK_COMMAND = exports.CURSOR_CONTEXT_HOOK_COMMAND = exports.CURSOR_SESSION_END_HOOK_COMMAND = exports.CURSOR_ACTION_RESULT_HOOK_COMMAND = exports.CURSOR_PRE_ACTION_HOOK_COMMAND = exports.GROK_PRE_ACTION_GUARD_COMMAND = exports.MARROW_SLOW_WARNING = exports.MARROW_OUTAGE_WARNING = exports.GROK_LAUNCH_FAILURE = exports.GROK_FIXED_DENIAL = exports.GROK_SESSION_END_HOOK_COMMAND = exports.GROK_ACTION_RESULT_HOOK_COMMAND = exports.GROK_PRE_ACTION_HOOK_COMMAND = exports.GROK_CONTEXT_HOOK_COMMAND = exports.PERMISSION_REQUEST_HOOK_COMMAND = exports.SESSION_END_HOOK_COMMAND = exports.ACTION_RESULT_HOOK_COMMAND = exports.PRE_ACTION_HOOK_COMMAND = exports.CONTEXT_HOOK_COMMAND = exports.MCP_PACKAGE_SPEC = exports.GROK_NATIVE_HOOK_MATCHER = exports.LEGACY_NATIVE_HOOK_MATCHERS = exports.NATIVE_HOOK_MATCHER = exports.MCP_ADAPTER_VERSION = void 0;
+exports.ANTIGRAVITY_CONTEXT_HOOK_COMMAND = exports.ANTIGRAVITY_SESSION_END_HOOK_COMMAND = exports.ANTIGRAVITY_ACTION_RESULT_HOOK_COMMAND = exports.ANTIGRAVITY_PRE_ACTION_HOOK_COMMAND = exports.GEMINI_CONTEXT_HOOK_COMMAND = exports.GEMINI_SESSION_END_HOOK_COMMAND = exports.GEMINI_ACTION_RESULT_HOOK_COMMAND = exports.GEMINI_PRE_ACTION_HOOK_COMMAND = exports.WINDSURF_SESSION_END_HOOK_COMMAND = exports.WINDSURF_ACTION_RESULT_HOOK_COMMAND = exports.WINDSURF_PRE_ACTION_HOOK_COMMAND = exports.CLINE_SESSION_END_HOOK_COMMAND = exports.CLINE_ACTION_RESULT_HOOK_COMMAND = exports.CLINE_PRE_ACTION_HOOK_COMMAND = exports.CURSOR_CONTEXT_HOOK_COMMAND = exports.CURSOR_SESSION_END_HOOK_COMMAND = exports.CURSOR_ACTION_RESULT_HOOK_COMMAND = exports.CURSOR_PRE_ACTION_HOOK_COMMAND = exports.GROK_PRE_ACTION_GUARD_COMMAND = exports.MARROW_SLOW_WARNING = exports.MARROW_OUTAGE_WARNING = exports.GROK_LAUNCH_FAILURE = exports.GROK_FIXED_DENIAL = exports.GROK_SESSION_END_HOOK_COMMAND = exports.GROK_ACTION_RESULT_HOOK_COMMAND = exports.GROK_PRE_ACTION_HOOK_COMMAND = exports.GROK_CONTEXT_HOOK_COMMAND = exports.PERMISSION_REQUEST_HOOK_COMMAND = exports.SESSION_END_HOOK_COMMAND = exports.ACTION_RESULT_HOOK_COMMAND = exports.PRE_ACTION_HOOK_COMMAND = exports.CONTEXT_HOOK_COMMAND = exports.MCP_PACKAGE_SPEC = exports.GROK_NATIVE_HOOK_MATCHER = exports.LEGACY_NATIVE_HOOK_MATCHERS = exports.NATIVE_HOOK_MATCHER = exports.MCP_ADAPTER_VERSION = void 0;
 exports.resolveNativeHookIdentity = resolveNativeHookIdentity;
 exports.clientReportedHookLifecycleIdentity = clientReportedHookLifecycleIdentity;
 exports.privateHookLoopGuardPayload = privateHookLoopGuardPayload;
@@ -29,7 +29,7 @@ const env_1 = require("./env");
 const normalized_action_1 = require("./normalized-action");
 const own_server_identity_1 = require("./own-server-identity");
 const own_tool_1 = require("./own-tool");
-exports.MCP_ADAPTER_VERSION = '3.9.119';
+exports.MCP_ADAPTER_VERSION = '3.9.120';
 exports.NATIVE_HOOK_MATCHER = (0, own_tool_1.nativeHookMatcher)();
 /**
  * Matchers older versions wrote, so a hook carrying one needs repair: the
@@ -99,6 +99,10 @@ exports.GEMINI_PRE_ACTION_HOOK_COMMAND = hookCommand('gemini-pre-action-hook');
 exports.GEMINI_ACTION_RESULT_HOOK_COMMAND = hookCommand('gemini-hook');
 exports.GEMINI_SESSION_END_HOOK_COMMAND = hookCommand('gemini-session-hook');
 exports.GEMINI_CONTEXT_HOOK_COMMAND = hookCommand('gemini-context-hook');
+exports.ANTIGRAVITY_PRE_ACTION_HOOK_COMMAND = hookCommand('antigravity-pre-action-hook');
+exports.ANTIGRAVITY_ACTION_RESULT_HOOK_COMMAND = hookCommand('antigravity-hook');
+exports.ANTIGRAVITY_SESSION_END_HOOK_COMMAND = hookCommand('antigravity-session-hook');
+exports.ANTIGRAVITY_CONTEXT_HOOK_COMMAND = hookCommand('antigravity-context-hook');
 const LOCAL_CONFIGURED_HOOK_STAGES = ['prompt', 'pre_action', 'action_result', 'session_end', 'session_loop_guard'];
 const RECOGNIZED_NATIVE_ENTRYPOINTS = {
     'claude-context-hook': 'claude-code',
@@ -128,6 +132,10 @@ const RECOGNIZED_NATIVE_ENTRYPOINTS = {
     'gemini-hook': 'gemini',
     'gemini-session-hook': 'gemini',
     'gemini-context-hook': 'gemini',
+    'antigravity-context-hook': 'antigravity',
+    'antigravity-pre-action-hook': 'antigravity',
+    'antigravity-hook': 'antigravity',
+    'antigravity-session-hook': 'antigravity',
 };
 /**
  * Label client-reported hook activity from the public CLI entrypoint. The
@@ -1002,4 +1010,3 @@ function installGrokNativeHooks(home = process.env.HOME || (0, node_os_1.homedir
     (0, node_fs_1.writeFileSync)(settingsPath, serialized, { mode: 0o600 });
     return { settingsPath, installed: previous !== serialized };
 }
-//# sourceMappingURL=hook-contract.js.map

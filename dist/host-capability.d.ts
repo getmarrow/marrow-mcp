@@ -64,4 +64,3 @@ export interface MarrowHostCapability {
 }
 export declare function resolveHostCapability(input?: HostCapabilityInput): MarrowHostCapability;
 export declare function hostCapabilityInstructions(capability: MarrowHostCapability): string;
-//# sourceMappingURL=host-capability.d.ts.map

@@ -91,4 +91,3 @@ function nodeSeatbeltFs() {
         caseInsensitive: (path) => probe(path),
     };
 }
-//# sourceMappingURL=seatbelt-fs.js.map

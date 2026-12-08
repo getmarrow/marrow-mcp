@@ -114,4 +114,3 @@ export declare function ensureWindowsPrivateState(home: unknown, deps: WinDeps):
  */
 export declare function verifyWindowsPrivateState(home: unknown, proof: WinEnsureOk, deps: WinDeps): boolean;
 export {};
-//# sourceMappingURL=win-private-state.d.ts.map

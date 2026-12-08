@@ -120,4 +120,3 @@ export declare function resolveWorkspace(fs: SeatbeltFs, input: {
 export type DeleteTargetClass = 'in_workspace' | 'outside_workspace' | 'workspace_root' | 'home' | 'root' | 'unknown';
 /** Where a recursive-delete target falls (S5). Only 'in_workspace' is safe. A glob is the worst of its static prefix and every reachable match. */
 export declare function classifyDeleteTarget(fs: SeatbeltFs, workspace: Workspace, target: ResolvedOperand): DeleteTargetClass;
-//# sourceMappingURL=seatbelt-path.d.ts.map

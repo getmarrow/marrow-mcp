@@ -12,6 +12,7 @@ const KNOWN_HOST_LABELS = new Set([
   'cursor',
   'windsurf',
   'gemini',
+  'antigravity',
   'kimi',
   'qwen',
   'deepseek',

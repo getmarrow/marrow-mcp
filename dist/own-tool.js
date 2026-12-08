@@ -177,4 +177,3 @@ function normalizedMcpToolName(own, tool, server, rawServer, rawTool) {
     }
     return `MCP:${escapedPart(rawServer)}:${escapedPart(rawTool)}`;
 }
-//# sourceMappingURL=own-tool.js.map

@@ -232,10 +232,12 @@ function withLock<T>(path: string, ownsParent: boolean, operation: () => T): T {
   ensureParent(path, ownsParent);
   const lockPath = `${path}.lock`;
   let descriptor: number | null = null;
+  let openedIno: number | null = null;
   const deadline = Date.now() + LOCK_WAIT_BUDGET_MS;
   for (;;) {
     try {
       descriptor = openSync(lockPath, 'wx', 0o600);
+      openedIno = fstatSync(descriptor).ino;
       break;
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -260,7 +262,9 @@ function withLock<T>(path: string, ownsParent: boolean, operation: () => T): T {
     return operation();
   } finally {
     closeSync(descriptor);
-    try { unlinkSync(lockPath); } catch { /* lock already removed */ }
+    try {
+      if (openedIno !== null && lstatSync(lockPath).ino === openedIno) unlinkSync(lockPath);
+    } catch { /* lock already removed */ }
   }
 }
 
@@ -512,9 +516,10 @@ async function deliver(baseUrl: string, apiKey: string, queued: StoredEvent, tim
       }),
     ]);
     const status = response.status;
+    const guidance = status >= 200 && status < 300 ? undefined : (retryable(status) ? retryAfter(response) : {});
+    await response.body?.cancel().catch(() => undefined);
     if (status >= 200 && status < 300) return { status };
-    const guidance = retryable(status) ? retryAfter(response) : {};
-    return { status, ...guidance, reason: guidance.retryBlocked ? 'retry_after_invalid'
+    return { status, ...guidance, reason: guidance?.retryBlocked ? 'retry_after_invalid'
       : status === 401 || status === 403 ? 'authentication_rejected'
       : status === 400 || status === 422 ? 'schema_rejected'
       : status === 429 ? 'rate_limited'

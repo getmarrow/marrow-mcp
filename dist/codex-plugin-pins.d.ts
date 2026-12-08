@@ -16,4 +16,3 @@
 export declare const OFFICIAL_CODEX_PLUGIN_PINS: Readonly<Record<string, Readonly<Record<string, string>>>>;
 /** The plugin folders in the getmarrow/plugins repository, by manifest name. */
 export declare const OFFICIAL_CODEX_PLUGIN_DIRS: Readonly<Record<string, string>>;
-//# sourceMappingURL=codex-plugin-pins.d.ts.map

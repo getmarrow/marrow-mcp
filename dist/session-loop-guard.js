@@ -278,7 +278,8 @@ function withStateLockWindows(home, callback) {
     const proven = proveWindows(resolved);
     const lock = (0, node_path_1.join)(proven.paths.directory, '.state.lock');
     let fd = -1;
-    for (let attempt = 0; attempt < 40; attempt += 1) {
+    let openedIno = null;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
         try {
             fd = (0, node_fs_1.openSync)(lock, node_fs_1.constants.O_WRONLY | node_fs_1.constants.O_CREAT | node_fs_1.constants.O_EXCL | (node_fs_1.constants.O_NOFOLLOW || 0), 0o600);
             if (!windowsPlainFile(fd, lock)) {
@@ -286,6 +287,7 @@ function withStateLockWindows(home, callback) {
                 fd = -1;
                 return unsafe();
             }
+            openedIno = (0, node_fs_1.fstatSync)(fd, { bigint: true }).ino;
             break;
         }
         catch (error) {
@@ -317,7 +319,13 @@ function withStateLockWindows(home, callback) {
             if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n)
                 return unsafe();
             if (Date.now() - Number(stat.mtimeMs) > 30_000) {
-                (0, node_fs_1.unlinkSync)(lock);
+                try {
+                    (0, node_fs_1.unlinkSync)(lock);
+                }
+                catch (unlinkError) {
+                    if (unlinkError.code !== 'ENOENT')
+                        throw unlinkError;
+                }
                 continue;
             }
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
@@ -336,7 +344,8 @@ function withStateLockWindows(home, callback) {
         lockScoped = null;
         (0, node_fs_1.closeSync)(fd);
         try {
-            (0, node_fs_1.unlinkSync)(lock);
+            if (openedIno !== null && (0, node_fs_1.lstatSync)(lock, { bigint: true }).ino === openedIno)
+                (0, node_fs_1.unlinkSync)(lock);
         }
         catch { /* a stopped process leaves a bounded stale lock */ }
     }
@@ -397,12 +406,14 @@ function withStateLock(home, callback) {
     const { directory } = ensureDirectories(home);
     const lock = (0, node_path_1.join)(directory, '.state.lock');
     let fd = -1;
-    for (let attempt = 0; attempt < 40; attempt += 1) {
+    let openedIno = null;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
         try {
             fd = (0, node_fs_1.openSync)(lock, node_fs_1.constants.O_WRONLY | node_fs_1.constants.O_CREAT | node_fs_1.constants.O_EXCL | (node_fs_1.constants.O_NOFOLLOW || 0), 0o600);
             const opened = (0, node_fs_1.fstatSync)(fd);
             if (!opened.isFile() || !exactPrivate(opened, 0o600))
                 return unsafe();
+            openedIno = opened.ino;
             break;
         }
         catch (error) {
@@ -421,7 +432,13 @@ function withStateLock(home, callback) {
             if (!stat.isFile() || !exactPrivate(stat, 0o600))
                 return unsafe();
             if (Date.now() - stat.mtimeMs > 30_000) {
-                (0, node_fs_1.unlinkSync)(lock);
+                try {
+                    (0, node_fs_1.unlinkSync)(lock);
+                }
+                catch (unlinkError) {
+                    if (unlinkError.code !== 'ENOENT')
+                        throw unlinkError;
+                }
                 continue;
             }
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
@@ -435,7 +452,8 @@ function withStateLock(home, callback) {
     finally {
         (0, node_fs_1.closeSync)(fd);
         try {
-            (0, node_fs_1.unlinkSync)(lock);
+            if (openedIno !== null && (0, node_fs_1.lstatSync)(lock).ino === openedIno)
+                (0, node_fs_1.unlinkSync)(lock);
         }
         catch { /* a stopped process leaves a bounded stale lock */ }
     }
@@ -886,4 +904,3 @@ function runSessionLoopGuardSelfTest() {
         (0, node_fs_1.rmSync)(root, { recursive: true, force: true });
     }
 }
-//# sourceMappingURL=session-loop-guard.js.map

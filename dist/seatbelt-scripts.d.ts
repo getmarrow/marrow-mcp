@@ -106,4 +106,3 @@ export type ScriptFile = {
  * as a sh script, unless its first line carries binary magic (control characters).
  */
 export declare function readScriptFile(fs: SeatbeltFs, path: string): ScriptFile;
-//# sourceMappingURL=seatbelt-scripts.d.ts.map

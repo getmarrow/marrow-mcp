@@ -90,4 +90,3 @@ export declare function outageRisk(event: SeatbeltHookEvent, deadlineAt: number)
     shell: boolean;
     risk: 'high' | 'not_high' | 'unknown';
 };
-//# sourceMappingURL=hook.d.ts.map

@@ -46,4 +46,3 @@ export interface PatchCall {
 }
 /** Reads the words after `patch`, `git apply` or `git am`. Every word must be literal text (the caller checks). */
 export declare function parsePatchCall(kind: PatchKind, words: readonly string[]): PatchCall;
-//# sourceMappingURL=patch-text.d.ts.map

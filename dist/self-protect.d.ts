@@ -19,4 +19,3 @@ export declare function protectedMention(text: string): SelfProtectKind | null;
  * read-only: a Read of ~/.bashrc stays a read.
  */
 export declare function selfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProtectKind | null;
-//# sourceMappingURL=self-protect.d.ts.map

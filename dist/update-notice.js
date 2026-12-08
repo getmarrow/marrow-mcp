@@ -138,4 +138,3 @@ function withPreActionNotice(output, harness, result) {
     const context = typeof specific.additionalContext === 'string' && specific.additionalContext ? `${specific.additionalContext}\n${line}` : line;
     return { hookSpecificOutput: { ...specific, additionalContext: context } };
 }
-//# sourceMappingURL=update-notice.js.map

@@ -237,4 +237,3 @@ function scanCodexPlugins(options) {
     }
     return { bad: null, plugins: out };
 }
-//# sourceMappingURL=codex-plugins.js.map

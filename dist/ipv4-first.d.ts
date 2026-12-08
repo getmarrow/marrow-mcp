@@ -4,4 +4,3 @@
  * headers of every request are unchanged. Set once, before the first request; an older Node without either setting skips it.
  */
 export declare function preferIpv4FirstWithHappyEyeballs(): void;
-//# sourceMappingURL=ipv4-first.d.ts.map

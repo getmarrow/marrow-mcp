@@ -390,4 +390,3 @@ function readGcloudProject(fs, home, env) {
     const project = doc?.sections.get('core')?.get('project');
     return project ? { status: 'ok', source: read.path, project } : { status: 'unknown' };
 }
-//# sourceMappingURL=seatbelt-deploy.js.map

@@ -830,4 +830,3 @@ function selfApproveRoute(command) {
         return true;
     }
 }
-//# sourceMappingURL=control-routes.js.map

@@ -73,4 +73,3 @@ function pruneMarkers(directory) {
     }
     catch { /* best effort: a stale marker only means one more notice */ }
 }
-//# sourceMappingURL=control-notice.js.map

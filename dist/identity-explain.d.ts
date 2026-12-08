@@ -32,4 +32,3 @@ export declare function explanationLabelJson(lookup: AgentIdLookup): AgentIdExpl
  * no env block, no command that changes identity.
  */
 export declare function agentIdSourceSentence(lookup: AgentIdLookup, subject?: string): string;
-//# sourceMappingURL=identity-explain.d.ts.map

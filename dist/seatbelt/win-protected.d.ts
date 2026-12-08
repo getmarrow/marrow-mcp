@@ -49,4 +49,3 @@ export declare function windowsProtectedHits(event: SeatbeltEvent, env: Seatbelt
 export declare function mergeWindowsHits(decision: SeatbeltDecision, extra: SeatbeltHit[]): SeatbeltDecision;
 /** The one entry point (mapper.ts evaluateSeatbelt): win32 only; any other platform gets the decision unchanged. */
 export declare function withWindowsProtected(decision: SeatbeltDecision, event: SeatbeltEvent, env: SeatbeltEnv, parts: WinMapperParts, startedAt?: number): SeatbeltDecision;
-//# sourceMappingURL=win-protected.d.ts.map

@@ -4,4 +4,3 @@
  * when the private folder cannot be used (a notice is then skipped rather than repeated on every hook call).
  */
 export declare function claimSessionMarker(kind: string, sessionId: string, home?: string): boolean;
-//# sourceMappingURL=session-marker.d.ts.map

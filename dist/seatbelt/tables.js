@@ -816,4 +816,3 @@ exports.PS_OUTPUT_CMDLETS = new Set(['write-host', 'write-output', 'write-verbos
 // lexical check and the flattened reading, where each command has its real owner).
 exports.PS_BLOCK_WORDS = new Set(['try', 'catch', 'finally', 'if', 'elseif', 'else', 'foreach', 'for', 'while', 'do', 'switch',
     'foreach-object', 'where-object', '%', '?']);
-//# sourceMappingURL=tables.js.map

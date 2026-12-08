@@ -37,4 +37,3 @@ export declare const PROC_ENVIRON: RegExp;
  * walks, reaching the `environ` of every process under it. `/proc/cpuinfo` and `/proc/sys` hold none.
  */
 export declare const PROC_PROCESS_TREE: RegExp;
-//# sourceMappingURL=secret-paths.d.ts.map

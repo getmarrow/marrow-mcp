@@ -145,4 +145,3 @@ export declare function psStatements(text: string, cmd: boolean): {
 };
 export declare const PS_OUTPUT_CMDLETS: ReadonlySet<string>;
 export declare const PS_BLOCK_WORDS: ReadonlySet<string>;
-//# sourceMappingURL=tables.d.ts.map

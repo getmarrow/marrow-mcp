@@ -10,4 +10,3 @@ export declare function withPreActionNotice(output: Record<string, unknown>, har
     outage?: boolean;
     timedOut?: boolean;
 }): Record<string, unknown>;
-//# sourceMappingURL=update-notice.d.ts.map

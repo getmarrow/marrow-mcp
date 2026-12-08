@@ -63,4 +63,3 @@ export declare function manPagerPrintsEnvironment(args: ReadonlyArray<string | n
 export declare function straceShowsEnvironment(args: ReadonlyArray<string | null>): boolean;
 /** `tmux send-keys env Enter`, `tmux new -d printenv`, `tmux run-shell env`: a command window or pane runs the environment printer. */
 export declare function tmuxRunsEnvironmentPrinter(args: ReadonlyArray<string | null>): boolean;
-//# sourceMappingURL=env-dump.d.ts.map

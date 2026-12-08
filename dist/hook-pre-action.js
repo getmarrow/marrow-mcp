@@ -1846,7 +1846,7 @@ async function runPreActionHook(input, watch) {
             return;
         }
     }
-    else {
+    else if (!(classified.readOnly && !(0, hook_tool_policy_1.isShellGovernedTool)(source))) {
         watch.harness = identity.harness;
         watch.event = seatbeltEvent(source, rawEvent);
         let floor = null;
@@ -2261,4 +2261,3 @@ async function runPreActionHook(input, watch) {
         await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId);
     }
 }
-//# sourceMappingURL=hook-pre-action.js.map

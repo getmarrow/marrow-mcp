@@ -31,4 +31,3 @@ export type PluginScanOptions = {
 };
 /** Every enabled plugin's MCP server names; any doubt is `bad`. */
 export declare function scanCodexPlugins(options: PluginScanOptions): PluginScan;
-//# sourceMappingURL=codex-plugins.d.ts.map

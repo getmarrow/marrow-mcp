@@ -10,7 +10,7 @@ import {
   listNativeHookMatcher, nativeHookMatcher, normalizedMcpToolName, r2NativeHookMatcher,
 } from './own-tool';
 
-export const MCP_ADAPTER_VERSION = '3.9.119';
+export const MCP_ADAPTER_VERSION = '3.9.120';
 export const NATIVE_HOOK_MATCHER = nativeHookMatcher();
 /**
  * Matchers older versions wrote, so a hook carrying one needs repair: the
@@ -80,9 +80,13 @@ export const GEMINI_PRE_ACTION_HOOK_COMMAND = hookCommand('gemini-pre-action-hoo
 export const GEMINI_ACTION_RESULT_HOOK_COMMAND = hookCommand('gemini-hook');
 export const GEMINI_SESSION_END_HOOK_COMMAND = hookCommand('gemini-session-hook');
 export const GEMINI_CONTEXT_HOOK_COMMAND = hookCommand('gemini-context-hook');
+export const ANTIGRAVITY_PRE_ACTION_HOOK_COMMAND = hookCommand('antigravity-pre-action-hook');
+export const ANTIGRAVITY_ACTION_RESULT_HOOK_COMMAND = hookCommand('antigravity-hook');
+export const ANTIGRAVITY_SESSION_END_HOOK_COMMAND = hookCommand('antigravity-session-hook');
+export const ANTIGRAVITY_CONTEXT_HOOK_COMMAND = hookCommand('antigravity-context-hook');
 const LOCAL_CONFIGURED_HOOK_STAGES = ['prompt', 'pre_action', 'action_result', 'session_end', 'session_loop_guard'] as const;
 
-export type NativeHookHarness = 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'grok' | 'windsurf' | 'mcp-client';
+export type NativeHookHarness = 'claude-code' | 'cline' | 'codex' | 'cursor' | 'gemini' | 'antigravity' | 'grok' | 'windsurf' | 'mcp-client';
 
 export interface NativeHookIdentity {
   harness: NativeHookHarness;
@@ -120,6 +124,10 @@ const RECOGNIZED_NATIVE_ENTRYPOINTS: Record<string, Exclude<NativeHookHarness, '
   'gemini-hook': 'gemini',
   'gemini-session-hook': 'gemini',
   'gemini-context-hook': 'gemini',
+  'antigravity-context-hook': 'antigravity',
+  'antigravity-pre-action-hook': 'antigravity',
+  'antigravity-hook': 'antigravity',
+  'antigravity-session-hook': 'antigravity',
 };
 
 /**

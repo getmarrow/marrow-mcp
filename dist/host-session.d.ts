@@ -112,4 +112,3 @@ export declare function typedReplyPromptOff(host: string, reader?: ProcessReader
  */
 export declare function hookLauncherHeadStartMs(reader?: ProcessReader, selfPid?: number): number;
 export {};
-//# sourceMappingURL=host-session.d.ts.map

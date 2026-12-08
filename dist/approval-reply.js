@@ -15,4 +15,3 @@ function looksLikeApprovalReply(prompt) {
     const text = prompt.trim().toLowerCase();
     return text.length > 0 && text.length <= MAX_REPLY_LENGTH && APPROVAL_REPLY.test(text);
 }
-//# sourceMappingURL=approval-reply.js.map

@@ -58,11 +58,14 @@ test('ask drops warming copy when a lesson is already present', async (t) => {
   assert.doesNotMatch(result.answer, /guidance is warming/i);
 });
 
-test('orient uses the canonical runtime contract with the bound agent identity', async (t) => {
+test('orient uses GET /v1/agent/orient and falls back to the canonical runtime contract on 404/405 with the bound agent identity', async (t) => {
   const calls = [];
   const originalFetch = global.fetch;
   global.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
+    if (String(url).includes('/v1/agent/orient')) {
+      return new Response(JSON.stringify({ error: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }
     return new Response(JSON.stringify({
       data: {
         ok: true,
@@ -111,12 +114,14 @@ test('orient uses the canonical runtime contract with the bound agent identity',
     'jarvis'
   );
 
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, 'https://api.example.test/v1/agent/runtime');
-  assert.equal(calls[0].init.method, 'POST');
-  assert.equal(calls[0].init.headers['X-Marrow-Package'], '@getmarrow/mcp');
-  assert.equal(calls[0].init.headers['X-Marrow-Package-Version'], require('../package.json').version);
-  const payload = JSON.parse(calls[0].init.body);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /^https:\/\/api\.example\.test\/v1\/agent\/orient\?/);
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[1].url, 'https://api.example.test/v1/agent/runtime');
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(calls[1].init.headers['X-Marrow-Package'], '@getmarrow/mcp');
+  assert.equal(calls[1].init.headers['X-Marrow-Package-Version'], require('../package.json').version);
+  const payload = JSON.parse(calls[1].init.body);
   assert.equal(payload.type, 'security');
   assert.equal(payload.agent_id, 'jarvis');
   assert.equal(payload.session_id, 'jarvis-session');

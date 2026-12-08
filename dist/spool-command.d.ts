@@ -14,4 +14,3 @@ export type LifecycleSpoolCommandOutcome = {
  * safely authenticate, replay, or claim.
  */
 export declare function lifecycleSpoolCommandOutcome(status: LifecycleSpoolStatus, drain: boolean): LifecycleSpoolCommandOutcome;
-//# sourceMappingURL=spool-command.d.ts.map

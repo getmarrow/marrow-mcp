@@ -19,4 +19,3 @@ export declare function mountSources(value: string): string[];
  * `unsure`: neither reading could be completed (unreadable syntax, too large, out of steps) and none matched.
  */
 export declare function regexMatchesAny(pattern: string, candidates: readonly string[]): 'yes' | 'no' | 'unsure';
-//# sourceMappingURL=env-names.d.ts.map
