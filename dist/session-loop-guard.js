@@ -384,17 +384,26 @@ function readStateWindows(home) {
             (0, node_fs_1.closeSync)(fd);
     }
 }
+function mkdirIgnoreExist(dir) {
+    try {
+        (0, node_fs_1.mkdirSync)(dir, { mode: 0o700 });
+    }
+    catch (error) {
+        if (error.code !== 'EEXIST')
+            throw error;
+    }
+}
 function ensureDirectories(home = (0, node_os_1.homedir)()) {
     if (isWin32())
         return ensureDirectoriesWindows(home);
     const result = paths(home);
     if (!(0, node_fs_1.existsSync)(result.marrow))
-        (0, node_fs_1.mkdirSync)(result.marrow, { mode: 0o700 });
+        mkdirIgnoreExist(result.marrow);
     const marrowStat = (0, node_fs_1.lstatSync)(result.marrow);
     if (!marrowStat.isDirectory() || marrowStat.isSymbolicLink() || !owned(marrowStat) || (marrowStat.mode & 0o022) !== 0)
         unsafe();
     if (!(0, node_fs_1.existsSync)(result.directory))
-        (0, node_fs_1.mkdirSync)(result.directory, { mode: 0o700 });
+        mkdirIgnoreExist(result.directory);
     const directoryStat = (0, node_fs_1.lstatSync)(result.directory);
     if (!directoryStat.isDirectory() || !exactPrivate(directoryStat, 0o700))
         unsafe();

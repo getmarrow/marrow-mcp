@@ -405,13 +405,21 @@ function readStateWindows(home: string): { state: GuardState; target: string; di
   }
 }
 
+function mkdirIgnoreExist(dir: string): void {
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+}
+
 function ensureDirectories(home = homedir()): ReturnType<typeof paths> {
   if (isWin32()) return ensureDirectoriesWindows(home);
   const result = paths(home);
-  if (!existsSync(result.marrow)) mkdirSync(result.marrow, { mode: 0o700 });
+  if (!existsSync(result.marrow)) mkdirIgnoreExist(result.marrow);
   const marrowStat = lstatSync(result.marrow);
   if (!marrowStat.isDirectory() || marrowStat.isSymbolicLink() || !owned(marrowStat) || (marrowStat.mode & 0o022) !== 0) unsafe();
-  if (!existsSync(result.directory)) mkdirSync(result.directory, { mode: 0o700 });
+  if (!existsSync(result.directory)) mkdirIgnoreExist(result.directory);
   const directoryStat = lstatSync(result.directory);
   if (!directoryStat.isDirectory() || !exactPrivate(directoryStat, 0o700)) unsafe();
   return result;
