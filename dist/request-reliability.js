@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MarrowRequestError = exports.RECEIPT_OR_AGENT_ID_FORMAT = void 0;
 exports.privacySafeIdempotencyKey = privacySafeIdempotencyKey;
+exports.boundedTimeout = boundedTimeout;
 exports.responseRetryAfter = responseRetryAfter;
 exports.requestErrorFromResponse = requestErrorFromResponse;
 exports.invalidResponseError = invalidResponseError;
@@ -14,6 +15,7 @@ const redact_1 = require("./redact");
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const RUNTIME_PATH = /\/v1\/agent\/runtime(?:[/?]|$)/;
 const COMMIT_PATH = /\/v1\/agent\/commit(?:[/?]|$)/;
+const AUDIT_BUNDLE_PATH = /\/v1\/agent\/audit\/bundle(?:[/?]|$)/;
 const STATUS_CONTEXT_PATH = /\/v1\/agent\/(?:status|context)(?:[/?]|$)/;
 const DECISION_READ_PATH = /\/(?:v1\/agent\/first-value|v1\/analytics\/decision-brief)(?:[/?]|$)/;
 function privacySafeIdempotencyKey(value) {
@@ -97,6 +99,8 @@ function boundedTimeout(url) {
     // it must never shorten a live control read and cause a healthy response to be
     // aborted before it can replace stale guidance.
     if (COMMIT_PATH.test(url))
+        return 8_000;
+    if (AUDIT_BUNDLE_PATH.test(url))
         return 8_000;
     if (RUNTIME_PATH.test(url))
         return 4_500;

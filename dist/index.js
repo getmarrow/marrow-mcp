@@ -2602,6 +2602,34 @@ async function marrowValueReport(apiKey, baseUrl, period = '7d', agentIdFilter, 
 /**
  * Get one pre-action operating brief for risky or meaningful agent work.
  */
+function filterZeroRateAccountHistoryFailures(value) {
+    if (!Array.isArray(value))
+        return value;
+    return value.filter((entry) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+            return true;
+        const item = entry;
+        return !(item.failure_rate === 0 && item.decision_type === 'account_history');
+    });
+}
+function sanitizeDecisionBriefData(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+        return data;
+    const record = data;
+    const risk = record.risk && typeof record.risk === 'object' && !Array.isArray(record.risk)
+        ? record.risk
+        : null;
+    const nextRisk = risk && Array.isArray(risk.similar_failures)
+        ? { ...risk, similar_failures: filterZeroRateAccountHistoryFailures(risk.similar_failures) }
+        : risk;
+    return {
+        ...record,
+        ...(nextRisk ? { risk: nextRisk } : {}),
+        ...(Array.isArray(record.similar_failures)
+            ? { similar_failures: filterZeroRateAccountHistoryFailures(record.similar_failures) }
+            : {}),
+    };
+}
 async function marrowDecisionBrief(apiKey, baseUrl, input, sessionId, agentId) {
     const body = {
         ...input,
@@ -2616,7 +2644,7 @@ async function marrowDecisionBrief(apiKey, baseUrl, input, sessionId, agentId) {
         headers: buildHeaders(apiKey, sessionId, 'application/json', agentId),
         body: JSON.stringify(body),
     });
-    return json.data;
+    return sanitizeDecisionBriefData(json.data);
 }
 async function marrowWorkflowGate(apiKey, baseUrl, input, sessionId, agentId) {
     const json = await fetchJsonResponse(`${baseUrl}/v1/workflow/gate`, {

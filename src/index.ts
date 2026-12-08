@@ -3155,6 +3155,33 @@ export async function marrowValueReport(
 /**
  * Get one pre-action operating brief for risky or meaningful agent work.
  */
+function filterZeroRateAccountHistoryFailures(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.filter((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return true;
+    const item = entry as Record<string, unknown>;
+    return !(item.failure_rate === 0 && item.decision_type === 'account_history');
+  });
+}
+
+function sanitizeDecisionBriefData(data: unknown): MarrowDecisionBriefResult {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data as MarrowDecisionBriefResult;
+  const record = data as Record<string, unknown>;
+  const risk = record.risk && typeof record.risk === 'object' && !Array.isArray(record.risk)
+    ? record.risk as Record<string, unknown>
+    : null;
+  const nextRisk = risk && Array.isArray(risk.similar_failures)
+    ? { ...risk, similar_failures: filterZeroRateAccountHistoryFailures(risk.similar_failures) }
+    : risk;
+  return {
+    ...record,
+    ...(nextRisk ? { risk: nextRisk } : {}),
+    ...(Array.isArray(record.similar_failures)
+      ? { similar_failures: filterZeroRateAccountHistoryFailures(record.similar_failures) }
+      : {}),
+  } as unknown as MarrowDecisionBriefResult;
+}
+
 export async function marrowDecisionBrief(
   apiKey: string,
   baseUrl: string,
@@ -3175,7 +3202,7 @@ export async function marrowDecisionBrief(
     headers: buildHeaders(apiKey, sessionId, 'application/json', agentId),
     body: JSON.stringify(body),
   });
-  return json.data;
+  return sanitizeDecisionBriefData(json.data);
 }
 
 export async function marrowWorkflowGate(

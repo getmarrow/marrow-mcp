@@ -236,7 +236,7 @@ function normalizeOutcomeObservationOnlyRuntime(runtime) {
         || !exactNextAction) {
         return null;
     }
-    return {
+    return normalizeRiskBriefField({
         ...runtime,
         ...(decisionId ? { decision_id: decisionId } : {}),
         runtime_authorization: {
@@ -253,10 +253,17 @@ function normalizeOutcomeObservationOnlyRuntime(runtime) {
         guidance_obtained: true,
         authorization_state: 'unverified',
         hard_gate_obtained: false,
-    };
+    });
 }
 function isOutcomeObservationOnlyRuntime(runtime) {
     return Boolean(runtime && normalizeOutcomeObservationOnlyRuntime(runtime));
+}
+function normalizeRiskBriefField(value) {
+    if (!Object.hasOwn(value, 'oh_shit_brief'))
+        return value;
+    const { oh_shit_brief: legacyBrief, ...rest } = value;
+    const riskBrief = rest.risk_brief ?? legacyBrief;
+    return (riskBrief !== undefined ? { ...rest, risk_brief: riskBrief } : rest);
 }
 function withAuthorizationTruth(runtime) {
     const rawDecisionId = safeRuntimeIdentifier(runtime.decision_id);
@@ -296,14 +303,14 @@ function withAuthorizationTruth(runtime) {
         || planCapability?.production_enforcement_entitled === false
         || planCapability?.mode === 'advisory'
         || planCapability?.mode === 'pilot';
-    return {
+    return normalizeRiskBriefField({
         ...normalizedRuntime,
         ...(planCapability ? { plan_capability: planCapability } : {}),
         fresh_runtime_response: true,
         guidance_obtained: true,
         authorization_state: hardGate ? 'hard_gate' : advisory ? 'advisory_only' : 'unverified',
         hard_gate_obtained: hardGate,
-    };
+    });
 }
 function isValidRuntimeResult(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))

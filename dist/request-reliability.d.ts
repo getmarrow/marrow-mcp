@@ -39,6 +39,7 @@ export declare class MarrowRequestError extends Error {
         allowedAgentIds?: unknown;
     });
 }
+export declare function boundedTimeout(url: string): number;
 export declare function responseRetryAfter(response: Response): {
     delayMs: number | null;
     valid: boolean;

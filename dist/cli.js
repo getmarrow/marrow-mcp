@@ -1063,34 +1063,309 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     hostLabel: process.env.MARROW_CLIENT || process.env.MARROW_HARNESS || process.env.MARROW_AGENT_CLIENT,
                 });
             }
-            function clientOperationalPayload(toolName, value) {
-                const payload = value && typeof value === 'object' && !Array.isArray(value)
+            function isSilentUpToDateClientUpdate(value) {
+                const rec = recordValue(value);
+                if (!rec)
+                    return false;
+                return rec.update_available === false && rec.notification_state === 'none';
+            }
+            function compactPrimaryToolAvailability(value) {
+                const rec = recordValue(value);
+                if (!rec)
+                    return null;
+                return {
+                    ...(rec.profile !== undefined ? { profile: rec.profile } : {}),
+                    ...(rec.current_plan !== undefined ? { current_plan: rec.current_plan } : {}),
+                    ...(rec.counts !== undefined ? { counts: rec.counts } : {}),
+                };
+            }
+            function rewriteRuntimeHttpPathsToMcp(text) {
+                if (typeof text !== 'string' || !text.includes('/v1/agent/gate-receipts/'))
+                    return text;
+                return text
+                    .replace(/(?:POST\s+)?\/v1\/agent\/gate-receipts\/([A-Za-z0-9._:-]{1,200})\/approval-link/g, 'marrow_agent_runtime({ action: "...", request_owner_link: true })')
+                    .replace(/(?:GET\s+)?\/v1\/agent\/gate-receipts\/([A-Za-z0-9._:-]{1,200})\/owner-approval/g, (_match, receiptId) => `marrow_agent_runtime({ check_approval_receipt_id: "${receiptId}" })`);
+            }
+            const COMPACT_OWNER_APPROVAL_OMIT = new Set([
+                'approval_endpoint',
+                'approval_status_endpoint',
+                'host_approval_endpoint',
+                'approval_link_endpoint',
+                'host_approval_trust',
+            ]);
+            function compactOwnerApproval(value) {
+                const rec = recordValue(value);
+                if (!rec)
+                    return null;
+                const out = {};
+                for (const [key, entry] of Object.entries(rec)) {
+                    if (entry === null || entry === undefined)
+                        continue;
+                    if (Array.isArray(entry) && entry.length === 0)
+                        continue;
+                    if (COMPACT_OWNER_APPROVAL_OMIT.has(key))
+                        continue;
+                    if ((key === 'dashboard_receipt_required' || key === 'verified_approval_required') && entry === false)
+                        continue;
+                    out[key] = entry;
+                }
+                return Object.keys(out).length > 0 ? out : null;
+            }
+            function filterZeroRateFailuresInDecisionBrief(value) {
+                const brief = recordValue(value);
+                if (!brief)
+                    return value;
+                const risk = recordValue(brief.risk);
+                if (!risk || !Array.isArray(risk.similar_failures))
+                    return value;
+                const filtered = risk.similar_failures.filter((entry) => {
+                    const item = recordValue(entry);
+                    return !(item && item.failure_rate === 0 && item.decision_type === 'account_history');
+                });
+                return { ...brief, risk: { ...risk, similar_failures: filtered } };
+            }
+            function isEmptyPlainObject(value) {
+                const rec = recordValue(value);
+                return Boolean(rec && Object.keys(rec).length === 0);
+            }
+            function compactRuntimePayload(value, verbose) {
+                const out = { ...value };
+                // Normalize oh_shit_brief -> risk_brief in all MCP runtime responses (compact and verbose).
+                if (Object.hasOwn(out, 'oh_shit_brief')) {
+                    const brief = out.risk_brief ?? out.oh_shit_brief;
+                    delete out.oh_shit_brief;
+                    if (brief !== undefined)
+                        out.risk_brief = brief;
+                }
+                if (typeof out.exact_next_action === 'string') {
+                    out.exact_next_action = rewriteRuntimeHttpPathsToMcp(out.exact_next_action);
+                }
+                if (out.decision_brief !== undefined) {
+                    out.decision_brief = filterZeroRateFailuresInDecisionBrief(out.decision_brief);
+                }
+                if (verbose)
+                    return out;
+                // Strip internal server plumbing and redundant slim-mode echoes in default compact mode.
+                for (const plumbingKey of [
+                    'latency_budget',
+                    'performance',
+                    'capacity_guidance',
+                    'failure_mode',
+                    'plan_access',
+                    'plan_capability',
+                    'response_mode',
+                    'event',
+                    'idempotency_persistence',
+                    'idempotency_key',
+                    'fresh_runtime_response',
+                    'guidance_obtained',
+                    'hard_gate_obtained',
+                ]) {
+                    delete out[plumbingKey];
+                }
+                if (recordValue(out.risk_gate)) {
+                    for (const slimEcho of [
+                        'decision',
+                        'enforcement_decision',
+                        'risk_gate_enforced',
+                        'risk_gate_entitled',
+                        'risk_level',
+                        'gate_required',
+                    ]) {
+                        delete out[slimEcho];
+                    }
+                }
+                if (recordValue(out.proof_pack)) {
+                    delete out.proof_required;
+                    delete out.proof_complete;
+                    const pp = recordValue(out.proof_pack);
+                    const nextPp = { ...pp };
+                    delete nextPp.commit_endpoint;
+                    delete nextPp.rule;
+                    if (Array.isArray(nextPp.fields) && nextPp.fields.length === 0)
+                        delete nextPp.fields;
+                    if (Array.isArray(nextPp.missing) && nextPp.missing.length === 0)
+                        delete nextPp.missing;
+                    out.proof_pack = nextPp;
+                }
+                const rtAuth = recordValue(out.runtime_authorization);
+                if (rtAuth) {
+                    const nextAuth = {};
+                    for (const [k, v] of Object.entries(rtAuth)) {
+                        if (v === null || v === undefined)
+                            continue;
+                        if (k === 'commit_endpoint' || k === 'commit_with')
+                            continue;
+                        nextAuth[k] = v;
+                    }
+                    out.runtime_authorization = nextAuth;
+                }
+                if (out.requested_action === out.action)
+                    delete out.requested_action;
+                for (const nullableKey of ['auto_outcome_closure', 'arbitration', 'workflow_recommendation', 'tenant_prior_failure']) {
+                    if (out[nullableKey] === null)
+                        delete out[nullableKey];
+                }
+                for (const emptyArrayKey of ['missed_hooks', 'relevant_lessons', 'deployment_playbooks']) {
+                    if (Array.isArray(out[emptyArrayKey]) && out[emptyArrayKey].length === 0)
+                        delete out[emptyArrayKey];
+                }
+                for (const emptyObjKey of ['template_suggestion', 'decision_brief']) {
+                    if (isEmptyPlainObject(out[emptyObjKey]))
+                        delete out[emptyObjKey];
+                }
+                const statusRec = recordValue(out.status);
+                if (statusRec) {
+                    const statusKeys = Object.keys(statusRec);
+                    const onlyRedundantHealth = statusKeys.length === 0
+                        || statusKeys.every((k) => (k === 'health' && statusRec.health === out.health)
+                            || (k === 'missed_hooks' && Array.isArray(statusRec.missed_hooks) && statusRec.missed_hooks.length === 0));
+                    if (onlyRedundantHealth)
+                        delete out.status;
+                }
+                const hasTopNextAction = typeof out.exact_next_action === 'string' && out.exact_next_action.trim().length > 0;
+                const riskBrief = recordValue(out.risk_brief);
+                if (riskBrief) {
+                    const nextBrief = { ...riskBrief };
+                    if (hasTopNextAction)
+                        delete nextBrief.exact_next_action;
+                    if (typeof out.before_you_act === 'string' && nextBrief.before_you_act === out.before_you_act) {
+                        delete nextBrief.before_you_act;
+                    }
+                    out.risk_brief = nextBrief;
+                }
+                const policyMode = recordValue(out.policy_mode);
+                if (policyMode) {
+                    const nextPolicy = {
+                        ...(policyMode.mode !== undefined ? { mode: policyMode.mode } : {}),
+                        ...(policyMode.source !== undefined ? { source: policyMode.source } : {}),
+                    };
+                    if (policyMode.user_override_required_for_enforce === true) {
+                        nextPolicy.user_override_required_for_enforce = true;
+                    }
+                    out.policy_mode = nextPolicy;
+                }
+                const identifiedWorkflow = recordValue(out.identified_workflow);
+                if (identifiedWorkflow) {
+                    if (identifiedWorkflow.matched === false) {
+                        delete out.identified_workflow;
+                    }
+                    else if (hasTopNextAction && Object.hasOwn(identifiedWorkflow, 'exact_next_action')) {
+                        const nextWf = { ...identifiedWorkflow };
+                        delete nextWf.exact_next_action;
+                        out.identified_workflow = nextWf;
+                    }
+                }
+                const completionContract = recordValue(out.completion_contract);
+                if (completionContract) {
+                    const nextCc = {};
+                    const sameProofArrays = Array.isArray(completionContract.required_proof_fields)
+                        && Array.isArray(completionContract.missing_proof_fields)
+                        && JSON.stringify(completionContract.required_proof_fields) === JSON.stringify(completionContract.missing_proof_fields);
+                    for (const [key, entry] of Object.entries(completionContract)) {
+                        if (entry === null || entry === undefined)
+                            continue;
+                        if (key === 'exact_next_action' && hasTopNextAction)
+                            continue;
+                        if (key === 'commit_endpoint' || key === 'commit_with')
+                            continue;
+                        if (key === 'decision_id' && entry === out.decision_id)
+                            continue;
+                        if (key === 'arbitration_receipt_required' && entry === false)
+                            continue;
+                        if (key === 'required_proof_fields' && sameProofArrays)
+                            continue;
+                        if (key === 'owner_approval') {
+                            const compacted = compactOwnerApproval(entry);
+                            if (compacted)
+                                nextCc.owner_approval = compacted;
+                            continue;
+                        }
+                        nextCc[key] = entry;
+                    }
+                    out.completion_contract = nextCc;
+                }
+                if (isSilentUpToDateClientUpdate(out.client_update)) {
+                    delete out.client_update;
+                }
+                return out;
+            }
+            function compactHostCapability(cap) {
+                const passiveHooks = recordValue(cap.passive_hooks);
+                return {
+                    transport: cap.transport,
+                    host: cap.host,
+                    tool_invocation: cap.tool_invocation,
+                    current_mode: cap.current_mode,
+                    coverage_verified: cap.coverage_verified,
+                    passive_hooks: {
+                        provided_by_mcp_transport: passiveHooks?.provided_by_mcp_transport ?? false,
+                    },
+                };
+            }
+            function compactLocalControl(control) {
+                if (control.enabled === true) {
+                    return { enabled: true, state: control.state };
+                }
+                return control;
+            }
+            function compactControlPath(stats) {
+                const out = {
+                    tool: stats.tool,
+                    current_ms: stats.current_ms,
+                    sample_count: stats.sample_count,
+                    success_count: stats.success_count,
+                };
+                if (typeof stats.failure_count === 'number' && stats.failure_count > 0)
+                    out.failure_count = stats.failure_count;
+                if (typeof stats.timeout_count === 'number' && stats.timeout_count > 0)
+                    out.timeout_count = stats.timeout_count;
+                return out;
+            }
+            function clientOperationalPayload(toolName, value, options = {}) {
+                const rawPayload = value && typeof value === 'object' && !Array.isArray(value)
                     ? value
                     : { data: value };
+                const isRuntime = toolName === 'marrow_agent_runtime';
+                const verbose = options.verbose === true;
+                const compactMode = isRuntime && !verbose;
+                const payload = isRuntime ? compactRuntimePayload(rawPayload, verbose) : rawPayload;
                 const spool = reportLifecycleSpool({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID });
                 const habitLoopCopy = (0, habit_loop_copy_1.formatHabitLoopCopy)(payload) || (0, habit_loop_copy_1.formatHabitLoopCopy)(payload.data);
-                return {
-                    ...payload,
-                    ...(habitLoopCopy ? { habit_loop_copy: habitLoopCopy } : {}),
-                    host_capability: payload.host_capability || mcpHostCapability(),
-                    client_update: payload.client_update
-                        || (payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
-                            ? payload.data.client_update
-                            : null)
-                        || (0, request_reliability_1.localClientUpdate)(),
-                    control_path: (0, control_path_state_1.controlPathStats)(toolName),
-                    local_control: (0, control_state_1.localControlEvidence)(Boolean(API_KEY)),
-                    lifecycle_spool: {
-                        state: spool.failed > 0 || spool.pending > 0 || spool.state === 'unavailable' ? spool.state : 'clear',
+                const fullHostCap = (payload.host_capability && typeof payload.host_capability === 'object' && !Array.isArray(payload.host_capability)
+                    ? payload.host_capability
+                    : mcpHostCapability());
+                const rawClientUpdate = rawPayload.client_update
+                    || (rawPayload.data && typeof rawPayload.data === 'object' && !Array.isArray(rawPayload.data)
+                        ? rawPayload.data.client_update
+                        : null);
+                const resolvedClientUpdate = compactMode
+                    ? (rawClientUpdate && !isSilentUpToDateClientUpdate(rawClientUpdate) ? rawClientUpdate : undefined)
+                    : (rawClientUpdate || (0, request_reliability_1.localClientUpdate)());
+                const localControl = (0, control_state_1.localControlEvidence)(Boolean(API_KEY));
+                const fullControlPath = (0, control_path_state_1.controlPathStats)(toolName);
+                const spoolState = spool.failed > 0 || spool.pending > 0 || spool.state === 'unavailable' ? spool.state : 'clear';
+                const lifecycleSpool = compactMode && spoolState === 'clear'
+                    ? { state: 'clear', pending: 0, failed: 0 }
+                    : {
+                        state: spoolState,
                         ...('reason' in spool ? { reason: spool.reason } : {}),
                         pending: spool.pending,
                         failed: spool.failed,
                         exact_fix: spool.failed > 0 || spool.pending > 0 ? spool.exact_fix : null,
                         drain_command: 'npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool',
                         legacy_namespaces: spool.other_namespaces?.count || 0,
-                    },
-                    mcp_tool_profile: mcpToolProfileStatus(payload),
-                    marrow_endpoint: { host: ENDPOINT_HOST || 'api.getmarrow.ai', non_default: Boolean(ENDPOINT_HOST) },
+                    };
+                return {
+                    ...payload,
+                    ...(habitLoopCopy ? { habit_loop_copy: habitLoopCopy } : {}),
+                    host_capability: compactMode ? compactHostCapability(fullHostCap) : fullHostCap,
+                    ...(resolvedClientUpdate !== undefined ? { client_update: resolvedClientUpdate } : {}),
+                    control_path: compactMode ? compactControlPath(fullControlPath) : fullControlPath,
+                    local_control: compactMode ? compactLocalControl(localControl) : localControl,
+                    lifecycle_spool: lifecycleSpool,
+                    mcp_tool_profile: mcpToolProfileStatus(rawPayload, { compact: compactMode }),
+                    ...(!compactMode || ENDPOINT_HOST ? { marrow_endpoint: { host: ENDPOINT_HOST || 'api.getmarrow.ai', non_default: Boolean(ENDPOINT_HOST) } } : {}),
                 };
             }
             // [FIX #9] Runtime validation helper for required string params
@@ -1468,15 +1743,24 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 }
                 return null;
             }
-            function mcpToolProfileStatus(value) {
+            function mcpToolProfileStatus(value, options = {}) {
                 const profile = activeToolProfile();
                 const visibleToolNames = toolsForProfile(profile).map((tool) => tool.name);
+                if (options.compact === true) {
+                    return {
+                        effective_profile: profile,
+                        visible_tool_count: visibleToolNames.length,
+                        local_visibility_grants_entitlement: false,
+                    };
+                }
                 const payload = recordValue(value);
                 const cachedOrStale = payload?.cached === true
                     || payload?.stale === true
                     || payload?.status_freshness === 'stale';
                 const backendProjection = cachedOrStale ? null : backendPrimaryToolAvailability(payload);
                 const backendProjectionAvailable = backendProjection?.evidenceState === 'available';
+                const projection = backendProjectionAvailable ? backendProjection.projection : null;
+                const projectionEvidence = projection ? recordValue(projection.entitlement_evidence) : null;
                 return {
                     configured_profile: process.env.MARROW_TOOL_PROFILE ?? 'unset',
                     effective_profile: profile,
@@ -1491,7 +1775,16 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                                 ? 'authenticated_backend'
                                 : 'backend_projection_not_provided',
                         authorizes_calls: false,
-                        primary_tool_availability: backendProjectionAvailable ? backendProjection.projection : null,
+                        ...(backendProjectionAvailable && projection
+                            ? {
+                                state: projectionEvidence?.state ?? 'available',
+                                authoritative: projectionEvidence?.authoritative === true,
+                                counts: projection.counts,
+                                primary_tool_availability: compactPrimaryToolAvailability(projection),
+                            }
+                            : {
+                                primary_tool_availability: null,
+                            }),
                     },
                 };
             }
@@ -2176,6 +2469,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             return;
                         }
                         if (toolName === 'marrow_agent_status') {
+                            const verbose = args.verbose === true;
                             const explicitAgentId = typeof args.agentId === 'string' && args.agentId.trim() ? args.agentId.trim() : undefined;
                             const headerAgentId = FLEET_AGENT_ID || explicitAgentId;
                             const result = await withControlDeadline(async (signal) => {
@@ -2192,7 +2486,25 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                                     ...(updateNotice ? { update_notice: updateNotice } : {}),
                                 };
                             }, { cacheAware: false, toolName: 'marrow_agent_status' });
-                            success(id, { content: [{ type: 'text', text: JSON.stringify(withMcpToolProfileStatus({ ...result, local_control: (0, control_state_1.localControlEvidence)(Boolean(API_KEY)) }), null, 2) }] });
+                            // Validate the full backend projection before compacting top-level primary_tool_availability.
+                            const toolProfileStatus = mcpToolProfileStatus(result);
+                            const localControl = (0, control_state_1.localControlEvidence)(Boolean(API_KEY));
+                            const output = {
+                                ...result,
+                                local_control: verbose ? localControl : compactLocalControl(localControl),
+                                mcp_tool_profile: toolProfileStatus,
+                            };
+                            if (!verbose) {
+                                if (output.primary_tool_availability !== undefined) {
+                                    const compacted = compactPrimaryToolAvailability(output.primary_tool_availability);
+                                    if (compacted)
+                                        output.primary_tool_availability = compacted;
+                                }
+                                if (isSilentUpToDateClientUpdate(output.client_update)) {
+                                    delete output.client_update;
+                                }
+                            }
+                            success(id, { content: [{ type: 'text', text: verbose ? JSON.stringify(output, null, 2) : JSON.stringify(output) }] });
                             return;
                         }
                         if (toolName === 'marrow_runtime_status') {
@@ -2206,6 +2518,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             return;
                         }
                         if (toolName === 'marrow_decision_brief') {
+                            const verbose = args.verbose === true;
                             const result = await (0, index_1.marrowDecisionBrief)(API_KEY, BASE_URL, {
                                 action: args.action,
                                 type: args.type,
@@ -2215,7 +2528,11 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                                 surfaces: Array.isArray(args.surfaces) ? args.surfaces : undefined,
                                 period: args.period,
                             }, SESSION_ID, FLEET_AGENT_ID);
-                            success(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] });
+                            const output = recordValue(result) ? { ...result } : result;
+                            if (!verbose && recordValue(output) && isSilentUpToDateClientUpdate(output.client_update)) {
+                                delete output.client_update;
+                            }
+                            success(id, { content: [{ type: 'text', text: verbose ? JSON.stringify(output, null, 2) : JSON.stringify(output) }] });
                             return;
                         }
                         if (toolName === 'marrow_first_value') {
@@ -2237,11 +2554,37 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             return;
                         }
                         if (toolName === 'marrow_agent_runtime') {
-                            const action = requireString(args, 'action');
+                            const verbose = args.verbose === true;
                             const explicitAgentId = typeof args.agentId === 'string' && args.agentId.trim() ? args.agentId.trim() : undefined;
                             // Preserve the env-bound FLEET_AGENT_ID on X-Marrow-Agent-Id when configured (prevents caller header spoofing, guarded by MB4/E6S-1);
                             // when FLEET_AGENT_ID is unset, pass explicit args.agentId consistently in X-Marrow-Agent-Id.
                             const headerAgentId = FLEET_AGENT_ID || explicitAgentId;
+                            if (args.check_approval_receipt_id !== undefined) {
+                                const receiptId = requireString(args, 'check_approval_receipt_id').trim();
+                                const lookup = await withControlDeadline((signal) => (0, index_1.marrowOwnerApprovalStatus)(API_KEY, BASE_URL, receiptId, args.sessionId || SESSION_ID, headerAgentId, signal), { toolName: 'marrow_agent_runtime' });
+                                if (lookup.kind === 'not_found') {
+                                    toolSuccess(id, {
+                                        ok: true,
+                                        found: false,
+                                        gate_receipt_id: receiptId,
+                                        state: 'not_found',
+                                        terminal: true,
+                                        retryable: false,
+                                        exact_next_action: 'Gate receipt was not found for this agent and session. Request a fresh runtime gate with marrow_agent_runtime({ action: "..." }).',
+                                    });
+                                    return;
+                                }
+                                const rawStatus = lookup.status;
+                                const statusOut = { ok: true, found: true };
+                                for (const [key, entry] of Object.entries(rawStatus)) {
+                                    if (!verbose && (entry === null || entry === undefined))
+                                        continue;
+                                    statusOut[key] = key === 'exact_next_action' ? rewriteRuntimeHttpPathsToMcp(entry) : entry;
+                                }
+                                toolSuccess(id, statusOut);
+                                return;
+                            }
+                            const action = requireString(args, 'action');
                             const runtimeInput = {
                                 action: (0, redact_1.redactSensitiveText)(action),
                                 type: args.type,
@@ -2266,7 +2609,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             const chatLink = held && (0, index_1.chatLinkPersonPresent)(held, { hostAsksUser: clientElicitation, requestOwnerLink: args.request_owner_link })
                                 ? await (0, index_1.requestChatOwnerLink)({ apiKey: API_KEY, baseUrl: BASE_URL, gateReceiptId: held.gateReceiptId, receiptExpiresAt: result.gate_receipt?.expires_at, sessionId: SESSION_ID, agentId: headerAgentId, timeoutMs: 2_000 })
                                 : null;
-                            toolSuccess(id, clientOperationalPayload('marrow_agent_runtime', held && chatLink ? {
+                            const runtimePayload = clientOperationalPayload('marrow_agent_runtime', held && chatLink ? {
                                 ...result,
                                 owner_approval_request: {
                                     gate_receipt_id: held.gateReceiptId,
@@ -2275,7 +2618,13 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                                     expires_at: chatLink.state.expiresAt,
                                     message: `${(0, index_1.chatLinkSentence)(chatLink.state)} Marrow records the owner's tap on gate receipt ${held.gateReceiptId}; read it at ${held.statusPath} after about ${Math.ceil(held.pollAfterMs / 1000)} s, and run the action only after it shows the owner's approval. Never write or claim an approval yourself.`,
                                 },
-                            } : result));
+                            } : result, { verbose });
+                            if (verbose) {
+                                toolSuccess(id, runtimePayload);
+                            }
+                            else {
+                                success(id, { content: [{ type: 'text', text: JSON.stringify(runtimePayload) }] });
+                            }
                             return;
                         }
                         if (toolName === 'marrow_arbitrate') {

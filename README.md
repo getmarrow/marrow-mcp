@@ -211,9 +211,17 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.120
+## What's New in v3.9.121
 
-Reliability, backend parity, Antigravity CLI hook support, and smaller npm tarball.
+MCP zero-friction workflows and `-84%` to `-90%` default response token reduction while keeping all 58/17/7 tool contracts and security boundaries intact.
+
+- **Compact `marrow_agent_status` (`-90.5%` tokens):** eliminates duplicated 17-tool entitlement arrays inside `mcp_tool_profile.backend_entitlement_projection`, compacts top-level `primary_tool_availability` to `{ profile, current_plan, counts }` by default, omits silent up-to-date `client_update` blocks (`update_available: false, notification_state: 'none'`), and adds `verbose: true` opt-in for full per-tool entitlements.
+- **Compact `marrow_agent_runtime` (`-83.8%` tokens):** normalizes `oh_shit_brief` to `risk_brief`, strips internal server plumbing (`latency_budget`, `performance` histograms, `capacity_guidance`, `failure_mode`, `plan_access`) and redundant nested `exact_next_action` copies by default, compacts `completion_contract.owner_approval` to non-null actionable fields, rewrites raw HTTP gate-receipt approval paths to actionable MCP tool calls, and adds `verbose: true` opt-in.
+- **Direct-MCP hold status polling:** adds optional `check_approval_receipt_id` to `marrow_agent_runtime` (without adding new tool names — 58 total / 17 primary / 7 core unchanged) to poll `GET /v1/agent/gate-receipts/:id/owner-approval` directly over MCP.
+- **Reliability & catalog hygiene:** raises `/v1/agent/audit/bundle` transport timeout to `8_000 ms` (matching `/v1/agent/commit`), defensively filters zero-rate `account_history` entries from `marrow_decision_brief` `similar_failures`, and trims verbose primary tool descriptions (`-3,988 B` / `~997` tokens saved per turn).
+- Version 3.9.121 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned exactly to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.120 and still apply.
 
 - **Key management & timeouts:** `marrow-mcp keys` now respects `MARROW_BASE_URL` across all six subcommands and redacts stderr errors; blank `MARROW_REQUEST_TIMEOUT_MS=""` falls back to default timeouts instead of 150 ms.
 - **Lock safety & long workflows:** concurrent stale-lock cleanup retries on `ENOENT` with an 80×5 ms (400 ms) wait budget and inode-verified unlink in `finally`; long-workflow receipt bindings and hold TTLs support 120-minute workflows (with outbox preservation up to 240 minutes).

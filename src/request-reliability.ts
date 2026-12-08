@@ -4,6 +4,7 @@ import { redactSensitiveText } from './redact';
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const RUNTIME_PATH = /\/v1\/agent\/runtime(?:[/?]|$)/;
 const COMMIT_PATH = /\/v1\/agent\/commit(?:[/?]|$)/;
+const AUDIT_BUNDLE_PATH = /\/v1\/agent\/audit\/bundle(?:[/?]|$)/;
 const STATUS_CONTEXT_PATH = /\/v1\/agent\/(?:status|context)(?:[/?]|$)/;
 const DECISION_READ_PATH = /\/(?:v1\/agent\/first-value|v1\/analytics\/decision-brief)(?:[/?]|$)/;
 
@@ -118,7 +119,7 @@ export class MarrowRequestError extends Error {
   }
 }
 
-function boundedTimeout(url: string): number {
+export function boundedTimeout(url: string): number {
   const raw = process.env.MARROW_REQUEST_TIMEOUT_MS;
   const configured = raw !== undefined && raw.trim() !== '' ? Number(raw) : NaN;
   if (Number.isFinite(configured)) return Math.min(10_000, Math.max(150, Math.floor(configured)));
@@ -126,6 +127,7 @@ function boundedTimeout(url: string): number {
   // it must never shorten a live control read and cause a healthy response to be
   // aborted before it can replace stale guidance.
   if (COMMIT_PATH.test(url)) return 8_000;
+  if (AUDIT_BUNDLE_PATH.test(url)) return 8_000;
   if (RUNTIME_PATH.test(url)) return 4_500;
   if (STATUS_CONTEXT_PATH.test(url)) return 4_000;
   if (DECISION_READ_PATH.test(url)) return 4_000;

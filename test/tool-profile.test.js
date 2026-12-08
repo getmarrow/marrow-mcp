@@ -264,8 +264,20 @@ test('primary agent status reports effective visibility and a fresh backend enti
   assert.deepEqual(new Set(payload.mcp_tool_profile.visible_tool_names), new Set(PRIMARY_TOOLS));
   assert.equal(payload.mcp_tool_profile.local_visibility_grants_entitlement, false);
   assert.equal(payload.mcp_tool_profile.backend_entitlement_projection.evidence_state, 'available');
+  assert.equal(payload.mcp_tool_profile.backend_entitlement_projection.state, 'available');
+  assert.equal(payload.mcp_tool_profile.backend_entitlement_projection.authoritative, true);
   assert.equal(payload.mcp_tool_profile.backend_entitlement_projection.authorizes_calls, false);
-  assert.deepEqual(payload.mcp_tool_profile.backend_entitlement_projection.primary_tool_availability, availability);
+  assert.deepEqual(payload.mcp_tool_profile.backend_entitlement_projection.counts, availability.counts);
+  assert.deepEqual(payload.mcp_tool_profile.backend_entitlement_projection.primary_tool_availability, {
+    profile: availability.profile,
+    current_plan: availability.current_plan,
+    counts: availability.counts,
+  });
+  assert.deepEqual(payload.primary_tool_availability, {
+    profile: availability.profile,
+    current_plan: availability.current_plan,
+    counts: availability.counts,
+  });
 });
 
 test('status labels missing backend entitlement evidence unavailable and non-authorizing', () => {

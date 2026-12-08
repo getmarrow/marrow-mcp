@@ -349,9 +349,6 @@ export declare function marrowAgentContext(apiKey: string, baseUrl: string, sess
  * Get owner-ready proof of Marrow value for an agent or fleet.
  */
 export declare function marrowValueReport(apiKey: string, baseUrl: string, period?: string, agentIdFilter?: string, sessionId?: string, agentId?: string): Promise<MarrowValueReportResult>;
-/**
- * Get one pre-action operating brief for risky or meaningful agent work.
- */
 export declare function marrowDecisionBrief(apiKey: string, baseUrl: string, input: MarrowDecisionBriefRequest, sessionId?: string, agentId?: string): Promise<MarrowDecisionBriefResult>;
 export declare function marrowWorkflowGate(apiKey: string, baseUrl: string, input: MarrowWorkflowGateRequest, sessionId?: string, agentId?: string): Promise<MarrowWorkflowGateResult>;
 export declare function marrowAgentRuntime(apiKey: string, baseUrl: string, input: MarrowAgentRuntimeRequest, sessionId?: string, agentId?: string, signal?: AbortSignal, idempotencyKeyOverride?: string): Promise<MarrowAgentRuntimeResult>;

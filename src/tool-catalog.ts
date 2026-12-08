@@ -36,34 +36,32 @@ export const TOOLS = [
   {
     name: 'marrow_think',
     description:
-      'Record intent and retrieve authorized governance intelligence before acting. ' +
-      'Returns a decision_id for outcome closure plus relevant patterns, prior outcomes, and recommendedNext. ' +
-      'Pass previous_outcome to auto-commit the last decision and open a new one. ' +
-      'Response MAY include: onboarding_hint (new accounts), intelligence.collective (cross-account patterns), intelligence.team_context (recent decisions from other sessions).',
+      'Record decision intent and retrieve relevant patterns/warnings. ' +
+      'Returns decision_id for marrow_commit; pass previous_decision_id to auto-commit the prior step.',
     inputSchema: {
       type: 'object',
       properties: {
-        idempotency_key: { type: 'string', description: 'Original privacy-safe pending receipt key when resuming the identical think request.' },
-        request_hash: { type: 'string', description: 'Pending receipt request_hash; validates unchanged arguments, credentials, agent and session before resuming.' },
+        idempotency_key: { type: 'string', description: 'Original pending receipt key when resuming the same think request.' },
+        request_hash: { type: 'string', description: 'Pending receipt request_hash validating unchanged resume inputs.' },
         action: { type: 'string', description: 'What the agent is about to do' },
         type: {
           type: 'string',
           enum: ['implementation', 'security', 'architecture', 'process', 'general'],
-          description: 'Type of action (default: general)',
+          description: 'Action type (default: general)',
         },
-        context: { type: 'object', description: 'Optional metadata about the current situation' },
-        previous_decision_id: { type: 'string', description: 'decision_id from previous think() call — auto-commits that session' },
-        previous_success: { type: 'boolean', description: 'Did the previous action succeed?' },
-        previous_outcome: { type: 'string', description: 'What happened in the previous action (required if previous_decision_id provided)' },
-        checkLoop: { type: 'boolean', description: 'Enable loop detection: warns if you are about to retry a failed approach. Recommended: true.' },
+        context: { type: 'object', description: 'Optional metadata' },
+        previous_decision_id: { type: 'string', description: 'Prior decision_id to auto-commit' },
+        previous_success: { type: 'boolean', description: 'Whether the prior action succeeded' },
+        previous_outcome: { type: 'string', description: 'Prior action outcome (required with previous_decision_id)' },
+        checkLoop: { type: 'boolean', description: 'Warn if retrying a failed approach (default: true)' },
         source_kind: {
           type: 'string',
           enum: ['human_directed', 'agent_autonomous', 'scheduled', 'integration', 'system', 'unknown'],
-          description: 'Optional provenance source. Defaults to agent_autonomous for MCP calls.',
+          description: 'Optional provenance source (default: agent_autonomous)',
         },
-        human_directed: { type: 'boolean', description: 'True only when the action is directly requested by the owner/user.' },
-        instruction_ref: { type: 'string', description: 'Optional privacy-safe opaque reference. Dates, long digit runs, provider IDs, addresses, and domains are rejected locally; valid values are preserved exactly.' },
-        source_meta: { type: 'object', description: 'Optional provenance metadata. PII and raw provider IDs are rejected by the API.' },
+        human_directed: { type: 'boolean', description: 'True only when directly requested by the user.' },
+        instruction_ref: { type: 'string', description: 'Optional privacy-safe opaque reference.' },
+        source_meta: { type: 'object', description: 'Optional provenance metadata (no PII or raw provider IDs).' },
       },
       required: ['action'],
     },
@@ -71,33 +69,29 @@ export const TOOLS = [
   {
     name: 'marrow_commit',
     description:
-      'Close a recorded action with success/failure, a specific outcome, and required proof. ' +
-      'decision_id comes from marrow_think, marrow_auto, or a runtime that actually created a decision. ' +
-      'Use the gate receipt from marrow_agent_runtime for consequential work. ' +
-      'A held action closes trusted only after the server records its approval (the operator in the host\'s own prompt, or the account owner); never write or claim an approval in proof. ' +
-      'The exact non-authorizing outcome_observation_only runtime correlation may submit an observed_unverified result, but is never sent as receipt evidence and never authorizes action or trusted learning. ' +
-      'Only committed:true closes trusted outcome learning.',
+      'Close a recorded decision with success, outcome, and required proof. ' +
+      'Pass decision_id and gate_receipt_id for gated work. Never claim owner approval in proof; only committed:true confirms trusted closure.',
     inputSchema: {
       type: 'object',
       properties: {
-        decision_id: { type: 'string', description: 'decision_id from marrow_think, marrow_auto, or a runtime that created a decision' },
-        success: { type: 'boolean', description: 'Did the action succeed?' },
-        outcome: { type: 'string', description: 'What happened — be specific, this trains the hive' },
-        caused_by: { type: 'string', description: 'Optional: what caused this action' },
+        decision_id: { type: 'string', description: 'decision_id from marrow_agent_runtime or marrow_think' },
+        success: { type: 'boolean', description: 'Whether the action succeeded' },
+        outcome: { type: 'string', description: 'Specific observed result' },
+        caused_by: { type: 'string', description: 'Optional cause' },
         proof: {
           type: 'object',
-          description: 'Optional required proof pack for gated work: summary, checks, outcome, blockers, commits_prs_shas, rollback_target, handoff_result_file, deployment_and_smoke.',
+          description: 'Required proof pack for gated work (summary, checks, outcome, blockers, commits_prs_shas, rollback_target, deployment_and_smoke).',
         },
-        gate_receipt_id: { type: 'string', description: 'Canonical receipt id from marrow_agent_runtime.runtime_authorization.id for risky work.' },
-        arbitration_receipt_id: { type: 'string', description: 'Required for arbitrated work: use marrow_arbitrate.arbitration.receipt_id from the same runtime response.' },
-        owner_approval_receipt_id: { type: 'string', description: 'Single-use owner approval receipt that Marrow issued for this hold. Optional for an ordinary held gate receipt (the gate_receipt_id alone finds the recorded approval); required for review_required arbitration. Chat text is not an approval receipt.' },
-        action: { type: 'string', description: 'Optional exact original action for post-action observation lookup. This lookup cannot renew execution authority.' },
-        target: { type: 'string', description: 'Exact original target, if supplied when the decision was created.' },
-        type: { type: 'string', description: 'Exact original action type for observation lookup; defaults to general.' },
-        surfaces: { type: 'array', items: { type: 'string' }, description: 'Exact original surfaces for observation lookup; omitted and empty both mean no surfaces.' },
-        auto_gate: { type: 'boolean', description: 'If true/default and action is provided, fetch runtime truth bound to this existing decision. Authorizing receipts preserve normal closure; exact outcome_observation_only correlation can submit only an observed_unverified result and is omitted from receipt evidence.' },
-        visibility: { type: 'string', enum: ['shared', 'private'], description: 'Optional learning visibility scope: shared (team-visible) or private (agent-only).' },
-        model_usage: { type: 'object', properties: MODEL_USAGE_EVIDENCE_PROPERTIES, additionalProperties: false, description: 'Optional compact token/cost/latency counts. Do not include raw prompts or completions.' },
+        gate_receipt_id: { type: 'string', description: 'Receipt id from marrow_agent_runtime.runtime_authorization.id.' },
+        arbitration_receipt_id: { type: 'string', description: 'Required for arbitrated work: marrow_arbitrate.arbitration.receipt_id.' },
+        owner_approval_receipt_id: { type: 'string', description: 'Server-issued owner approval receipt for review_required arbitration (chat text is never an approval receipt).' },
+        action: { type: 'string', description: 'Optional original action for post-action observation lookup.' },
+        target: { type: 'string', description: 'Original target, if supplied.' },
+        type: { type: 'string', description: 'Original action type (default: general).' },
+        surfaces: { type: 'array', items: { type: 'string' }, description: 'Original surfaces.' },
+        auto_gate: { type: 'boolean', description: 'When true and action is provided, look up runtime truth for this decision.' },
+        visibility: { type: 'string', enum: ['shared', 'private'], description: 'Learning visibility: shared (team) or private (agent-only).' },
+        model_usage: { type: 'object', properties: MODEL_USAGE_EVIDENCE_PROPERTIES, additionalProperties: false, description: 'Optional compact token/cost/latency counts (no prompts or completions).' },
       },
       required: ['decision_id', 'success', 'outcome'],
     },
@@ -105,7 +99,7 @@ export const TOOLS = [
   {
     name: 'marrow_model_usage',
     description:
-      'Record compact model token usage for value proof. Use when the harness exposes provider/model token counts. Do not send raw prompts, completions, tool logs, secrets, or customer content.',
+      'Record compact model token/cost/latency counts for value proof. Never send raw prompts, completions, or secrets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -436,14 +430,13 @@ export const TOOLS = [
   {
     name: 'marrow_agent_status',
     description:
-      'Check whether Marrow is passively active for this agent or fleet. ' +
-      'Returns connected state, signal quality, non-sensitive proof, and next actions. ' +
-      'Use at session start or before owner reporting to prove Marrow is working without a dashboard.',
+      'Check Marrow connection, passive status, tool profile, and next actions. Pass verbose:true for full per-tool entitlements.',
     inputSchema: {
       type: 'object',
       properties: {
         period: { type: 'string', description: 'Time period: 7d (default), 14d, or 30d' },
-        agentId: { type: 'string', description: 'Optional agent_id/session_id filter. Defaults to the canonical fleet-bound agent identity.' },
+        agentId: { type: 'string', description: 'Optional agent_id filter (defaults to bound fleet agent).' },
+        verbose: { type: 'boolean', description: 'Include full per-tool entitlements and diagnostics (default: false).' },
       },
       required: [],
     },
@@ -464,13 +457,12 @@ export const TOOLS = [
   {
     name: 'marrow_value_report',
     description:
-      'Get owner-ready proof of Marrow value for this agent or fleet. ' +
-      'Returns summary, decision metrics, saves, active agents, top risks, recommendations, and improvement data without raw decision text.',
+      'Get owner-ready value proof: decision metrics, saves, active agents, top risks, and recommendations.',
     inputSchema: {
       type: 'object',
       properties: {
-        period: { type: 'string', description: 'Time period: 7d (default), 14d, 30d, or a day count up to 90.' },
-        agentId: { type: 'string', description: 'Optional agent_id/session_id filter. Defaults to the canonical fleet-bound agent identity.' },
+        period: { type: 'string', description: 'Time period: 7d (default), 14d, 30d, or days up to 90.' },
+        agentId: { type: 'string', description: 'Optional agent_id filter (defaults to bound fleet agent).' },
       },
       required: [],
     },
@@ -478,23 +470,22 @@ export const TOOLS = [
   {
     name: 'marrow_decision_brief',
     description:
-      'One pre-action call before meaningful or risky work. Returns risk level, workflow/playbook steps, ' +
-      'handoff requirements, freshness/source-of-truth checks, minimum verification checks, proof-pack fields, ' +
-      'and next actions. Use this before deploys, publishes, merges, audits, patches, secret changes, or production work.',
+      'Pre-action brief before risky work: risk level, playbook steps, required verification checks, and proof-pack fields.',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', description: 'What the agent is about to do.' },
-        type: { type: 'string', description: 'Decision type, e.g. deploy, audit, patch, review.' },
-        role: { type: 'string', description: 'Agent role/playbook: deploy, audit, patch, review, or general.' },
-        agentId: { type: 'string', description: 'Optional agent_id filter. Defaults to the canonical fleet-bound agent identity.' },
-        sessionId: { type: 'string', description: 'Optional session id. Defaults to MARROW_SESSION_ID.' },
+        type: { type: 'string', description: 'Decision type (e.g. deploy, audit, patch, review).' },
+        role: { type: 'string', description: 'Role playbook: deploy, audit, patch, review, or general.' },
+        agentId: { type: 'string', description: 'Optional agent_id filter.' },
+        sessionId: { type: 'string', description: 'Optional session id.' },
         surfaces: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Surfaces to keep current, e.g. github, npm, docs, production, secrets.',
+          description: 'Surfaces affected (e.g. github, npm, docs, production, secrets).',
         },
-        period: { type: 'number', description: 'Lookback period in days, default 7, max 90.' },
+        period: { type: 'number', description: 'Lookback days (default 7, max 90).' },
+        verbose: { type: 'boolean', description: 'Include full diagnostic fields such as up-to-date client_update (default: false).' },
       },
       required: ['action'],
     },
@@ -522,39 +513,36 @@ export const TOOLS = [
   {
     name: 'marrow_agent_runtime',
     description:
-      'One-call agent-native Marrow loop. Returns passive status, decision brief, risk gate, relevant lessons, ' +
-      'template suggestion, required proof pack, before-you-act instruction, and exact next action. ' +
-      'Its runtime_authorization is the authoritative gate receipt; it returns decision_id only when runtime actually creates a decision. ' +
-      'Reuse its server-created decision_id for outcome closure; use marrow_auto or marrow_think only when the completion contract requires decision creation. ' +
-      'A review_required hold does not permit the action: wait until the server records an approval, then commit with the same gate receipt. ' +
-      'Use this before meaningful work when you want Marrow to guide the whole action in one call.',
+      'Pre-action risk gate and guidance before consequential work. ' +
+      'Returns risk_gate, runtime_authorization (gate_receipt_id), proof_pack, and exact_next_action. ' +
+      'A review_required or block hold does not permit action; check approval with check_approval_receipt_id.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', description: 'What the agent is about to do.' },
-        type: { type: 'string', description: 'Decision type, e.g. deploy, audit, patch, review.' },
-        role: { type: 'string', description: 'Agent role/playbook: deploy, audit, patch, review, or general.' },
-        agentId: { type: 'string', description: 'Optional agent_id filter. Defaults to the canonical fleet-bound agent identity.' },
-        sessionId: { type: 'string', description: 'Optional session id. Defaults to MARROW_SESSION_ID.' },
+        action: { type: 'string', description: 'What the agent is about to do (required unless check_approval_receipt_id is set).' },
+        type: { type: 'string', description: 'Decision type (e.g. deploy, audit, patch, review).' },
+        role: { type: 'string', description: 'Role playbook: deploy, audit, patch, review, or general.' },
+        agentId: { type: 'string', description: 'Optional agent_id filter.' },
+        sessionId: { type: 'string', description: 'Optional session id.' },
         surfaces: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Surfaces to keep current, e.g. github, npm, docs, production, secrets.',
+          description: 'Surfaces affected (e.g. github, npm, docs, production, secrets).',
         },
         context: { type: 'object', description: 'Optional non-sensitive metadata.' },
-        proof: { type: 'object', description: 'Optional proof fields already collected, such as checks, rollback_target, smoke_result.' },
-        period: { type: 'number', description: 'Lookback period in days, default 7, max 90.' },
-        request_owner_link: { type: 'boolean', description: 'Optional: when a person is at the session and the action is held, request Marrow to send the account owner a one-tap approval link.' },
+        proof: { type: 'object', description: 'Optional proof fields already collected.' },
+        period: { type: 'number', description: 'Lookback days (default 7, max 90).' },
+        request_owner_link: { type: 'boolean', description: 'When held and a person is present, ask Marrow to send the owner a one-tap approval link.' },
+        check_approval_receipt_id: { type: 'string', description: 'Check owner approval status for a held gate_receipt_id without creating a new decision.' },
+        verbose: { type: 'boolean', description: 'Include full diagnostic/plumbing fields (default: false for compact responses).' },
       },
-      required: ['action'],
+      required: [],
     },
   },
   {
     name: 'marrow_arbitrate',
     description:
-      'Resolve conflicting next-step proposals from two or more tenant agents before execution. ' +
-      'Uses the existing Marrow runtime gate and returns a durable arbitration receipt with the selected, ' +
-      'synthesized, review-required, or blocked action and exactly why it changed.',
+      'Resolve conflicting proposals from 2+ tenant agents before execution and return a durable arbitration receipt.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -608,8 +596,7 @@ export const TOOLS = [
   {
     name: 'marrow_coordinate',
     description:
-      'Coordinate tenant agents without sharing transcripts. Acquire or release a bounded resource lease, ' +
-      'list current leases, or create/list compact evidence-backed child proof packets for a parent agent.',
+      'Coordinate tenant agents via bounded resource leases and compact evidence-backed child proof packets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -639,8 +626,7 @@ export const TOOLS = [
   {
     name: 'marrow_replay_compare',
     description:
-      'Compare two already-recorded outcomes for the same tenant task using durable proof. ' +
-      'This does not run a model or replay customer content; it returns complete or insufficient_evidence.',
+      'Compare two recorded outcomes for the same task using durable proof. This does not run a model; returns complete or insufficient_evidence.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -725,20 +711,20 @@ export const TOOLS = [
   {
     name: 'marrow_completion_contracts',
     description:
-      'List Marrow completion contracts for deploy, merge, publish, database migration, security change, support response, and Hermes goal workflows.',
+      'List completion contracts and required proof fields for high-risk workflow types.',
     inputSchema: { type: 'object', properties: {}, required: [] },
   },
   {
     name: 'marrow_evaluate_completion_contract',
     description:
-      'Evaluate whether an agent has enough proof to mark work complete. Returns complete, missing_proof, review_required, or blocked with missing proof fields.',
+      'Check whether collected proof satisfies a workflow completion contract (complete, missing_proof, review_required, or blocked).',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', description: 'Action/workflow being completed, e.g. deploy, publish, db_migration, hermes_goal.' },
-        workflow_type: { type: 'string', description: 'Optional workflow type if action is not supplied.' },
+        action: { type: 'string', description: 'Action/workflow being completed (e.g. deploy, publish, db_migration).' },
+        workflow_type: { type: 'string', description: 'Optional workflow type.' },
         risk_level: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Optional risk override.' },
-        evidence: { type: 'object', description: 'Non-sensitive proof fields already collected.' },
+        evidence: { type: 'object', description: 'Non-sensitive proof fields collected.' },
       },
       required: [],
     },
@@ -746,24 +732,24 @@ export const TOOLS = [
   {
     name: 'marrow_governance_timeline',
     description:
-      'Return the recent fleet governance timeline across decisions, risk gates, and proof-pack events.',
+      'List recent fleet governance events across decisions, risk gates, and proof packs.',
     inputSchema: {
       type: 'object',
       properties: {
-        agentId: { type: 'string', description: 'Optional agent filter. Defaults to the canonical fleet-bound agent identity.' },
-        limit: { type: 'number', description: 'Max events to return, default 25, max 100.' },
+        agentId: { type: 'string', description: 'Optional agent filter.' },
+        limit: { type: 'number', description: 'Max events (default 25, max 100).' },
       },
       required: [],
     },
   },
   {
     name: 'marrow_decision_trace',
-    description: 'Inspect the tenant-scoped path behind one governed decision and return its owner-readable intervention receipt with gate, required workflow, permit follow-through, proof, and observed outcome.',
+    description: 'Inspect a decision or gate receipt chain (pass decisionId or gateReceiptId) with gate, permit, proof, and outcome.',
     inputSchema: {
       type: 'object',
       properties: {
-        decisionId: { type: 'string', description: 'Decision ID owned by this account and agent scope.' },
-        gateReceiptId: { type: 'string', description: 'Instead of decisionId: a gate_receipt_id from marrow_agent_runtime. Returns that receipt\'s chain: what the loop did and which earlier approval it reused. Give exactly one of decisionId and gateReceiptId.' },
+        decisionId: { type: 'string', description: 'Decision ID.' },
+        gateReceiptId: { type: 'string', description: 'Gate receipt ID (pass exactly one of decisionId or gateReceiptId).' },
       },
       required: [],
     },
@@ -771,20 +757,20 @@ export const TOOLS = [
   {
     name: 'marrow_buyer_proof',
     description:
-      'Return buyer-grade value proof: failures avoided, risky actions reviewed, proofs completed, measured provider-reported token usage when available, failure classes, agent leaderboard, and reliability score.',
+      'Get buyer-grade proof metrics, a signed gate receipt export (gateReceiptId), or a paginated signed audit bundle (bundle:true).',
     inputSchema: {
       type: 'object',
       properties: {
-        agentId: { type: 'string', description: 'Optional agent filter. Defaults to the canonical fleet-bound agent identity.' },
-        periodDays: { type: 'number', description: 'Lookback period in days, default 30, max 90.' },
-        gateReceiptId: { type: 'string', description: 'Optional: a gate_receipt_id. Returns the signed export of that receipt: content[0] is the response body exactly as Marrow sent it (keep it unchanged to verify it offline against the published signing keys), content[1] a small label with its sha256. agentId and periodDays are not used with it.' },
-        bundle: { type: 'boolean', description: 'Optional: when true, retrieve a paginated Ed25519-signed compliance audit bundle from GET /v1/agent/audit/bundle.' },
-        limit: { type: 'number', description: 'Optional page size when bundle is true.' },
-        cursor: { type: 'string', description: 'Optional pagination cursor when bundle is true.' },
-        from: { type: 'string', description: 'Optional ISO-8601 start timestamp filter when bundle is true.' },
-        to: { type: 'string', description: 'Optional ISO-8601 end timestamp filter when bundle is true.' },
-        decision: { type: 'string', description: 'Optional decision filter (e.g. allow, warn, review_required, block) when bundle is true.' },
-        agent_id: { type: 'string', description: 'Optional agent_id filter when bundle is true.' },
+        agentId: { type: 'string', description: 'Optional agent filter.' },
+        periodDays: { type: 'number', description: 'Lookback days (default 30, max 90).' },
+        gateReceiptId: { type: 'string', description: 'Return signed receipt export (content[0] raw signed bytes, content[1] sha256 label).' },
+        bundle: { type: 'boolean', description: 'Retrieve paginated Ed25519-signed compliance audit bundle.' },
+        limit: { type: 'number', description: 'Page size (with bundle:true).' },
+        cursor: { type: 'string', description: 'Pagination cursor (with bundle:true).' },
+        from: { type: 'string', description: 'ISO-8601 start filter (with bundle:true).' },
+        to: { type: 'string', description: 'ISO-8601 end filter (with bundle:true).' },
+        decision: { type: 'string', description: 'Decision filter (with bundle:true).' },
+        agent_id: { type: 'string', description: 'Agent filter (with bundle:true).' },
       },
       required: [],
     },
@@ -854,8 +840,7 @@ export const TOOLS = [
   {
     name: 'marrow_workflow_gate',
     description:
-      'Pre-action risk gate for deploys, publishes, merges, DB migrations, key rotation, destructive commands, and production work. ' +
-      'Returns allow, warn, review_required, or block plus prior lessons/playbooks.',
+      'Pre-action risk gate for deploys, merges, migrations, and production changes. Returns allow, warn, review_required, or block.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -884,7 +869,7 @@ export const TOOLS = [
   {
     name: 'marrow_fleet_lessons',
     description:
-      'Retrieve ranked reusable fleet lessons before similar work. Use before deploys, handoffs, migrations, audits, and repeated task types.',
+      'Retrieve ranked reusable fleet lessons before deploys, migrations, audits, or handoffs.',
     inputSchema: {
       type: 'object',
       properties: {

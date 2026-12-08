@@ -254,7 +254,7 @@ function normalizeOutcomeObservationOnlyRuntime(
     || !exactNextAction) {
     return null;
   }
-  return {
+  return normalizeRiskBriefField({
     ...runtime,
     ...(decisionId ? { decision_id: decisionId } : {}),
     runtime_authorization: {
@@ -271,13 +271,20 @@ function normalizeOutcomeObservationOnlyRuntime(
     guidance_obtained: true,
     authorization_state: 'unverified',
     hard_gate_obtained: false,
-  };
+  } as MarrowAgentRuntimeResult & Record<string, unknown>) as MarrowAgentRuntimeResult;
 }
 
 export function isOutcomeObservationOnlyRuntime(
   runtime: MarrowAgentRuntimeResult | null | undefined,
 ): boolean {
   return Boolean(runtime && normalizeOutcomeObservationOnlyRuntime(runtime));
+}
+
+function normalizeRiskBriefField<T extends Record<string, unknown>>(value: T): T {
+  if (!Object.hasOwn(value, 'oh_shit_brief')) return value;
+  const { oh_shit_brief: legacyBrief, ...rest } = value;
+  const riskBrief = rest.risk_brief ?? legacyBrief;
+  return (riskBrief !== undefined ? { ...rest, risk_brief: riskBrief } : rest) as T;
 }
 
 function withAuthorizationTruth(runtime: MarrowAgentRuntimeResult): MarrowAgentRuntimeResult | null {
@@ -326,14 +333,14 @@ function withAuthorizationTruth(runtime: MarrowAgentRuntimeResult): MarrowAgentR
     || planCapability?.production_enforcement_entitled === false
     || planCapability?.mode === 'advisory'
     || planCapability?.mode === 'pilot';
-  return {
+  return normalizeRiskBriefField({
     ...normalizedRuntime,
     ...(planCapability ? { plan_capability: planCapability } : {}),
     fresh_runtime_response: true,
     guidance_obtained: true,
     authorization_state: hardGate ? 'hard_gate' : advisory ? 'advisory_only' : 'unverified',
     hard_gate_obtained: hardGate,
-  };
+  } as MarrowAgentRuntimeResult & Record<string, unknown>) as MarrowAgentRuntimeResult;
 }
 
 export function isValidRuntimeResult(value: unknown): value is MarrowAgentRuntimeResult {
