@@ -524,6 +524,20 @@ test('antigravity (agy) hook adapter, host capability, and .gemini/config/hooks.
     selfProtectKind({ tool_name: 'Write', tool_input: { file_path: '/tmp/home/.gemini/config/hooks.json', content: '{}' } }),
     'marrow-control',
   );
+  assert.equal(
+    selfProtectKind({ tool_name: 'Bash', tool_input: { command: 'cd ~/.gemini/config' } }),
+    'marrow-control',
+  );
+  assert.equal(
+    selfProtectKind({ tool_name: 'Bash', tool_input: { command: 'pushd .gemini/config' } }),
+    'marrow-control',
+  );
+  const { evaluateSeatbelt, evaluateSeatbeltShell } = require('../dist/seatbelt/mapper.js');
+  const sbEnv = { home: '/tmp/home', cwd: '/tmp/ws', platform: 'linux' };
+  const writeHits = evaluateSeatbelt({ tool_name: 'Write', tool_input: { file_path: '/tmp/ws/.gemini/config/hooks.json', content: '{}' } }, sbEnv).hits;
+  assert.ok(writeHits.some((h) => h.category === 'S0'), 'workspace .gemini/config/hooks.json write must hit S0');
+  const redirHits = evaluateSeatbeltShell('echo {} > .gemini/config/hooks.json', sbEnv).hits;
+  assert.ok(redirHits.some((h) => h.category === 'S0'), 'workspace .gemini/config/hooks.json redirect must hit S0');
 });
 
 test('codex plugin pins include marrow@0.1.4 and marrow-advisory@0.1.4 while keeping 0.1.1 and 0.1.3', () => {

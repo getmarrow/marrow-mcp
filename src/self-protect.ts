@@ -72,7 +72,7 @@ function readsOnly(program: string, args: string[]): boolean {
 }
 
 // A folder a host keeps hooks settings in: moving into it is held, so a later relative write there cannot slip past the path test.
-const HOST_CONFIG_FOLDER = /\.(?:claude|codex|cursor|windsurf|gemini|grok)(?:\/(?:hooks|shell-snapshots))?\/?$/i;
+const HOST_CONFIG_FOLDER = /(?:\.(?:claude|codex|cursor|windsurf|gemini|grok)(?:\/(?:hooks|shell-snapshots))?|\.gemini\/config)\/?$/i;
 const FIND_WRITES = /^-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/;
 
 /** The kind of protected file a path or word names, or null. Control files win over persistence files. */

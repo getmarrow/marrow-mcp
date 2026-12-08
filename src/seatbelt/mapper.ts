@@ -52,7 +52,7 @@ const classifierModule: { globToRegex: (pattern: string, home: string) => RegExp
 // Other plugins' folders stay writable.
 const SEATBELT_PROTECTED_EXTRA = [
   '~/.claude/plugins/*.json', '~/.claude/plugins/**/*marrow*/**', '**/plugins/cache/getmarrow/**', '**/plugins/marketplaces/getmarrow/**',
-  '**/.cursor/plugins/**', '~/.npm/_npx/*/node_modules/@getmarrow/**',
+  '**/.cursor/plugins/**', '**/.gemini/config/hooks.json', '~/.npm/_npx/*/node_modules/@getmarrow/**',
 ];
 // Folders whose removal or move takes a Marrow plugin with it (rm -rf ~/.claude/plugins/cache, mv ~/.npm/_npx x).
 const SEATBELT_ANCHORS_EXTRA = ['.claude/plugins/cache/getmarrow', '.claude/plugins/marketplaces/getmarrow', '.codex/plugins/cache/getmarrow', '.npm/_npx/*/node_modules/@getmarrow'];
