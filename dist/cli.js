@@ -1085,8 +1085,8 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 return text
                     .replace(/(?:POST\s+)?\/v1\/agent\/gate-receipts\/([A-Za-z0-9._:-]{1,200})\/approval-link/g, 'marrow_agent_runtime({ action: "...", request_owner_link: true })')
                     .replace(/(?:GET\s+)?\/v1\/agent\/gate-receipts\/([A-Za-z0-9._:-]{1,200})\/owner-approval/g, (_match, receiptId) => `marrow_agent_runtime({ check_approval_receipt_id: "${receiptId}" })`)
-                    .replace(/(?:POST\s+)?\/v1\/agent\/think(?![A-Za-z0-9_/-])/g, 'marrow_think')
-                    .replace(/(?:POST\s+)?\/v1\/agent\/commit(?![A-Za-z0-9_/-])/g, 'marrow_commit');
+                    .replace(/(?<![A-Za-z0-9._:/-])(?:POST\s+)?\/v1\/agent\/think(?![A-Za-z0-9_/?#-])/g, 'marrow_think')
+                    .replace(/(?<![A-Za-z0-9._:/-])(?:POST\s+)?\/v1\/agent\/commit(?![A-Za-z0-9_/?#-])/g, 'marrow_commit');
             }
             const COMPACT_OWNER_APPROVAL_OMIT = new Set([
                 'approval_endpoint',
@@ -1129,6 +1129,38 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
             function isEmptyPlainObject(value) {
                 const rec = recordValue(value);
                 return Boolean(rec && Object.keys(rec).length === 0);
+            }
+            function compactGateReceipt(rawGateReceipt, rawRiskGate, completionContract, canonicalReceiptId) {
+                if (!rawGateReceipt)
+                    return null;
+                const kept = {};
+                if (typeof rawGateReceipt.id === 'string' && rawGateReceipt.id.trim()
+                    && (!canonicalReceiptId || rawGateReceipt.id !== canonicalReceiptId)) {
+                    kept.id = rawGateReceipt.id;
+                }
+                if (rawGateReceipt.decision !== undefined && rawGateReceipt.decision !== null
+                    && rawGateReceipt.decision !== rawRiskGate?.decision) {
+                    kept.decision = rawGateReceipt.decision;
+                }
+                if (rawGateReceipt.required === true && rawRiskGate?.gate_required !== true) {
+                    kept.required = true;
+                }
+                if (rawGateReceipt.owner_approval_required === true && completionContract?.owner_approval_required !== true) {
+                    kept.owner_approval_required = true;
+                }
+                if (rawGateReceipt.authorization_granted === false) {
+                    kept.authorization_granted = false;
+                }
+                if (rawGateReceipt.permit_eligible === false) {
+                    kept.permit_eligible = false;
+                }
+                if (typeof rawGateReceipt.exact_fix === 'string' && rawGateReceipt.exact_fix.trim()) {
+                    kept.exact_fix = rawGateReceipt.exact_fix;
+                }
+                if (Array.isArray(rawGateReceipt.required_steps) && rawGateReceipt.required_steps.length > 0) {
+                    kept.required_steps = rawGateReceipt.required_steps;
+                }
+                return Object.keys(kept).length > 0 ? kept : null;
             }
             function compactRuntimePayload(value, verbose) {
                 const out = { ...value };
@@ -1198,7 +1230,13 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 if (canonicalReceiptId) {
                     out.gate_receipt_id = canonicalReceiptId;
                 }
-                delete out.gate_receipt;
+                const compactedGateReceipt = compactGateReceipt(rawGateReceipt, rawRiskGate, recordValue(out.completion_contract), canonicalReceiptId);
+                if (compactedGateReceipt) {
+                    out.gate_receipt = compactedGateReceipt;
+                }
+                else {
+                    delete out.gate_receipt;
+                }
                 if (rawRiskGate) {
                     for (const slimEcho of [
                         'decision',
@@ -1326,12 +1364,22 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 const completionContract = recordValue(out.completion_contract);
                 if (completionContract) {
                     const riskGateObj = recordValue(out.risk_gate);
+                    const proofPackObj = recordValue(out.proof_pack);
+                    const interventionObj = recordValue(out.intervention);
+                    const rawGateReceiptDecision = typeof rawGateReceipt?.decision === 'string' ? rawGateReceipt.decision : undefined;
                     const isLowRiskAllow = riskGateObj?.allow === true
                         && (riskGateObj.decision === 'allow' || riskGateObj.decision === 'proceed')
                         && riskGateObj.risk_level === 'low'
-                        && riskGateObj.gate_required !== true;
+                        && riskGateObj.gate_required !== true
+                        && rawGateReceipt?.required !== true
+                        && rawGateReceipt?.owner_approval_required !== true
+                        && (rawGateReceiptDecision === undefined || rawGateReceiptDecision === 'allow' || rawGateReceiptDecision === 'proceed')
+                        && proofPackObj?.required !== true
+                        && interventionObj?.must_stop !== true
+                        && interventionObj?.allow !== false;
                     const lowRiskNoCommit = isLowRiskAllow
                         && completionContract.must_commit_outcome === false
+                        && completionContract.gate_receipt_required !== true
                         && completionContract.owner_approval_required !== true
                         && completionContract.proof_required_before_complete !== true
                         && completionContract.arbitration_receipt_required !== true;

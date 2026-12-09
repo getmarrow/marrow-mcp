@@ -373,3 +373,142 @@ test('compact low-risk read-only response omits completion_contract and rewrites
   assert.ok(verbose.host_capability);
   assert.ok(verbose.mcp_tool_profile);
 });
+
+test('withAuthorizationTruth fails closed on risk_level disagreement and every gate/proof/approval/intervention/commit requirement', () => {
+  const baseLowRisk = {
+    ok: true,
+    action: 'git status',
+    agent_id: 'agent-1',
+    session_id: 'sess-1',
+    gate_receipt_id: 'fast_gate_fc_1',
+    gate_receipt: { id: 'fast_gate_fc_1', decision: 'allow', required: false },
+    risk_gate: { allow: true, decision: 'allow', risk_level: 'low', reasons: [], gate_required: false, gate_receipt_id: 'fast_gate_fc_1' },
+    proof_pack: { required: false, complete: true, fields: [], missing: [] },
+    completion_contract: { must_commit_outcome: false, decision_creation_required: false },
+    performance: { mode: 'summary_backed_fast_path' },
+  };
+
+  const failClosedCases = [
+    ['risk_gate high vs top low', { risk_level: 'low', risk_gate: { ...baseLowRisk.risk_gate, risk_level: 'high' } }],
+    ['risk_gate low vs top high', { risk_level: 'high', risk_gate: { ...baseLowRisk.risk_gate, risk_level: 'low' } }],
+    ['top gate_required true', { gate_required: true }],
+    ['gate_receipt required true', { gate_receipt: { ...baseLowRisk.gate_receipt, required: true } }],
+    ['gate_receipt owner_approval_required true', { gate_receipt: { ...baseLowRisk.gate_receipt, owner_approval_required: true } }],
+    ['gate_receipt non-allow decision', { gate_receipt: { ...baseLowRisk.gate_receipt, decision: 'review_required' } }],
+    ['proof_pack required true', { proof_pack: { required: true, complete: false, fields: ['summary'], missing: ['summary'] } }],
+    ['completion_contract gate_receipt_required true', { completion_contract: { must_commit_outcome: false, gate_receipt_required: true } }],
+    ['completion_contract owner_approval_required true', { completion_contract: { must_commit_outcome: false, owner_approval_required: true } }],
+    ['completion_contract proof_required_before_complete true', { completion_contract: { must_commit_outcome: false, proof_required_before_complete: true } }],
+    ['completion_contract arbitration_receipt_required true', { completion_contract: { must_commit_outcome: false, arbitration_receipt_required: true } }],
+    ['completion_contract must_commit_outcome true despite decision_creation_required false', { completion_contract: { must_commit_outcome: true, decision_creation_required: false } }],
+    ['intervention must_stop true', { intervention: { must_stop: true, allow: true } }],
+    ['intervention allow false', { intervention: { allow: false } }],
+  ];
+
+  for (const [label, override] of failClosedCases) {
+    const normalized = normalizeRuntimeResult({ ...baseLowRisk, ...override });
+    assert.ok(normalized, `${label}: expected normalized result`);
+    assert.equal(normalized.runtime_authorization.decision_creation_required, true, `${label}: must require decision creation`);
+    assert.equal(normalized.runtime_authorization.decision_creation_endpoint, '/v1/agent/think', `${label}: must point to /v1/agent/think`);
+  }
+});
+
+test('compactRuntimePayload keeps completion_contract when proof/gate/approval requirements contradict must_commit_outcome: false', () => {
+  const base = {
+    ok: true,
+    action: 'git status',
+    agent_id: 'agent-compact-test',
+    session_id: 's1',
+    gate_receipt_id: 'fast_gate_cc_1',
+    gate_receipt: { id: 'fast_gate_cc_1', decision: 'allow', required: false, owner_approval_required: false },
+    risk_gate: { allow: true, decision: 'allow', risk_level: 'low', reasons: [], gate_required: false, gate_receipt_id: 'fast_gate_cc_1' },
+    proof_pack: { required: false, complete: true, fields: [], missing: [] },
+    completion_contract: { must_commit_outcome: false, decision_creation_required: false, gate_receipt_required: false },
+    exact_next_action: 'Proceed.',
+  };
+
+  const cases = [
+    ['proof_pack.required true', { proof_pack: { required: true, complete: false, fields: ['summary'], missing: ['summary'] } }],
+    ['completion_contract.gate_receipt_required true', { completion_contract: { must_commit_outcome: false, gate_receipt_required: true } }],
+    ['gate_receipt.required true', { gate_receipt: { ...base.gate_receipt, required: true } }],
+    ['gate_receipt.owner_approval_required true', { gate_receipt: { ...base.gate_receipt, owner_approval_required: true } }],
+  ];
+
+  for (const [label, override] of cases) {
+    const { byId } = runMcpCalls(
+      [{ name: 'marrow_agent_runtime', arguments: { action: 'git status' } }],
+      staticRouteMock({ '/v1/agent/runtime': { body: { data: { ...base, ...override } } } }),
+    );
+    const compact = JSON.parse(byId.get(2).result.content[0].text);
+    assert.ok(compact.completion_contract, `${label}: completion_contract must not be omitted`);
+  }
+});
+
+test('compactRuntimePayload preserves non-redundant gate_receipt security fields instead of dropping them', () => {
+  const data = {
+    ok: true,
+    action: 'deploy service',
+    agent_id: 'agent-compact-test',
+    session_id: 's1',
+    gate_receipt_id: 'gate-sec-1',
+    gate_receipt: {
+      id: 'gate-sec-1',
+      decision: 'block',
+      required: true,
+      owner_approval_required: true,
+      authorization_granted: false,
+      permit_eligible: false,
+      exact_fix: 'Obtain owner approval before retrying.',
+      required_steps: ['Request approval', 'Attach proof'],
+    },
+    risk_gate: { allow: true, decision: 'allow', risk_level: 'low', reasons: [], gate_required: false, gate_receipt_id: 'gate-sec-1' },
+    proof_pack: { required: false, complete: true, fields: [], missing: [] },
+    completion_contract: { must_commit_outcome: true, owner_approval_required: false },
+    exact_next_action: 'Stop.',
+  };
+
+  const { byId } = runMcpCalls(
+    [{ name: 'marrow_agent_runtime', arguments: { action: 'deploy service' } }],
+    staticRouteMock({ '/v1/agent/runtime': { body: { data } } }),
+  );
+  const compact = JSON.parse(byId.get(2).result.content[0].text);
+  assert.equal(compact.gate_receipt_id, 'gate-sec-1');
+  assert.deepEqual(compact.gate_receipt, {
+    decision: 'block',
+    required: true,
+    owner_approval_required: true,
+    authorization_granted: false,
+    permit_eligible: false,
+    exact_fix: 'Obtain owner approval before retrying.',
+    required_steps: ['Request approval', 'Attach proof'],
+  });
+  assert.equal('id' in compact.gate_receipt, false, 'duplicate receipt id still omitted inside preserved gate_receipt');
+});
+
+test('rewriteRuntimeHttpPathsToMcp never corrupts full URLs, prefixed paths, or query/fragment paths', () => {
+  const data = {
+    ok: true,
+    action: 'git status',
+    agent_id: 'agent-compact-test',
+    session_id: 's1',
+    gate_receipt_id: 'fast_gate_url_1',
+    risk_gate: { allow: true, decision: 'allow', risk_level: 'low', reasons: [], gate_required: false, gate_receipt_id: 'fast_gate_url_1' },
+    proof_pack: { required: false, complete: true, fields: [], missing: [] },
+    exact_next_action: 'Use /v1/agent/think or POST /v1/agent/commit; leave https://api.getmarrow.ai/v1/agent/think, /proxy/v1/agent/commit, /v1/agent/think?dry_run=1, and /v1/agent/commit#proof intact.',
+    before_you_act: 'Skip /v1/agent/think, keep https://api.getmarrow.ai/v1/agent/commit and /v1/agent/commit?mode=check untouched.',
+  };
+
+  const { byId } = runMcpCalls(
+    [{ name: 'marrow_agent_runtime', arguments: { action: 'git status' } }],
+    staticRouteMock({ '/v1/agent/runtime': { body: { data } } }),
+  );
+  const compact = JSON.parse(byId.get(2).result.content[0].text);
+  assert.equal(
+    compact.exact_next_action,
+    'Use marrow_think or marrow_commit; leave https://api.getmarrow.ai/v1/agent/think, /proxy/v1/agent/commit, /v1/agent/think?dry_run=1, and /v1/agent/commit#proof intact.',
+  );
+  assert.equal(
+    compact.before_you_act,
+    'Skip marrow_think, keep https://api.getmarrow.ai/v1/agent/commit and /v1/agent/commit?mode=check untouched.',
+  );
+});

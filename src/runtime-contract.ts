@@ -296,6 +296,7 @@ function withAuthorizationTruth(runtime: MarrowAgentRuntimeResult): MarrowAgentR
     response_mode?: unknown;
     gate_required?: unknown;
     risk_level?: unknown;
+    intervention?: unknown;
   };
   if ((!receiptId || canonicalReceipt.conflict)
     && runtimeRequiresReceipt(runtime)
@@ -310,17 +311,45 @@ function withAuthorizationTruth(runtime: MarrowAgentRuntimeResult): MarrowAgentR
   const completionContract = runtime.completion_contract && typeof runtime.completion_contract === 'object' && !Array.isArray(runtime.completion_contract)
     ? runtime.completion_contract as Record<string, unknown>
     : null;
+  const gateReceiptRec = runtime.gate_receipt && typeof runtime.gate_receipt === 'object' && !Array.isArray(runtime.gate_receipt)
+    ? runtime.gate_receipt as Record<string, unknown>
+    : null;
+  const proofPackRec = runtime.proof_pack && typeof runtime.proof_pack === 'object' && !Array.isArray(runtime.proof_pack)
+    ? runtime.proof_pack as Record<string, unknown>
+    : null;
+  const rawIntervention = runtimeShape.intervention;
+  const interventionRec = rawIntervention && typeof rawIntervention === 'object' && !Array.isArray(rawIntervention)
+    ? rawIntervention as Record<string, unknown>
+    : null;
+  const gateRiskLevel = runtime.risk_gate?.risk_level;
+  const topRiskLevel = runtimeShape.risk_level;
+  const riskLevelStrictlyLow = (gateRiskLevel === 'low' || topRiskLevel === 'low')
+    && (gateRiskLevel === undefined || gateRiskLevel === null || gateRiskLevel === 'low')
+    && (topRiskLevel === undefined || topRiskLevel === null || topRiskLevel === 'low');
   const riskDecision = runtime.risk_gate?.decision as string | undefined;
-  const isLowRiskAllowed = (runtime.risk_gate?.risk_level === 'low' || runtimeShape.risk_level === 'low')
+  const gateReceiptDecision = typeof gateReceiptRec?.decision === 'string' ? gateReceiptRec.decision : undefined;
+  const isLowRiskAllowed = riskLevelStrictlyLow
     && runtime.risk_gate?.allow === true
     && (riskDecision === 'allow' || riskDecision === 'proceed')
+    && runtimeShape.gate_required !== true
+    && runtime.risk_gate?.gate_required !== true
     && runtime.gate_receipt?.required !== true
-    && runtime.risk_gate?.gate_required !== true;
+    && gateReceiptRec?.owner_approval_required !== true
+    && (gateReceiptDecision === undefined || gateReceiptDecision === 'allow' || gateReceiptDecision === 'proceed')
+    && proofPackRec?.required !== true
+    && interventionRec?.must_stop !== true
+    && interventionRec?.allow !== false;
   const backendSkipsDecisionCreation = isLowRiskAllowed && Boolean(
-    completionContract && (
+    completionContract
+    && (
       completionContract.must_commit_outcome === false
       || completionContract.decision_creation_required === false
-    ),
+    )
+    && completionContract.must_commit_outcome !== true
+    && completionContract.gate_receipt_required !== true
+    && completionContract.owner_approval_required !== true
+    && completionContract.proof_required_before_complete !== true
+    && completionContract.arbitration_receipt_required !== true,
   );
   const decisionCreationRequired = !decisionId && !backendSkipsDecisionCreation;
   const runtimeAuthorization = receiptId ? {

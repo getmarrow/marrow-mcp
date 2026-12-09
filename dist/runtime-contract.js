@@ -284,14 +284,42 @@ function withAuthorizationTruth(runtime) {
     const completionContract = runtime.completion_contract && typeof runtime.completion_contract === 'object' && !Array.isArray(runtime.completion_contract)
         ? runtime.completion_contract
         : null;
+    const gateReceiptRec = runtime.gate_receipt && typeof runtime.gate_receipt === 'object' && !Array.isArray(runtime.gate_receipt)
+        ? runtime.gate_receipt
+        : null;
+    const proofPackRec = runtime.proof_pack && typeof runtime.proof_pack === 'object' && !Array.isArray(runtime.proof_pack)
+        ? runtime.proof_pack
+        : null;
+    const rawIntervention = runtimeShape.intervention;
+    const interventionRec = rawIntervention && typeof rawIntervention === 'object' && !Array.isArray(rawIntervention)
+        ? rawIntervention
+        : null;
+    const gateRiskLevel = runtime.risk_gate?.risk_level;
+    const topRiskLevel = runtimeShape.risk_level;
+    const riskLevelStrictlyLow = (gateRiskLevel === 'low' || topRiskLevel === 'low')
+        && (gateRiskLevel === undefined || gateRiskLevel === null || gateRiskLevel === 'low')
+        && (topRiskLevel === undefined || topRiskLevel === null || topRiskLevel === 'low');
     const riskDecision = runtime.risk_gate?.decision;
-    const isLowRiskAllowed = (runtime.risk_gate?.risk_level === 'low' || runtimeShape.risk_level === 'low')
+    const gateReceiptDecision = typeof gateReceiptRec?.decision === 'string' ? gateReceiptRec.decision : undefined;
+    const isLowRiskAllowed = riskLevelStrictlyLow
         && runtime.risk_gate?.allow === true
         && (riskDecision === 'allow' || riskDecision === 'proceed')
+        && runtimeShape.gate_required !== true
+        && runtime.risk_gate?.gate_required !== true
         && runtime.gate_receipt?.required !== true
-        && runtime.risk_gate?.gate_required !== true;
-    const backendSkipsDecisionCreation = isLowRiskAllowed && Boolean(completionContract && (completionContract.must_commit_outcome === false
-        || completionContract.decision_creation_required === false));
+        && gateReceiptRec?.owner_approval_required !== true
+        && (gateReceiptDecision === undefined || gateReceiptDecision === 'allow' || gateReceiptDecision === 'proceed')
+        && proofPackRec?.required !== true
+        && interventionRec?.must_stop !== true
+        && interventionRec?.allow !== false;
+    const backendSkipsDecisionCreation = isLowRiskAllowed && Boolean(completionContract
+        && (completionContract.must_commit_outcome === false
+            || completionContract.decision_creation_required === false)
+        && completionContract.must_commit_outcome !== true
+        && completionContract.gate_receipt_required !== true
+        && completionContract.owner_approval_required !== true
+        && completionContract.proof_required_before_complete !== true
+        && completionContract.arbitration_receipt_required !== true);
     const decisionCreationRequired = !decisionId && !backendSkipsDecisionCreation;
     const runtimeAuthorization = receiptId ? {
         id: receiptId,
