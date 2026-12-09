@@ -13,6 +13,7 @@ exports.marrowRotateKey = marrowRotateKey;
 exports.marrowGetKeyAudit = marrowGetKeyAudit;
 exports.marrowThink = marrowThink;
 exports.withoutOwnerApprovalClaim = withoutOwnerApprovalClaim;
+exports.normalizeFailureCauseCode = normalizeFailureCauseCode;
 exports.marrowCommit = marrowCommit;
 exports.marrowModelUsage = marrowModelUsage;
 exports.approvalStatement = approvalStatement;
@@ -493,7 +494,8 @@ function runtimeGateCanAuthorizeCommit(runtime) {
     if (!runtimeGateReceiptId(runtime) || !runtime)
         return false;
     return (runtime.authorization_state === 'hard_gate' && runtime.hard_gate_obtained === true)
-        || (runtime.authorization_state === 'advisory_only' && runtime.hard_gate_obtained === false);
+        || (runtime.authorization_state === 'advisory_only' && runtime.hard_gate_obtained === false)
+        || (runtime.authorization_state === 'low_risk_allowed' && runtime.hard_gate_obtained === false);
 }
 function runtimeGateCanSubmitOutcomeObservation(runtime) {
     if ((0, runtime_contract_1.isOutcomeObservationOnlyRuntime)(runtime))
@@ -956,12 +958,22 @@ function withoutOwnerApprovalClaim(proof) {
     const { owner_approval: _claim, ...rest } = proof;
     return Object.keys(rest).length > 0 ? rest : undefined;
 }
+const FAILURE_CAUSE_CODE_RE = /^[a-z][a-z_]{1,39}$/;
+function normalizeFailureCauseCode(value) {
+    if (value === undefined || value === null)
+        return undefined;
+    if (typeof value !== 'string' || !FAILURE_CAUSE_CODE_RE.test(value)) {
+        throw new TypeError('failure_cause_code must be a snake_case identifier matching ^[a-z][a-z_]{1,39}$');
+    }
+    return value;
+}
 async function marrowCommit(apiKey, baseUrl, params, sessionId, agentId, signal, idempotencyKey) {
     let runtimeGate = null;
     let gateReceiptId = params.gate_receipt_id || params.gate_receipt;
     let observationOnly = false;
     // An approval is issued by the server (host prompt or dashboard), never written by the caller.
     const commitProof = withoutOwnerApprovalClaim(params.proof);
+    const failureCauseCode = normalizeFailureCauseCode(params.failure_cause_code);
     for (const [field, value] of [
         ['gate receipt', gateReceiptId],
         ['arbitration receipt', params.arbitration_receipt_id],
@@ -1015,6 +1027,9 @@ async function marrowCommit(apiKey, baseUrl, params, sessionId, agentId, signal,
         outcome: (0, redact_1.redactSensitiveText)(params.outcome),
         caused_by: params.caused_by ? (0, redact_1.redactSensitiveText)(params.caused_by) : undefined,
     };
+    if (failureCauseCode && (params.success === false || /\bpartial(?:ly)?\b/i.test(params.outcome))) {
+        body.details = { failure_cause_code: failureCauseCode };
+    }
     if (commitProof)
         body.proof = (0, redact_1.redactSensitiveValue)(commitProof);
     if (gateReceiptId)

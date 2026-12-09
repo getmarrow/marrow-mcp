@@ -39,6 +39,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -48,6 +49,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -77,7 +79,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -219,6 +220,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -228,6 +230,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -257,7 +260,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -366,6 +368,11 @@ export declare const TOOLS: ({
                 type: string;
                 description: string;
             };
+            failure_cause_code: {
+                type: string;
+                pattern: string;
+                description: string;
+            };
             action: {
                 type: string;
                 description: string;
@@ -440,6 +447,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -469,7 +477,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -643,6 +650,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -652,6 +660,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -681,7 +690,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -800,6 +808,7 @@ export declare const TOOLS: ({
             caused_by?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -808,6 +817,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -837,7 +847,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -971,6 +980,7 @@ export declare const TOOLS: ({
             source_meta?: undefined;
             decision_id?: undefined;
             caused_by?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -978,6 +988,7 @@ export declare const TOOLS: ({
             model_usage?: undefined;
             description?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -1007,7 +1018,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -1088,6 +1098,10 @@ export declare const TOOLS: ({
                 type: string;
                 description: string;
             };
+            verbose: {
+                type: string;
+                description: string;
+            };
             taskType?: undefined;
             autoWarn?: undefined;
             idempotency_key?: undefined;
@@ -1111,6 +1125,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -1148,7 +1163,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -1225,6 +1239,10 @@ export declare const TOOLS: ({
     inputSchema: {
         type: string;
         properties: {
+            verbose: {
+                type: string;
+                description: string;
+            };
             taskType?: undefined;
             autoWarn?: undefined;
             idempotency_key?: undefined;
@@ -1248,6 +1266,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -1286,7 +1305,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -1413,6 +1431,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -1422,6 +1441,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             id?: undefined;
             status?: undefined;
             limit?: undefined;
@@ -1446,7 +1466,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -1523,6 +1542,145 @@ export declare const TOOLS: ({
     inputSchema: {
         type: string;
         properties: {
+            taskType?: undefined;
+            autoWarn?: undefined;
+            idempotency_key?: undefined;
+            request_hash?: undefined;
+            action?: undefined;
+            type?: undefined;
+            context?: undefined;
+            previous_decision_id?: undefined;
+            previous_success?: undefined;
+            previous_outcome?: undefined;
+            checkLoop?: undefined;
+            source_kind?: undefined;
+            human_directed?: undefined;
+            instruction_ref?: undefined;
+            source_meta?: undefined;
+            decision_id?: undefined;
+            success?: undefined;
+            outcome?: undefined;
+            caused_by?: undefined;
+            proof?: undefined;
+            gate_receipt_id?: undefined;
+            arbitration_receipt_id?: undefined;
+            owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
+            target?: undefined;
+            surfaces?: undefined;
+            auto_gate?: undefined;
+            visibility?: undefined;
+            model_usage?: undefined;
+            description?: undefined;
+            request_owner_link?: undefined;
+            operation_id?: undefined;
+            query?: undefined;
+            verbose?: undefined;
+            name?: undefined;
+            key_type?: undefined;
+            scopes?: undefined;
+            agent_ids?: undefined;
+            expires_at?: undefined;
+            id?: undefined;
+            status?: undefined;
+            limit?: undefined;
+            agentId?: undefined;
+            text?: undefined;
+            source?: undefined;
+            tags?: undefined;
+            actor?: undefined;
+            note?: undefined;
+            agentIds?: undefined;
+            format?: undefined;
+            memories?: undefined;
+            mode?: undefined;
+            from?: undefined;
+            to?: undefined;
+            shared?: undefined;
+            workflowId?: undefined;
+            instanceId?: undefined;
+            steps?: undefined;
+            inputs?: undefined;
+            stepCompleted?: undefined;
+            nextAgentId?: undefined;
+            contextUpdate?: undefined;
+            period?: undefined;
+            fast?: undefined;
+            role?: undefined;
+            sessionId?: undefined;
+            check_approval_receipt_id?: undefined;
+            objective?: undefined;
+            ownerIntent?: undefined;
+            conflictType?: undefined;
+            proposals?: undefined;
+            resource_type?: undefined;
+            resource?: undefined;
+            workflow_id?: undefined;
+            ttl_seconds?: undefined;
+            lease_id?: undefined;
+            lease_token?: undefined;
+            proof_pack_id?: undefined;
+            summary?: undefined;
+            evidence_refs?: undefined;
+            comparison_id?: undefined;
+            source_decision_id?: undefined;
+            workspace_binding_id?: undefined;
+            constraints?: undefined;
+            baseline?: undefined;
+            candidate?: undefined;
+            workflow_type?: undefined;
+            risk_level?: undefined;
+            evidence?: undefined;
+            decisionId?: undefined;
+            gateReceiptId?: undefined;
+            periodDays?: undefined;
+            bundle?: undefined;
+            cursor?: undefined;
+            decision?: undefined;
+            agent_id?: undefined;
+            project?: undefined;
+            workflow?: undefined;
+            agent?: undefined;
+            selected_mode?: undefined;
+            selection_source?: undefined;
+            rules?: undefined;
+            project_key?: undefined;
+            profile_id?: undefined;
+            profile_name?: undefined;
+            riskTolerance?: undefined;
+            requiresApproval?: undefined;
+            release_id?: undefined;
+            pr_url?: undefined;
+            commit_sha?: undefined;
+            environment?: undefined;
+            tests?: undefined;
+            smoke_result?: undefined;
+            rollback_plan?: undefined;
+            prod_health?: undefined;
+            incident_summary?: undefined;
+            to_agent_id?: undefined;
+            task?: undefined;
+            from_agent_id?: undefined;
+            checkpoint?: undefined;
+            stale_after_seconds?: undefined;
+            handoffId?: undefined;
+            result_summary?: undefined;
+            autoCommitOpen?: undefined;
+            detectedId?: undefined;
+            industry?: undefined;
+            category?: undefined;
+            slug?: undefined;
+        };
+        required: never[];
+        additionalProperties?: undefined;
+        oneOf?: undefined;
+    };
+} | {
+    name: string;
+    description: string;
+    inputSchema: {
+        type: string;
+        properties: {
             id: {
                 type: string;
                 description: string;
@@ -1550,6 +1708,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -1559,6 +1718,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -1587,7 +1747,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -1706,6 +1865,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -1714,6 +1874,7 @@ export declare const TOOLS: ({
             description?: undefined;
             request_owner_link?: undefined;
             operation_id?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -1740,7 +1901,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -1867,6 +2027,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -1876,6 +2037,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -1899,7 +2061,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -2011,6 +2172,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -2020,6 +2182,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -2046,7 +2209,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -2161,6 +2323,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -2170,6 +2333,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -2196,7 +2360,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -2311,6 +2474,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -2320,6 +2484,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -2346,7 +2511,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -2472,6 +2636,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -2481,6 +2646,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -2508,7 +2674,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -2644,6 +2809,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -2652,6 +2818,7 @@ export declare const TOOLS: ({
             description?: undefined;
             request_owner_link?: undefined;
             operation_id?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -2674,7 +2841,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -2858,6 +3024,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -2866,6 +3033,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             key_type?: undefined;
             scopes?: undefined;
             agent_ids?: undefined;
@@ -2884,7 +3052,6 @@ export declare const TOOLS: ({
             to?: undefined;
             shared?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -2988,6 +3155,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -2997,6 +3165,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -3025,7 +3194,6 @@ export declare const TOOLS: ({
             stepCompleted?: undefined;
             nextAgentId?: undefined;
             contextUpdate?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -3137,6 +3305,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -3276,6 +3445,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -3285,6 +3455,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -3314,7 +3485,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
@@ -3421,6 +3591,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -3430,6 +3601,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -3457,7 +3629,6 @@ export declare const TOOLS: ({
             stepCompleted?: undefined;
             nextAgentId?: undefined;
             contextUpdate?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -3592,6 +3763,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             auto_gate?: undefined;
             visibility?: undefined;
@@ -3757,6 +3929,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             auto_gate?: undefined;
             visibility?: undefined;
@@ -3765,6 +3938,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -3793,7 +3967,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             check_approval_receipt_id?: undefined;
             objective?: undefined;
@@ -3940,6 +4113,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             auto_gate?: undefined;
             visibility?: undefined;
@@ -4167,6 +4341,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             auto_gate?: undefined;
             visibility?: undefined;
@@ -4175,6 +4350,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -4203,7 +4379,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             check_approval_receipt_id?: undefined;
@@ -4356,6 +4531,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -4365,6 +4541,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -4392,7 +4569,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -4577,6 +4753,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -4586,6 +4763,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -4615,7 +4793,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -4739,6 +4916,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -4748,6 +4926,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -4777,7 +4956,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -4884,6 +5062,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -4893,6 +5072,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -4920,7 +5100,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -5028,6 +5207,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -5037,6 +5217,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -5066,7 +5247,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -5206,6 +5386,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -5215,6 +5396,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -5240,7 +5422,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -5356,6 +5537,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -5365,6 +5547,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -5394,7 +5577,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -5504,6 +5686,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -5512,6 +5695,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             key_type?: undefined;
             scopes?: undefined;
             agent_ids?: undefined;
@@ -5540,7 +5724,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -5647,6 +5830,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -5656,6 +5840,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -5685,7 +5870,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -5803,6 +5987,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -5812,6 +5997,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -5841,7 +6027,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -5956,6 +6141,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -5964,6 +6150,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -5993,7 +6180,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -6109,6 +6295,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -6117,6 +6304,7 @@ export declare const TOOLS: ({
             description?: undefined;
             request_owner_link?: undefined;
             operation_id?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -6144,7 +6332,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -6279,6 +6466,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -6288,6 +6476,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -6316,7 +6505,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -6425,6 +6613,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -6434,6 +6623,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -6463,7 +6653,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -6571,6 +6760,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -6580,6 +6770,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -6608,7 +6799,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -6697,6 +6887,10 @@ export declare const TOOLS: ({
                 minimum?: undefined;
                 maximum?: undefined;
             };
+            verbose: {
+                type: string;
+                description: string;
+            };
             taskType?: undefined;
             autoWarn?: undefined;
             idempotency_key?: undefined;
@@ -6720,6 +6914,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -6755,7 +6950,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -6859,6 +7053,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -6868,6 +7063,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -6897,7 +7093,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -7000,6 +7195,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -7009,6 +7205,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -7038,7 +7235,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -7151,6 +7347,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -7160,6 +7357,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -7188,7 +7386,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;
@@ -7290,6 +7487,7 @@ export declare const TOOLS: ({
             gate_receipt_id?: undefined;
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
+            failure_cause_code?: undefined;
             target?: undefined;
             surfaces?: undefined;
             auto_gate?: undefined;
@@ -7299,6 +7497,7 @@ export declare const TOOLS: ({
             request_owner_link?: undefined;
             operation_id?: undefined;
             query?: undefined;
+            verbose?: undefined;
             name?: undefined;
             key_type?: undefined;
             scopes?: undefined;
@@ -7328,7 +7527,6 @@ export declare const TOOLS: ({
             nextAgentId?: undefined;
             contextUpdate?: undefined;
             period?: undefined;
-            verbose?: undefined;
             fast?: undefined;
             role?: undefined;
             sessionId?: undefined;

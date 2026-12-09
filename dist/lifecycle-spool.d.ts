@@ -22,6 +22,7 @@ export type LifecycleEvent = {
 };
 type RetryReason = 'network_error' | 'ack_timeout' | 'transient_http' | 'rate_limited' | 'authentication_rejected' | 'schema_rejected' | 'permanent_http' | 'retry_after_invalid';
 export declare const BACKGROUND_NUDGE_MAX_LIFETIME_MS = 25000;
+export declare const EMPTY_LEGACY_SPOOL_GRACE_MS = 60000;
 export type LifecycleSpoolStatus = {
     state: 'clear' | 'pending' | 'attention_required';
     pending: number;
@@ -46,6 +47,7 @@ export type LifecycleSpoolStatus = {
     other_namespaces: {
         state: 'clear' | 'attention_required';
         count: number;
+        non_empty_count: number;
         count_exact: boolean;
         scanned: number;
         scan_limit: number;

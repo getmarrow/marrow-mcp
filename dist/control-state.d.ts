@@ -22,3 +22,4 @@ export declare function readLocalControlState(options?: {
     home?: string;
 }): LocalControlState;
 export declare function localControlEvidence(bypassRecordingAvailable: boolean): Record<string, unknown>;
+export declare function shouldSurfaceLocalControlInCompactMode(localControl: Record<string, unknown>, hostCapability: Record<string, unknown> | null | undefined): boolean;

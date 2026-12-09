@@ -146,24 +146,68 @@ export function normalizeRuntimePlanCapability(
   };
 }
 
+const HARD_GATE_ALLOW_DECISIONS = new Set(['allow', 'proceed', 'warn']);
+const ENFORCED_HOLD_DECISIONS = new Set([
+  'review_required',
+  'owner_approval_required',
+  'block',
+  'deny',
+  'denied',
+]);
+
+function resolvedEnforcementDecision(runtime: MarrowAgentRuntimeResult): string {
+  const topLevel = (runtime as MarrowAgentRuntimeResult & { enforcement_decision?: unknown }).enforcement_decision;
+  return String(runtime.risk_gate.enforcement_decision ?? topLevel ?? '').toLowerCase();
+}
+
 function authoritativeHardGate(
   runtime: MarrowAgentRuntimeResult,
   planCapability: MarrowRuntimePlanCapability | null,
 ): boolean {
-  if (runtime.risk_gate.enforced === false
+  if (runtime.ok === false
+    || runtime.risk_gate.enforced === false
     || planCapability?.production_enforcement_entitled === false
     || planCapability?.mode === 'advisory'
     || planCapability?.mode === 'pilot') {
     return false;
   }
-  const enforcementDecision = String(runtime.risk_gate.enforcement_decision || '').toLowerCase();
+  const gateDecision = String(runtime.risk_gate.decision || '').toLowerCase();
+  const enforcementDecision = resolvedEnforcementDecision(runtime);
   const explicitEnforcement = runtime.risk_gate.enforced === true
-    && ['allow', 'proceed', 'warn'].includes(enforcementDecision);
+    && runtime.risk_gate.allow === true
+    && HARD_GATE_ALLOW_DECISIONS.has(enforcementDecision);
   const serverRequiredSlimGate = (runtime as MarrowAgentRuntimeResult & { response_mode?: unknown }).response_mode === 'slim'
     && runtime.risk_gate.enforced == null
     && !enforcementDecision
-    && runtime.gate_receipt?.required === true;
+    && runtime.gate_receipt?.required === true
+    && runtime.risk_gate.allow === true
+    && HARD_GATE_ALLOW_DECISIONS.has(gateDecision);
   return explicitEnforcement || serverRequiredSlimGate;
+}
+
+function authoritativeEnforcedHold(
+  runtime: MarrowAgentRuntimeResult,
+  planCapability: MarrowRuntimePlanCapability | null,
+): boolean {
+  if (runtime.ok === false
+    || runtime.risk_gate.allow !== false
+    || runtime.risk_gate.enforced === false
+    || planCapability?.production_enforcement_entitled === false
+    || planCapability?.mode === 'advisory'
+    || planCapability?.mode === 'pilot') {
+    return false;
+  }
+  const gateDecision = String(runtime.risk_gate.decision || '').toLowerCase();
+  const enforcementDecision = resolvedEnforcementDecision(runtime);
+  const explicitHold = runtime.risk_gate.enforced === true
+    && (ENFORCED_HOLD_DECISIONS.has(enforcementDecision)
+      || (!enforcementDecision && ENFORCED_HOLD_DECISIONS.has(gateDecision)));
+  const serverRequiredSlimHold = (runtime as MarrowAgentRuntimeResult & { response_mode?: unknown }).response_mode === 'slim'
+    && runtime.risk_gate.enforced == null
+    && !enforcementDecision
+    && runtime.gate_receipt?.required === true
+    && ENFORCED_HOLD_DECISIONS.has(gateDecision);
+  return explicitHold || serverRequiredSlimHold;
 }
 
 function hasOutcomeObservationOnlyMarker(runtime: MarrowAgentRuntimeResult): boolean {
@@ -374,16 +418,36 @@ function withAuthorizationTruth(runtime: MarrowAgentRuntimeResult): MarrowAgentR
   const planCapability = normalizeRuntimePlanCapability(normalizedRuntime, normalizedRuntime.risk_gate);
   const hardGate = Boolean(runtimeAuthorization)
     && authoritativeHardGate(normalizedRuntime, planCapability);
+  const enforcedHold = !hardGate
+    && Boolean(runtimeAuthorization)
+    && authoritativeEnforcedHold(normalizedRuntime, planCapability);
   const advisory = normalizedRuntime.risk_gate.enforced === false
     || planCapability?.production_enforcement_entitled === false
     || planCapability?.mode === 'advisory'
     || planCapability?.mode === 'pilot';
+  const enforcementDecision = resolvedEnforcementDecision(normalizedRuntime);
+  const lowRiskAllowed = !hardGate
+    && !enforcedHold
+    && !advisory
+    && Boolean(runtimeAuthorization)
+    && normalizedRuntime.ok !== false
+    && isLowRiskAllowed
+    && (!enforcementDecision || enforcementDecision === 'allow' || enforcementDecision === 'proceed');
+  const authorizationState: MarrowAgentRuntimeResult['authorization_state'] = hardGate
+    ? 'hard_gate'
+    : enforcedHold
+      ? 'enforced_hold'
+      : advisory
+        ? 'advisory_only'
+        : lowRiskAllowed
+          ? 'low_risk_allowed'
+          : 'unverified';
   return normalizeRiskBriefField({
     ...normalizedRuntime,
     ...(planCapability ? { plan_capability: planCapability } : {}),
     fresh_runtime_response: true,
     guidance_obtained: true,
-    authorization_state: hardGate ? 'hard_gate' : advisory ? 'advisory_only' : 'unverified',
+    authorization_state: authorizationState,
     hard_gate_obtained: hardGate,
   } as MarrowAgentRuntimeResult & Record<string, unknown>) as MarrowAgentRuntimeResult;
 }

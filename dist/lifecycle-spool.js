@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BACKGROUND_NUDGE_MAX_LIFETIME_MS = exports.LIFECYCLE_EVENT_TYPES = void 0;
+exports.EMPTY_LEGACY_SPOOL_GRACE_MS = exports.BACKGROUND_NUDGE_MAX_LIFETIME_MS = exports.LIFECYCLE_EVENT_TYPES = void 0;
 exports.lifecycleSpoolStatus = lifecycleSpoolStatus;
 exports.shouldNudgeLifecycleSpool = shouldNudgeLifecycleSpool;
 exports.quarantineLegacyNamespaces = quarantineLegacyNamespaces;
@@ -80,6 +80,7 @@ const RECOVERY_COOLDOWN_MS = 15 * 60_000;
 const RECOVERY_MAX_EVENTS_PER_NUDGE = 5;
 const NAMESPACE_JSON_RE = /^mcp-[a-f0-9]{20}\.json$/;
 const NAMESPACE_LOCK_RE = /^mcp-[a-f0-9]{20}\.json\.lock$/;
+exports.EMPTY_LEGACY_SPOOL_GRACE_MS = 60_000;
 const LOCK_WAIT_MS = 20;
 // Wall-clock wait budget for one acquisition. An attempt count stretched or shrank with
 // scheduler oversleep under load; a deadline does not.
@@ -531,6 +532,7 @@ function clearOtherNamespaceStatus() {
     return {
         state: 'clear',
         count: 0,
+        non_empty_count: 0,
         count_exact: true,
         scanned: 0,
         scan_limit: MAX_NAMESPACE_FILES,
@@ -547,7 +549,7 @@ function clearOtherNamespaceStatus() {
         safe_quarantine_action: null,
     };
 }
-function readInventoryEvents(path) {
+function readInventoryFile(path) {
     assertSafeFile(path, 'spool file');
     const before = (0, node_fs_1.lstatSync)(path);
     if (before.size > MAX_SPOOL_BYTES)
@@ -568,10 +570,94 @@ function readInventoryEvents(path) {
         const parsed = JSON.parse((0, node_fs_1.readFileSync)(descriptor, 'utf8'));
         if (!Array.isArray(parsed) || parsed.length > MAX_EVENTS)
             throw new Error('invalid lifecycle spool');
-        return parsed.map(validateStoredEvent);
+        return {
+            events: parsed.map(validateStoredEvent),
+            dev: opened.dev,
+            ino: opened.ino,
+            mtimeMs: opened.mtimeMs,
+        };
     }
     finally {
         (0, node_fs_1.closeSync)(descriptor);
+    }
+}
+function isPrivateOwnedDirectory(dirPath) {
+    try {
+        const resolved = (0, node_path_1.resolve)(dirPath);
+        const stat = (0, node_fs_1.lstatSync)(resolved);
+        const uid = currentUid();
+        return !stat.isSymbolicLink()
+            && stat.isDirectory()
+            && (0, node_fs_1.realpathSync)(resolved) === resolved
+            && (uid === null || stat.uid === uid)
+            && (stat.mode & 0o077) === 0;
+    }
+    catch {
+        return false;
+    }
+}
+function tryPruneEmptyLegacyFile(path, expectedDev, expectedIno, now) {
+    const lockPath = `${path}.lock`;
+    let lockFd = null;
+    let lockIno = null;
+    try {
+        lockFd = (0, node_fs_1.openSync)(lockPath, 'wx', 0o600);
+        lockIno = (0, node_fs_1.fstatSync)(lockFd).ino;
+    }
+    catch {
+        return false;
+    }
+    try {
+        const before = (0, node_fs_1.lstatSync)(path);
+        const uid = currentUid();
+        if (before.isSymbolicLink() || !before.isFile())
+            return false;
+        if (before.dev !== expectedDev || before.ino !== expectedIno)
+            return false;
+        if (uid !== null && before.uid !== uid)
+            return false;
+        if ((before.mode & 0o077) !== 0)
+            return false;
+        if (before.size > MAX_SPOOL_BYTES)
+            return false;
+        if (now - before.mtimeMs < exports.EMPTY_LEGACY_SPOOL_GRACE_MS)
+            return false;
+        const fd = (0, node_fs_1.openSync)(path, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW | node_fs_1.constants.O_NONBLOCK);
+        let stillEmpty = false;
+        try {
+            const opened = (0, node_fs_1.fstatSync)(fd);
+            if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino)
+                return false;
+            if (uid !== null && opened.uid !== uid)
+                return false;
+            if ((opened.mode & 0o077) !== 0)
+                return false;
+            if (opened.size > MAX_SPOOL_BYTES)
+                return false;
+            if (now - opened.mtimeMs < exports.EMPTY_LEGACY_SPOOL_GRACE_MS)
+                return false;
+            const parsed = JSON.parse((0, node_fs_1.readFileSync)(fd, 'utf8'));
+            stillEmpty = Array.isArray(parsed) && parsed.length === 0;
+        }
+        finally {
+            (0, node_fs_1.closeSync)(fd);
+        }
+        if (!stillEmpty)
+            return false;
+        (0, node_fs_1.unlinkSync)(path);
+        return true;
+    }
+    catch {
+        return false;
+    }
+    finally {
+        if (lockFd !== null)
+            (0, node_fs_1.closeSync)(lockFd);
+        try {
+            if (lockIno !== null && (0, node_fs_1.lstatSync)(lockPath).ino === lockIno)
+                (0, node_fs_1.unlinkSync)(lockPath);
+        }
+        catch { /* lock already removed */ }
     }
 }
 function otherNamespaceStatus(currentPath, ownsParent) {
@@ -606,13 +692,27 @@ function otherNamespaceStatus(currentPath, ownsParent) {
     }
     const truncated = names.length > MAX_NAMESPACE_FILES || directoryEntriesTruncated;
     const inspectedNames = names.slice(0, MAX_NAMESPACE_FILES).sort();
+    const privateParent = isPrivateOwnedDirectory(parent);
+    const now = Date.now();
     let pending = 0;
     let failed = 0;
     let unreadable = 0;
+    let nonEmptyCount = 0;
+    let prunedEmpty = 0;
     for (const name of inspectedNames) {
         const path = (0, node_path_1.join)(parent, name);
         try {
-            for (const event of readInventoryEvents(path)) {
+            const inspected = readInventoryFile(path);
+            if (inspected.events.length === 0) {
+                if (privateParent
+                    && now - inspected.mtimeMs >= exports.EMPTY_LEGACY_SPOOL_GRACE_MS
+                    && tryPruneEmptyLegacyFile(path, inspected.dev, inspected.ino, now)) {
+                    prunedEmpty += 1;
+                }
+                continue;
+            }
+            nonEmptyCount += 1;
+            for (const event of inspected.events) {
                 if (event.delivery_state === 'dead_letter')
                     failed += 1;
                 else
@@ -626,7 +726,8 @@ function otherNamespaceStatus(currentPath, ownsParent) {
     const attention = pending > 0 || failed > 0 || unreadable > 0 || truncated;
     return {
         state: attention ? 'attention_required' : 'clear',
-        count: names.length,
+        count: Math.max(0, names.length - prunedEmpty),
+        non_empty_count: nonEmptyCount,
         count_exact: !truncated,
         scanned: inspectedNames.length,
         scan_limit: MAX_NAMESPACE_FILES,

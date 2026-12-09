@@ -1,14 +1,17 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 
-const { normalizeRuntimeResult } = require('../dist/runtime-contract.js');
-const { recordLifecycleEvent } = require('../dist/lifecycle-spool.js');
+const { highRiskRuntimeCanClose, normalizeRuntimeResult } = require('../dist/runtime-contract.js');
+const { EMPTY_LEGACY_SPOOL_GRACE_MS, lifecycleSpoolStatus, recordLifecycleEvent } = require('../dist/lifecycle-spool.js');
+const { shouldSurfaceLocalControlInCompactMode } = require('../dist/control-state.js');
+const { TOOLS } = require('../dist/tool-catalog.js');
+const { marrowCommit } = require('../dist/index.js');
 
 function runMcpCalls(calls, mockScriptBody, options = {}) {
   const home = options.home || mkdtempSync(join(tmpdir(), 'marrow-compact-dedup-'));
@@ -154,7 +157,7 @@ test('compact marrow_agent_runtime preserves extra status diagnostic keys while 
   assert.deepEqual(compact.status, { detail: 'replica_lag' });
 });
 
-test('compact marrow_agent_runtime surfaces degraded lifecycle_spool, disabled local_control, and failing control_path immediately', async () => {
+test('compact marrow_agent_runtime suppresses pure-MCP disabled local_control nag while surfacing degraded lifecycle_spool, failing control_path, verbose/status local_control, and local_control errors', async () => {
   const home = mkdtempSync(join(tmpdir(), 'marrow-compact-degraded-'));
   const prevHome = process.env.HOME;
   try {
@@ -186,7 +189,7 @@ test('compact marrow_agent_runtime surfaces degraded lifecycle_spool, disabled l
       },
     });
 
-    // 2. First runtime call fails (500) so control_path records failure_count >= 1; second call succeeds.
+    // 2. First runtime call fails (400) so control_path records failure_count >= 1; second call succeeds.
     const okData = {
       ok: true,
       action: 'git status',
@@ -211,6 +214,12 @@ globalThis.fetch = async (input, init = {}) => {
     await failSettled;
     return Response.json({ data: ${JSON.stringify(okData)} }, { status: 200 });
   }
+  if (url.pathname === '/v1/analytics/agent-status') {
+    return Response.json({ data: { ok: true, connected: true } }, { status: 200 });
+  }
+  if (url.pathname === '/v1/agent/context') {
+    return Response.json({ data: {} }, { status: 200 });
+  }
   return Response.json({ error: 'service unavailable' }, { status: 503 });
 };
 `;
@@ -218,17 +227,62 @@ globalThis.fetch = async (input, init = {}) => {
     const { byId } = runMcpCalls([
       { name: 'marrow_agent_runtime', arguments: { action: 'failing action' } },
       { name: 'marrow_agent_runtime', arguments: { action: 'git status' } },
+      { name: 'marrow_agent_runtime', arguments: { action: 'git status', verbose: true } },
+      { name: 'marrow_agent_status', arguments: {} },
     ], mockScript, { home, env: { MARROW_BACKGROUND_NUDGE: 'false' } });
 
     const second = JSON.parse(byId.get(3).result.content[0].text);
-    assert.equal(second.local_control.enabled, false);
-    assert.equal(second.local_control.state, 'disabled');
+    assert.equal('local_control' in second, false, 'pure MCP compact runtime should omit disabled local_control nag');
     assert.ok(second.lifecycle_spool, 'non-clear lifecycle_spool must be emitted in compact mode');
     assert.equal(second.lifecycle_spool.pending, 1);
     assert.ok(second.control_path, 'failing control_path must be emitted in compact mode');
     assert.ok(second.control_path.failure_count >= 1);
     assert.equal('host_capability' in second, false, 'process-constant host_capability still omitted in compact mode');
     assert.equal('mcp_tool_profile' in second, false, 'process-constant mcp_tool_profile still omitted in compact mode');
+
+    // Verbose runtime and marrow_agent_status still preserve disabled local_control.
+    const verboseRuntime = JSON.parse(byId.get(4).result.content[0].text);
+    assert.equal(verboseRuntime.local_control.enabled, false);
+    assert.equal(verboseRuntime.local_control.state, 'disabled');
+    const agentStatus = JSON.parse(byId.get(5).result.content[0].text);
+    assert.equal(agentStatus.local_control.enabled, false);
+    assert.equal(agentStatus.local_control.state, 'disabled');
+
+    // Corrupt control.json (state === 'error') MUST ALWAYS surface in compact runtime mode.
+    writeFileSync(controlPath, '{broken-json', { mode: 0o600 });
+    chmodSync(controlPath, 0o600);
+    const { byId: errorById } = runMcpCalls([
+      { name: 'marrow_agent_runtime', arguments: { action: 'git status' } },
+    ], staticRouteMock({ '/v1/agent/runtime': { body: { data: okData } } }), {
+      home,
+      env: { MARROW_BACKGROUND_NUDGE: 'false' },
+    });
+    const errorRuntime = JSON.parse(errorById.get(2).result.content[0].text);
+    assert.equal(errorRuntime.local_control.state, 'error');
+    assert.equal(errorRuntime.local_control.enabled, false);
+
+    // Direct helper check: non-pure-MCP host still surfaces disabled local_control.
+    assert.equal(
+      shouldSurfaceLocalControlInCompactMode(
+        { enabled: false, state: 'disabled' },
+        { passive_hooks: { provided_by_mcp_transport: false } },
+      ),
+      false,
+    );
+    assert.equal(
+      shouldSurfaceLocalControlInCompactMode(
+        { enabled: false, state: 'disabled' },
+        { passive_hooks: { provided_by_mcp_transport: true } },
+      ),
+      true,
+    );
+    assert.equal(
+      shouldSurfaceLocalControlInCompactMode(
+        { enabled: false, state: 'error' },
+        { passive_hooks: { provided_by_mcp_transport: false } },
+      ),
+      true,
+    );
   } finally {
     process.env.HOME = prevHome;
     rmSync(home, { recursive: true, force: true });
@@ -511,4 +565,372 @@ test('rewriteRuntimeHttpPathsToMcp never corrupts full URLs, prefixed paths, or 
     compact.before_you_act,
     'Skip marrow_think, keep https://api.getmarrow.ai/v1/agent/commit and /v1/agent/commit?mode=check untouched.',
   );
+});
+
+test('withAuthorizationTruth reports low_risk_allowed and enforced_hold accurately while failing closed to unverified', () => {
+  // 1. Healthy slim low-risk allow/proceed -> low_risk_allowed (not unverified, not high-risk closable)
+  for (const decision of ['allow', 'proceed']) {
+    const slimLow = normalizeRuntimeResult({
+      response_mode: 'slim',
+      ok: true,
+      decision,
+      risk_level: 'low',
+      gate_required: false,
+      proof_required: false,
+      proof_complete: true,
+      gate_receipt_id: `fast_gate_${decision}_1`,
+      action: 'git status',
+    });
+    assert.ok(slimLow);
+    assert.equal(slimLow.authorization_state, 'low_risk_allowed');
+    assert.equal(slimLow.hard_gate_obtained, false);
+    assert.equal(highRiskRuntimeCanClose(slimLow, { checks: 'pass' }, `fast_gate_${decision}_1`), false);
+  }
+
+  // 2. Enforced block and review_required holds (both expanded and slim) -> enforced_hold (not unverified, not closable)
+  for (const holdDecision of ['block', 'review_required', 'owner_approval_required', 'deny']) {
+    const expandedHold = normalizeRuntimeResult({
+      ok: true,
+      action: 'drop database prod',
+      agent_id: 'agent-1',
+      session_id: 's1',
+      gate_receipt_id: `gate_hold_${holdDecision}`,
+      gate_receipt: { id: `gate_hold_${holdDecision}`, required: true, decision: holdDecision },
+      risk_gate: {
+        allow: false,
+        decision: holdDecision,
+        enforced: true,
+        enforcement_decision: holdDecision,
+        gate_required: true,
+        risk_level: 'high',
+        reasons: ['destructive'],
+      },
+      proof_pack: { required: true, enforced: true, fields: [], missing: [], complete: false, commit_endpoint: '/v1/agent/commit', rule: 'required' },
+      exact_next_action: 'Wait for approval.',
+    });
+    assert.ok(expandedHold);
+    assert.equal(expandedHold.authorization_state, 'enforced_hold');
+    assert.equal(expandedHold.hard_gate_obtained, false);
+    assert.equal(highRiskRuntimeCanClose(expandedHold, { checks: 'pass' }, `gate_hold_${holdDecision}`), false);
+
+    const slimHold = normalizeRuntimeResult({
+      response_mode: 'slim',
+      ok: true,
+      decision: holdDecision,
+      risk_level: 'high',
+      gate_required: true,
+      proof_required: true,
+      proof_complete: false,
+      gate_receipt_id: `gate_slim_${holdDecision}`,
+      risk_gate_enforced: true,
+      enforcement_decision: holdDecision,
+      action: 'drop database prod',
+    });
+    assert.ok(slimHold);
+    assert.equal(slimHold.authorization_state, 'enforced_hold');
+    assert.equal(slimHold.hard_gate_obtained, false);
+    assert.equal(highRiskRuntimeCanClose(slimHold, { checks: 'pass' }, `gate_slim_${holdDecision}`), false);
+  }
+
+  // 3. Fail-closed degraded / unverified cases MUST remain 'unverified'
+  const unverifiedCases = [
+    ['missing receipt on low-risk slim', {
+      response_mode: 'slim',
+      ok: true,
+      decision: 'allow',
+      risk_level: 'low',
+      gate_required: false,
+      proof_required: false,
+      proof_complete: true,
+      gate_receipt_id: null,
+      action: 'git status',
+    }],
+    ['ok: false on low-risk expanded', {
+      ok: false,
+      action: 'git status',
+      gate_receipt_id: 'fast_gate_err_1',
+      gate_receipt: { id: 'fast_gate_err_1', required: false, decision: 'allow' },
+      risk_gate: { allow: true, decision: 'allow', risk_level: 'low', gate_required: false, reasons: [] },
+      proof_pack: { required: false, enforced: false, fields: [], missing: [], complete: true, commit_endpoint: '/v1/agent/commit', rule: 'none' },
+    }],
+    ['high-risk allow with gate_required: false and no enforcement', {
+      response_mode: 'slim',
+      ok: true,
+      decision: 'allow',
+      risk_level: 'high',
+      gate_required: false,
+      proof_required: true,
+      proof_complete: true,
+      gate_receipt_id: 'gate-high-unverified',
+      action: 'deploy prod',
+    }],
+    ['block hold with ok: false', {
+      ok: false,
+      action: 'deploy prod',
+      gate_receipt_id: 'gate-block-err',
+      gate_receipt: { id: 'gate-block-err', required: true, decision: 'block' },
+      risk_gate: { allow: false, decision: 'block', enforced: true, enforcement_decision: 'block', risk_level: 'high', reasons: [] },
+      proof_pack: { required: true, enforced: true, fields: [], missing: [], complete: false, commit_endpoint: '/v1/agent/commit', rule: 'required' },
+    }],
+  ];
+  for (const [label, raw] of unverifiedCases) {
+    const normalized = normalizeRuntimeResult(raw);
+    assert.ok(normalized, label);
+    assert.equal(normalized.authorization_state, 'unverified', `${label}: must stay unverified`);
+    assert.equal(normalized.hard_gate_obtained, false, `${label}: hard_gate_obtained must be false`);
+  }
+});
+
+test('empty [] legacy spool files are excluded from legacy_namespaces and safely pruned after grace period', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'marrow-empty-legacy-spool-'));
+  const prevHome = process.env.HOME;
+  const prevSpool = process.env.MARROW_EVENT_SPOOL_PATH;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  process.env.HOME = home;
+  try {
+    const spoolDir = join(home, '.marrow', 'spool');
+    mkdirSync(spoolDir, { recursive: true, mode: 0o700 });
+    chmodSync(spoolDir, 0o700);
+
+    // 1. Old empty legacy file (> grace period) -> should be excluded AND unlinked.
+    const oldEmpty = join(spoolDir, 'mcp-11111111111111111111.json');
+    writeFileSync(oldEmpty, '[]', { mode: 0o600 });
+    chmodSync(oldEmpty, 0o600);
+    const oldTime = new Date(Date.now() - EMPTY_LEGACY_SPOOL_GRACE_MS - 10_000);
+    utimesSync(oldEmpty, oldTime, oldTime);
+
+    // 2. Fresh empty legacy file (< grace period) -> excluded from non_empty_count / legacy_namespaces, NOT unlinked yet.
+    const freshEmpty = join(spoolDir, 'mcp-22222222222222222222.json');
+    writeFileSync(freshEmpty, '[]', { mode: 0o600 });
+    chmodSync(freshEmpty, 0o600);
+
+    // 3. Old empty legacy file with active .lock -> NOT unlinked while locked.
+    const lockedEmpty = join(spoolDir, 'mcp-33333333333333333333.json');
+    writeFileSync(lockedEmpty, '[]', { mode: 0o600 });
+    chmodSync(lockedEmpty, 0o600);
+    utimesSync(lockedEmpty, oldTime, oldTime);
+    writeFileSync(`${lockedEmpty}.lock`, '', { mode: 0o600 });
+
+    // 4. Symlink to an external empty file -> NEVER unlinked, reported unreadable.
+    const outsideTarget = join(home, 'outside-empty.json');
+    writeFileSync(outsideTarget, '[]', { mode: 0o600 });
+    const symlinkLegacy = join(spoolDir, 'mcp-44444444444444444444.json');
+    symlinkSync(outsideTarget, symlinkLegacy);
+
+    const status = lifecycleSpoolStatus({ apiKey: 'active-empty-prune-key', agentId: 'agent-1' });
+    assert.equal(existsSync(oldEmpty), false, 'old verified-empty legacy file should be safely unlinked');
+    assert.equal(existsSync(freshEmpty), true, 'fresh empty legacy file within grace period should remain');
+    assert.equal(existsSync(lockedEmpty), true, 'locked empty legacy file should not be unlinked');
+    assert.equal(lstatSync(symlinkLegacy).isSymbolicLink(), true, 'symlink legacy entry must never be unlinked');
+    assert.equal(existsSync(outsideTarget), true, 'symlink target must never be touched');
+    assert.equal(status.other_namespaces.non_empty_count, 0, '0-event files must not count as non-empty legacy namespaces');
+    assert.equal(status.other_namespaces.unreadable, 1, 'symlink must remain flagged unreadable');
+
+    // Remove the symlink and the test lock file, then add 1 real pending legacy file -> non_empty_count becomes 1.
+    rmSync(symlinkLegacy, { force: true });
+    rmSync(`${lockedEmpty}.lock`, { force: true });
+    await recordLifecycleEvent({
+      apiKey: 'legacy-nonempty-key',
+      baseUrl: 'https://api.example.test',
+      deferDelivery: true,
+      event: {
+        event_id: 'evt-legacy-real-1',
+        event_type: 'session_completed',
+        agent_id: 'agent-1',
+        session_id: 's-legacy',
+        action: 'legacy real event',
+      },
+    });
+    const afterReal = lifecycleSpoolStatus({ apiKey: 'active-empty-prune-key', agentId: 'agent-1' });
+    assert.equal(afterReal.other_namespaces.non_empty_count, 1);
+    assert.equal(afterReal.other_namespaces.pending, 1);
+    assert.equal(afterReal.other_namespaces.state, 'attention_required');
+    assert.equal(existsSync(lockedEmpty), false, 'now-unlocked old empty legacy file should be pruned');
+
+    // Verify MCP response lifecycle_spool.legacy_namespaces reports 0 when only empty legacy files exist.
+    const { byId } = runMcpCalls(
+      [{ name: 'marrow_agent_runtime', arguments: { action: 'git status', verbose: true } }],
+      staticRouteMock({
+        '/v1/agent/runtime': {
+          body: {
+            data: {
+              ok: true,
+              action: 'git status',
+              gate_receipt_id: 'fast_gate_spool_1',
+              risk_gate: { allow: true, decision: 'allow', risk_level: 'low', gate_required: false, reasons: [] },
+              proof_pack: { required: false, complete: true, fields: [], missing: [] },
+            },
+          },
+        },
+      }),
+      { home, env: { MARROW_API_KEY: 'active-empty-prune-key', MARROW_FLEET_AGENT_ID: 'agent-1', MARROW_BACKGROUND_NUDGE: 'false' } },
+    );
+    const runtimePayload = JSON.parse(byId.get(2).result.content[0].text);
+    assert.equal(runtimePayload.lifecycle_spool.legacy_namespaces, 0);
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevSpool === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = prevSpool;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('initialize instructions and marrow_commit schema reference top-level gate_receipt_id and failure_cause_code', () => {
+  const commitTool = TOOLS.find((t) => t.name === 'marrow_commit');
+  assert.ok(commitTool);
+  assert.match(commitTool.inputSchema.properties.gate_receipt_id.description, /Top-level gate_receipt_id from marrow_agent_runtime/);
+  assert.match(commitTool.inputSchema.properties.gate_receipt_id.description, /runtime_authorization\.id in verbose mode/);
+  assert.equal(commitTool.inputSchema.properties.failure_cause_code.pattern, '^[a-z][a-z_]{1,39}$');
+
+  const { byId } = runMcpCalls([], staticRouteMock({}), { env: { MARROW_AUTO_ENROLL: 'true' } });
+  const instructions = byId.get(1).result.instructions;
+  assert.match(instructions, /top-level runtime\.gate_receipt_id separate as gate_receipt_id/);
+  assert.match(instructions, /runtime_authorization\.id in verbose mode/);
+});
+
+test('compact marrow_status, marrow_ask, and marrow_handoff_status trim host_capability boilerplate and preserve full detail on verbose or degraded state', () => {
+  const routes = {
+    '/v1/agent/status': { body: { data: { ok: true, health: 'healthy', decision_count: 12 } } },
+    '/v1/analytics/decision-brief': { body: { data: { summary: 'Use verified proof before merge.', risk: { level: 'low', reasons: [], similar_failures: [] }, lessons: [] } } },
+    '/v1/fleet/handoffs/status': { body: { data: { ok: true, handoffs: [], summary: { pending: 0 } } } },
+  };
+  const { byId } = runMcpCalls([
+    { name: 'marrow_status', arguments: {} },
+    { name: 'marrow_status', arguments: { verbose: true } },
+    { name: 'marrow_ask', arguments: { query: 'what broke deploys?' } },
+    { name: 'marrow_ask', arguments: { query: 'what broke deploys?', verbose: true } },
+    { name: 'marrow_handoff_status', arguments: {} },
+    { name: 'marrow_handoff_status', arguments: { verbose: true } },
+  ], staticRouteMock(routes), { env: { MARROW_TOOL_PROFILE: 'core' } });
+
+  for (const [label, compactId, verboseId] of [
+    ['marrow_status', 2, 3],
+    ['marrow_ask', 4, 5],
+    ['marrow_handoff_status', 6, 7],
+  ]) {
+    const compactText = byId.get(compactId).result.content[0].text;
+    const verboseText = byId.get(verboseId).result.content[0].text;
+    const compact = JSON.parse(compactText);
+    const verbose = JSON.parse(verboseText);
+
+    assert.equal(compact.host_capability.transport, 'mcp_stdio', `${label}: compact keeps transport`);
+    assert.equal(compact.host_capability.tool_invocation, 'on_demand', `${label}: compact keeps tool_invocation`);
+    assert.equal(compact.host_capability.passive_hooks.provided_by_mcp_transport, false, `${label}: compact keeps passive_hooks flag`);
+    assert.equal('capability_modes' in compact.host_capability, false, `${label}: compact trims capability_modes boilerplate`);
+    assert.equal('certification' in compact.host_capability, false, `${label}: compact trims certification boilerplate`);
+    assert.equal('exact_next_action' in compact.host_capability, false, `${label}: compact trims host_capability exact_next_action`);
+    assert.equal('lifecycle_spool' in compact, false, `${label}: compact omits clear lifecycle_spool`);
+    assert.equal('local_control' in compact, false, `${label}: compact omits healthy local_control`);
+
+    assert.ok(verbose.host_capability.capability_modes, `${label}: verbose keeps full capability_modes`);
+    assert.ok(verbose.host_capability.certification, `${label}: verbose keeps full certification`);
+    assert.ok(verbose.lifecycle_spool, `${label}: verbose keeps lifecycle_spool`);
+    assert.ok(verbose.local_control, `${label}: verbose keeps local_control`);
+    assert.ok(
+      Buffer.byteLength(verboseText) - Buffer.byteLength(compactText) > 1_000,
+      `${label}: expected >1 KB savings (compact=${Buffer.byteLength(compactText)}B, verbose=${Buffer.byteLength(verboseText)}B)`,
+    );
+  }
+
+  // Degraded state (e.g. non-healthy health) MUST preserve full host_capability even without verbose:true.
+  const { byId: degradedById } = runMcpCalls([
+    { name: 'marrow_status', arguments: {} },
+  ], staticRouteMock({
+    '/v1/agent/status': { body: { data: { ok: true, health: 'degraded', decision_count: 12 } } },
+  }), { env: { MARROW_TOOL_PROFILE: 'core' } });
+  const degradedStatus = JSON.parse(degradedById.get(2).result.content[0].text);
+  assert.ok(degradedStatus.host_capability.capability_modes, 'degraded status must preserve full host_capability');
+  assert.ok(degradedStatus.lifecycle_spool, 'degraded status must preserve lifecycle_spool');
+});
+
+test('marrow_commit forwards validated snake_case failure_cause_code into details.failure_cause_code on failed/partial outcomes only', async () => {
+  const originalFetch = globalThis.fetch;
+  const captured = [];
+  globalThis.fetch = async (url, init = {}) => {
+    captured.push({ url: String(url), body: JSON.parse(String(init.body || '{}')) });
+    return Response.json({ data: { committed: true, decision_id: 'dec-1' } }, { status: 200 });
+  };
+  try {
+    // 1. Failed outcome -> forwarded into details.failure_cause_code
+    await marrowCommit('key-1', 'https://api.example.test', {
+      decision_id: 'dec-1',
+      success: false,
+      outcome: 'Unit tests failed on migration check',
+      failure_cause_code: 'test_regression',
+    });
+    assert.deepEqual(captured[0].body.details, { failure_cause_code: 'test_regression' });
+
+    // 2. Partial outcome (even with success: true) -> forwarded into details.failure_cause_code
+    await marrowCommit('key-1', 'https://api.example.test', {
+      decision_id: 'dec-2',
+      success: true,
+      outcome: 'Partially deployed; canary smoke pending',
+      failure_cause_code: 'smoke_timeout',
+    });
+    assert.deepEqual(captured[1].body.details, { failure_cause_code: 'smoke_timeout' });
+
+    // 3. Clean success outcome -> details.failure_cause_code NOT forwarded
+    await marrowCommit('key-1', 'https://api.example.test', {
+      decision_id: 'dec-3',
+      success: true,
+      outcome: 'Deployed cleanly and verified',
+      failure_cause_code: 'test_regression',
+    });
+    assert.equal(captured[2].body.details, undefined);
+
+    // 4. Invalid failure_cause_code -> rejected before any network call
+    for (const badCode of ['UPPER_CASE', 'has spaces', '1starts_with_digit', 'a', 'a'.repeat(41), 'bad-hyphen']) {
+      await assert.rejects(
+        () => marrowCommit('key-1', 'https://api.example.test', {
+          decision_id: 'dec-4',
+          success: false,
+          outcome: 'Failed',
+          failure_cause_code: badCode,
+        }),
+        /failure_cause_code/,
+        `expected rejection for ${badCode}`,
+      );
+    }
+    assert.equal(captured.length, 3, 'invalid failure_cause_code must fail before fetch');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 5. End-to-end MCP marrow_commit tool call forwards failure_cause_code and rejects invalid codes.
+  const captureMock = `
+globalThis.fetch = async (input, init = {}) => {
+  const url = new URL(String(input));
+  if (url.pathname === '/v1/agent/commit') {
+    const body = JSON.parse(String(init.body || '{}'));
+    return Response.json({ data: { committed: true, decision_id: body.decision_id, echoed_details: body.details ?? null } }, { status: 200 });
+  }
+  return Response.json({ error: 'not found' }, { status: 404 });
+};
+`;
+  const { byId } = runMcpCalls([
+    {
+      name: 'marrow_commit',
+      arguments: {
+        decision_id: 'dec-mcp-1',
+        success: false,
+        outcome: 'Build failed on typecheck',
+        failure_cause_code: 'build_failed',
+      },
+    },
+    {
+      name: 'marrow_commit',
+      arguments: {
+        decision_id: 'dec-mcp-2',
+        success: false,
+        outcome: 'Build failed',
+        failure_cause_code: 'BAD-CODE',
+      },
+    },
+  ], captureMock);
+
+  const okReply = JSON.parse(byId.get(2).result.content[0].text);
+  assert.deepEqual(okReply.echoed_details, { failure_cause_code: 'build_failed' });
+  assert.equal(byId.get(3).error.code, -32602);
+  assert.match(byId.get(3).error.message, /failure_cause_code/);
 });

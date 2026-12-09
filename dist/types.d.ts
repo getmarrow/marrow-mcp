@@ -500,7 +500,7 @@ export interface MarrowAgentRuntimeResult {
     plan_capability?: MarrowRuntimePlanCapability | null;
     fresh_runtime_response?: boolean;
     guidance_obtained?: boolean;
-    authorization_state?: 'hard_gate' | 'advisory_only' | 'unverified';
+    authorization_state?: 'hard_gate' | 'low_risk_allowed' | 'enforced_hold' | 'advisory_only' | 'unverified';
     hard_gate_obtained?: boolean;
     /** 'slim' for native MCP/SDK/installer clients unless expanded is requested. */
     response_mode?: 'slim' | 'expanded' | string;

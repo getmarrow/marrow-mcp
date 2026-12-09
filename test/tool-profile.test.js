@@ -350,7 +350,7 @@ for (const profile of ['primary', 'core', 'full']) {
     const output = messages(runMcp({ MARROW_TOOL_PROFILE: profile, MARROW_AUTO_ENROLL: 'true' }));
     const instructions = output.get(1).result.instructions;
     assert.match(instructions, /runtime\.decision_id/);
-    assert.match(instructions, /runtime\.runtime_authorization\.id separate as gate_receipt_id/);
+    assert.match(instructions, /top-level runtime\.gate_receipt_id separate as gate_receipt_id/);
     assert.match(instructions, /marrow_think only when decision creation is required/);
     assert.match(instructions, /only committed:true confirms closure/);
     if (profile === 'primary') {

@@ -78,9 +78,14 @@ exports.TOOLS = [
                     type: 'object',
                     description: 'Required proof pack for gated work (summary, checks, outcome, blockers, commits_prs_shas, rollback_target, deployment_and_smoke).',
                 },
-                gate_receipt_id: { type: 'string', description: 'Receipt id from marrow_agent_runtime.runtime_authorization.id.' },
+                gate_receipt_id: { type: 'string', description: 'Top-level gate_receipt_id from marrow_agent_runtime (also under runtime_authorization.id in verbose mode).' },
                 arbitration_receipt_id: { type: 'string', description: 'Required for arbitrated work: marrow_arbitrate.arbitration.receipt_id.' },
                 owner_approval_receipt_id: { type: 'string', description: 'Server-issued owner approval receipt for review_required arbitration (chat text is never an approval receipt).' },
+                failure_cause_code: {
+                    type: 'string',
+                    pattern: '^[a-z][a-z_]{1,39}$',
+                    description: 'Optional snake_case failure cause code (e.g. build_failed, test_regression, auth_denied) forwarded into details.failure_cause_code when outcome is failed or partial.',
+                },
                 action: { type: 'string', description: 'Optional original action for post-action observation lookup.' },
                 target: { type: 'string', description: 'Original target, if supplied.' },
                 type: { type: 'string', description: 'Original action type (default: general).' },
@@ -176,6 +181,7 @@ exports.TOOLS = [
             type: 'object',
             properties: {
                 query: { type: 'string', description: 'Plain English question about your decision history' },
+                verbose: { type: 'boolean', description: 'Include full host_capability and diagnostic metadata (default: false).' },
             },
             required: ['query'],
         },
@@ -183,7 +189,13 @@ exports.TOOLS = [
     {
         name: 'marrow_status',
         description: 'Check Marrow platform health and status.',
-        inputSchema: { type: 'object', properties: {}, required: [] },
+        inputSchema: {
+            type: 'object',
+            properties: {
+                verbose: { type: 'boolean', description: 'Include full host_capability and diagnostic metadata (default: false).' },
+            },
+            required: [],
+        },
     },
     {
         name: 'marrow_create_key',
@@ -909,6 +921,7 @@ exports.TOOLS = [
                 status: { type: 'string' },
                 agentId: { type: 'string' },
                 limit: { type: 'number' },
+                verbose: { type: 'boolean', description: 'Include full host_capability and diagnostic metadata (default: false).' },
             },
             required: [],
         },

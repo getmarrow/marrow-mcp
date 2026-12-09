@@ -4,6 +4,7 @@ exports.UnsafeControlStateError = exports.CONTROL_BYPASS_ACTION = exports.CONTRO
 exports.controlStatePath = controlStatePath;
 exports.readLocalControlState = readLocalControlState;
 exports.localControlEvidence = localControlEvidence;
+exports.shouldSurfaceLocalControlInCompactMode = shouldSurfaceLocalControlInCompactMode;
 const node_fs_1 = require("node:fs");
 const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
@@ -108,4 +109,17 @@ function localControlEvidence(bypassRecordingAvailable) {
     catch {
         return { enabled: false, state: 'error', changed_at: null, bypass_recording_available: false, exact_next_action: 'Inspect and replace unsafe ~/.marrow/control.json, then run npx @getmarrow/install control status; protected actions remain blocked.' };
     }
+}
+function shouldSurfaceLocalControlInCompactMode(localControl, hostCapability) {
+    if (localControl.state === 'error')
+        return true;
+    if (localControl.enabled === true)
+        return false;
+    const passiveHooks = hostCapability && typeof hostCapability.passive_hooks === 'object' && !Array.isArray(hostCapability.passive_hooks)
+        ? hostCapability.passive_hooks
+        : null;
+    if (localControl.state === 'disabled' && passiveHooks?.provided_by_mcp_transport === false) {
+        return false;
+    }
+    return true;
 }

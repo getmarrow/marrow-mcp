@@ -87,11 +87,13 @@ export declare function marrowThink(apiKey: string, baseUrl: string, params: {
  * client never sends such a claim, so a model cannot approve its own hold.
  */
 export declare function withoutOwnerApprovalClaim(proof: Record<string, unknown> | undefined): Record<string, unknown> | undefined;
+export declare function normalizeFailureCauseCode(value: unknown): string | undefined;
 export declare function marrowCommit(apiKey: string, baseUrl: string, params: {
     decision_id: string;
     success: boolean;
     outcome: string;
     caused_by?: string;
+    failure_cause_code?: string;
     proof?: Record<string, unknown>;
     gate_receipt_id?: string;
     gate_receipt?: string;

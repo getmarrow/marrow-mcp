@@ -91,3 +91,18 @@ export function localControlEvidence(bypassRecordingAvailable: boolean): Record<
     return { enabled: false, state: 'error', changed_at: null, bypass_recording_available: false, exact_next_action: 'Inspect and replace unsafe ~/.marrow/control.json, then run npx @getmarrow/install control status; protected actions remain blocked.' };
   }
 }
+
+export function shouldSurfaceLocalControlInCompactMode(
+  localControl: Record<string, unknown>,
+  hostCapability: Record<string, unknown> | null | undefined,
+): boolean {
+  if (localControl.state === 'error') return true;
+  if (localControl.enabled === true) return false;
+  const passiveHooks = hostCapability && typeof hostCapability.passive_hooks === 'object' && !Array.isArray(hostCapability.passive_hooks)
+    ? hostCapability.passive_hooks as Record<string, unknown>
+    : null;
+  if (localControl.state === 'disabled' && passiveHooks?.provided_by_mcp_transport === false) {
+    return false;
+  }
+  return true;
+}

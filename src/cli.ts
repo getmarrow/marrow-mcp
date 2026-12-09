@@ -71,9 +71,10 @@ import {
   chatLinkPersonPresent,
   chatLinkSentence,
   requestChatOwnerLink,
+  normalizeFailureCauseCode,
 } from './index';
 import { ordinaryApprovalGuidance } from './runtime-contract';
-import { localControlEvidence } from './control-state';
+import { localControlEvidence, shouldSurfaceLocalControlInCompactMode } from './control-state';
 import { hookSpooledLifecycleEvent, installPermissionRequestHook, installPostToolUseHook, runHookCommand, runPermissionRequestHookCommand } from './hook';
 import { deliverQueuedForReceipt, holdSessionForReceipt, proofFieldsForReceipt, type HoldContext } from './host-approval';
 import { delocalizeMarrowHookCommand, installGrokNativeHooks, localHookRepairStatus } from './hook-contract';
@@ -473,7 +474,7 @@ Do not skip the gate or outcome. Marrow's value comes from controlling the actio
 
 Capability boundaries: configured native hooks provide cooperative client-reported control and lifecycle evidence only; \`createPassiveRuntime().install()\` covers only its owned Node process while installed; a governed wrapper covers only its wrapped command; and a custom host needs a bounded event adapter. A model name, host label, API key, public hook entrypoint, installed configuration, or client-self-reported callback is not proof of coverage or enforcement. Codex, Grok, and Gemini use configured native hooks only after restart and the host's hook review; the governed wrapper remains an explicit bounded fallback.
 
-With MARROW_TOOL_PROFILE unset, use the 17-tool primary runtime → commit flow. Reuse runtime.decision_id when its completion_contract identifies a created decision; keep runtime.runtime_authorization.id separate as gate_receipt_id. Use marrow_think only when decision creation is required. Explicit core/full profiles also expose marrow_auto: continue a pending response only after retry_after_ms with the same operation_id and unchanged scope, outcome, proof, and receipts. Only committed:true confirms closure; queued lifecycle delivery is separate.
+With MARROW_TOOL_PROFILE unset, use the 17-tool primary runtime → commit flow. Reuse runtime.decision_id when its completion_contract identifies a created decision; keep top-level runtime.gate_receipt_id separate as gate_receipt_id (also under runtime_authorization.id in verbose mode). Use marrow_think only when decision creation is required. Explicit core/full profiles also expose marrow_auto: continue a pending response only after retry_after_ms with the same operation_id and unchanged scope, outcome, proof, and receipts. Only committed:true confirms closure; queued lifecycle delivery is separate.
 
 For an expired receipt, preserve the original decision, proof and idempotency key. Only an existing historically authorized checkpoint can support exact recovery. Otherwise an accepted observed_unverified result is terminal untrusted evidence: do not repeat the action, create a new decision, or renew permission retrospectively. Only committed:true confirms trusted learning.
 
@@ -1080,7 +1081,7 @@ function toolFailure(toolName: string | undefined, failure: MarrowRequestError, 
     failed: spool.failed,
     exact_fix: spool.failed > 0 || spool.pending > 0 ? spool.exact_fix : null,
     drain_command: 'npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool',
-    legacy_namespaces: spool.other_namespaces?.count || 0,
+    legacy_namespaces: spool.other_namespaces?.non_empty_count || 0,
   };
   result.host_capability = mcpHostCapability();
   if (proofValidation) {
@@ -1486,6 +1487,38 @@ function compactControlPath(stats: Record<string, unknown>): Record<string, unkn
   return out;
 }
 
+function compactHostCapability(full: Record<string, unknown>): Record<string, unknown> {
+  const passiveHooks = recordValue(full.passive_hooks);
+  return {
+    transport: full.transport,
+    host: full.host,
+    tool_invocation: full.tool_invocation,
+    current_mode: full.current_mode,
+    coverage_verified: full.coverage_verified,
+    passive_hooks: {
+      provided_by_mcp_transport: passiveHooks?.provided_by_mcp_transport ?? false,
+    },
+  };
+}
+
+function isSecondaryPayloadDegraded(
+  rawPayload: Record<string, unknown>,
+  spoolState: string,
+  controlPathHealthy: boolean,
+  localControl: Record<string, unknown>,
+): boolean {
+  if (rawPayload.ok === false) return true;
+  if (rawPayload.error !== undefined && rawPayload.error !== null) return true;
+  if (rawPayload.failure_kind !== undefined && rawPayload.failure_kind !== null) return true;
+  if (rawPayload.available === false) return true;
+  if (rawPayload.stale === true || rawPayload.status_freshness === 'stale') return true;
+  if (typeof rawPayload.health === 'string' && rawPayload.health !== 'healthy' && rawPayload.health !== 'ok') return true;
+  if (spoolState !== 'clear') return true;
+  if (!controlPathHealthy) return true;
+  if (localControl.state === 'error') return true;
+  return false;
+}
+
 function clientOperationalPayload(
   toolName: string,
   value: unknown,
@@ -1495,6 +1528,9 @@ function clientOperationalPayload(
     ? value as Record<string, unknown>
     : { data: value };
   const isRuntime = toolName === 'marrow_agent_runtime';
+  const isCompactSecondary = toolName === 'marrow_status'
+    || toolName === 'marrow_ask'
+    || toolName === 'marrow_handoff_status';
   const verbose = options.verbose === true;
   const compactMode = isRuntime && !verbose;
   const payload = isRuntime ? compactRuntimePayload(rawPayload, verbose) : rawPayload;
@@ -1515,8 +1551,12 @@ function clientOperationalPayload(
   const controlPathHealthy = Number(fullControlPath.failure_count || 0) === 0
     && Number(fullControlPath.timeout_count || 0) === 0;
   const spoolState = spool.failed > 0 || spool.pending > 0 || spool.state === 'unavailable' ? spool.state : 'clear';
-  const showLifecycleSpool = !compactMode || spoolState !== 'clear';
-  const showLocalControl = !compactMode || localControl.enabled !== true;
+  const compactSecondary = isCompactSecondary
+    && !verbose
+    && !isSecondaryPayloadDegraded(rawPayload, spoolState, controlPathHealthy, localControl);
+  const showLifecycleSpool = (!compactMode && !compactSecondary) || spoolState !== 'clear';
+  const showLocalControl = (!compactMode && !compactSecondary)
+    || shouldSurfaceLocalControlInCompactMode(localControl, fullHostCap);
   const showControlPath = !compactMode || !controlPathHealthy;
   const lifecycleSpool = {
     state: spoolState,
@@ -1525,15 +1565,15 @@ function clientOperationalPayload(
     failed: spool.failed,
     exact_fix: spool.failed > 0 || spool.pending > 0 ? spool.exact_fix : null,
     drain_command: 'npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool',
-    legacy_namespaces: spool.other_namespaces?.count || 0,
+    legacy_namespaces: spool.other_namespaces?.non_empty_count || 0,
   };
   return {
     ...payload,
     ...(habitLoopCopy ? { habit_loop_copy: habitLoopCopy } : {}),
-    ...(!compactMode ? { host_capability: fullHostCap } : {}),
+    ...(!compactMode ? { host_capability: compactSecondary ? compactHostCapability(fullHostCap) : fullHostCap } : {}),
     ...(resolvedClientUpdate !== undefined ? { client_update: resolvedClientUpdate } : {}),
-    ...(showControlPath ? { control_path: compactMode ? compactControlPath(fullControlPath) : fullControlPath } : {}),
-    ...(showLocalControl ? { local_control: compactMode ? compactLocalControl(localControl) : localControl } : {}),
+    ...(showControlPath ? { control_path: (compactMode || compactSecondary) ? compactControlPath(fullControlPath) : fullControlPath } : {}),
+    ...(showLocalControl ? { local_control: (compactMode || compactSecondary) ? compactLocalControl(localControl) : localControl } : {}),
     ...(showLifecycleSpool ? { lifecycle_spool: lifecycleSpool } : {}),
     ...(!compactMode ? { mcp_tool_profile: mcpToolProfileStatus(rawPayload) } : {}),
     ...(!compactMode || ENDPOINT_HOST ? { marrow_endpoint: { host: ENDPOINT_HOST || 'api.getmarrow.ai', non_default: Boolean(ENDPOINT_HOST) } } : {}),
@@ -2087,7 +2127,7 @@ async function handleRequest(req: {
         capabilities: { tools: {}, prompts: {} },
         serverInfo: { name: 'marrow', version: MCP_ADAPTER_VERSION },
         ...(AUTO_ENROLL ? {
-          instructions: `Use marrow_agent_runtime before consequential actions and follow its gate, proof and approval contract. Reuse runtime.decision_id when completion_contract identifies a created decision; keep runtime.runtime_authorization.id separate as gate_receipt_id. Call marrow_think only when decision creation is required. Close outcomes with marrow_commit; only committed:true confirms closure. ${activeToolProfile() === 'primary' ? 'The default primary profile exposes 17 tools. Use marrow_agent_status for status and marrow_fleet_lessons for prior lessons.' : 'This explicitly selected core/full profile also provides marrow_auto, marrow_status and marrow_ask. Resume pending auto only after retry_after_ms with the same operation_id and unchanged scope, outcome, proof and receipts.'} A warn-only risk_gate (enforced:false) is not live enforcement; review_required or block still does not grant permission. Infrastructure failures are not policy denials; continue only low-risk reversible work from returned outage-safe guidance and require a fresh gate for high-risk work. ${hostCapabilityInstructions(hostCapability)}`,
+          instructions: `Use marrow_agent_runtime before consequential actions and follow its gate, proof and approval contract. Reuse runtime.decision_id when completion_contract identifies a created decision; keep top-level runtime.gate_receipt_id separate as gate_receipt_id (also under runtime_authorization.id in verbose mode). Call marrow_think only when decision creation is required. Close outcomes with marrow_commit; only committed:true confirms closure. ${activeToolProfile() === 'primary' ? 'The default primary profile exposes 17 tools. Use marrow_agent_status for status and marrow_fleet_lessons for prior lessons.' : 'This explicitly selected core/full profile also provides marrow_auto, marrow_status and marrow_ask. Resume pending auto only after retry_after_ms with the same operation_id and unchanged scope, outcome, proof and receipts.'} A warn-only risk_gate (enforced:false) is not live enforcement; review_required or block still does not grant permission. Infrastructure failures are not policy denials; continue only low-risk reversible work from returned outage-safe guidance and require a fresh gate for high-risk work. ${hostCapabilityInstructions(hostCapability)}`,
         } : {}),
         _meta: { host_capability: hostCapability },
       });
@@ -2164,7 +2204,7 @@ When runtime/status returns a client_update notice, tell the operator and use it
 
 ## Outcome closure
 
-A successful command or tool exit is not proof that the business outcome succeeded. After meaningful work, use the default primary runtime → marrow_commit flow and include success or failure plus required evidence. Reuse runtime.decision_id and keep runtime.runtime_authorization.id separate as gate_receipt_id. Explicit core/full profiles also expose marrow_auto; resume pending only after retry_after_ms with the same operation_id and unchanged scope/body. Only committed:true confirms closure. If the result is unknown, leave it pending. Never invent success to clear a closure item.
+A successful command or tool exit is not proof that the business outcome succeeded. After meaningful work, use the default primary runtime → marrow_commit flow and include success or failure plus required evidence. Reuse runtime.decision_id and keep top-level runtime.gate_receipt_id separate as gate_receipt_id (also under runtime_authorization.id in verbose mode). Explicit core/full profiles also expose marrow_auto; resume pending only after retry_after_ms with the same operation_id and unchanged scope/body. Only committed:true confirms closure. If the result is unknown, leave it pending. Never invent success to clear a closure item.
 
 Use marrow_decision_trace when you need to explain why Marrow changed an action. Its intervention_receipt packages the relevant gate, required workflow, permit follow-through, proof, and recorded outcome without raw context, proof values, or another tenant's data. After a meaningful intervention, relay one factual receipt summary to the operator. Stay quiet for routine low-risk work.
 
@@ -2302,6 +2342,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const decision_id = requireString(args, 'decision_id');
         const outcome = requireString(args, 'outcome');
         const commitSuccess = requireBoolean(args, 'success');
+        const failureCauseCode = normalizeFailureCauseCode(args.failure_cause_code);
         // A receipt a host hook held: commit in the session it was issued to,
         // and send the operator's queued answer first so the commit closes
         // with that approval.
@@ -2332,6 +2373,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
               success: commitSuccess,
               outcome,
               caused_by: args.caused_by as string,
+              failure_cause_code: failureCauseCode,
               proof: args.proof as Record<string, unknown>,
               gate_receipt_id: args.gate_receipt_id as string,
               arbitration_receipt_id: args.arbitration_receipt_id as string,
@@ -2649,11 +2691,12 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             context: `## Marrow answer\n- ${String(result.answer || 'No relevant lesson found.').slice(0, 1200)}`,
           });
         } catch { /* owner-only cache is best effort */ }
-        toolSuccess(id, clientOperationalPayload('marrow_ask', result));
+        toolSuccess(id, clientOperationalPayload('marrow_ask', result, { verbose: args.verbose === true }));
         return;
       }
 
       if (toolName === 'marrow_status') {
+        const statusVerbose = args.verbose === true;
         let cached: ReturnType<typeof readStatusCache> = null;
         try {
           cached = readStatusCache({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID });
@@ -2662,7 +2705,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
           const startedAt = Date.now();
           refreshStatusInBackground();
           recordControlPathSample('marrow_status', Date.now() - startedAt, true);
-          toolSuccess(id, clientOperationalPayload('marrow_status', cachedStatusPayload(cached)));
+          toolSuccess(id, clientOperationalPayload('marrow_status', cachedStatusPayload(cached), { verbose: statusVerbose }));
           return;
         }
         try {
@@ -2671,12 +2714,12 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             { cacheAware: false, toolName: 'marrow_status' },
           );
           storeLastKnownStatus(result, 'status');
-          toolSuccess(id, clientOperationalPayload('marrow_status', result));
+          toolSuccess(id, clientOperationalPayload('marrow_status', result, { verbose: statusVerbose }));
         } catch (error) {
           if (cached) {
             const startedAt = Date.now();
             recordControlPathSample('marrow_status', Date.now() - startedAt, false);
-            toolSuccess(id, clientOperationalPayload('marrow_status', cachedStatusPayload(cached)));
+            toolSuccess(id, clientOperationalPayload('marrow_status', cachedStatusPayload(cached), { verbose: statusVerbose }));
             return;
           }
           throw error;
@@ -3409,7 +3452,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             ),
             { cacheAware: false, toolName: 'marrow_handoff_status' },
           );
-          toolSuccess(id, clientOperationalPayload('marrow_handoff_status', result));
+          toolSuccess(id, clientOperationalPayload('marrow_handoff_status', result, { verbose: args.verbose === true }));
         } catch (error) {
           if (error instanceof MarrowRequestError && error.backendCode === 'MARROW_PLAN_UPGRADE_REQUIRED') {
             toolSuccess(id, clientOperationalPayload('marrow_handoff_status', {
@@ -3425,7 +3468,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
               required_feature: error.requiredFeature || 'fleet_learning',
               service_reachable: true,
               exact_next_action: 'Use status, ask, runtime, auto, and commit on the current plan. Upgrade to Team before relying on fleet handoff status.',
-            }));
+            }, { verbose: args.verbose === true }));
           } else {
             throw error;
           }
