@@ -1080,11 +1080,13 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 };
             }
             function rewriteRuntimeHttpPathsToMcp(text) {
-                if (typeof text !== 'string' || !text.includes('/v1/agent/gate-receipts/'))
+                if (typeof text !== 'string' || !text.includes('/v1/agent/'))
                     return text;
                 return text
                     .replace(/(?:POST\s+)?\/v1\/agent\/gate-receipts\/([A-Za-z0-9._:-]{1,200})\/approval-link/g, 'marrow_agent_runtime({ action: "...", request_owner_link: true })')
-                    .replace(/(?:GET\s+)?\/v1\/agent\/gate-receipts\/([A-Za-z0-9._:-]{1,200})\/owner-approval/g, (_match, receiptId) => `marrow_agent_runtime({ check_approval_receipt_id: "${receiptId}" })`);
+                    .replace(/(?:GET\s+)?\/v1\/agent\/gate-receipts\/([A-Za-z0-9._:-]{1,200})\/owner-approval/g, (_match, receiptId) => `marrow_agent_runtime({ check_approval_receipt_id: "${receiptId}" })`)
+                    .replace(/(?:POST\s+)?\/v1\/agent\/think(?![A-Za-z0-9_/-])/g, 'marrow_think')
+                    .replace(/(?:POST\s+)?\/v1\/agent\/commit(?![A-Za-z0-9_/-])/g, 'marrow_commit');
             }
             const COMPACT_OWNER_APPROVAL_OMIT = new Set([
                 'approval_endpoint',
@@ -1140,6 +1142,21 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 if (typeof out.exact_next_action === 'string') {
                     out.exact_next_action = rewriteRuntimeHttpPathsToMcp(out.exact_next_action);
                 }
+                if (typeof out.before_you_act === 'string') {
+                    out.before_you_act = rewriteRuntimeHttpPathsToMcp(out.before_you_act);
+                }
+                const initialBrief = recordValue(out.risk_brief);
+                if (initialBrief && (typeof initialBrief.exact_next_action === 'string' || typeof initialBrief.before_you_act === 'string')) {
+                    out.risk_brief = {
+                        ...initialBrief,
+                        ...(typeof initialBrief.exact_next_action === 'string'
+                            ? { exact_next_action: rewriteRuntimeHttpPathsToMcp(initialBrief.exact_next_action) }
+                            : {}),
+                        ...(typeof initialBrief.before_you_act === 'string'
+                            ? { before_you_act: rewriteRuntimeHttpPathsToMcp(initialBrief.before_you_act) }
+                            : {}),
+                    };
+                }
                 if (out.decision_brief !== undefined) {
                     out.decision_brief = filterZeroRateFailuresInDecisionBrief(out.decision_brief);
                 }
@@ -1160,10 +1177,29 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     'fresh_runtime_response',
                     'guidance_obtained',
                     'hard_gate_obtained',
+                    'host_capability',
+                    'mcp_tool_profile',
                 ]) {
                     delete out[plumbingKey];
                 }
-                if (recordValue(out.risk_gate)) {
+                // Canonicalize gate_receipt_id at top-level and drop redundant gate_receipt wrapper + nested duplicates.
+                const rawRiskGate = recordValue(out.risk_gate);
+                const rawRtAuth = recordValue(out.runtime_authorization);
+                const rawGateReceipt = recordValue(out.gate_receipt);
+                const canonicalReceiptId = typeof out.gate_receipt_id === 'string' && out.gate_receipt_id.trim()
+                    ? out.gate_receipt_id
+                    : typeof rawRtAuth?.id === 'string' && rawRtAuth.id.trim()
+                        ? rawRtAuth.id
+                        : typeof rawRiskGate?.gate_receipt_id === 'string' && rawRiskGate.gate_receipt_id.trim()
+                            ? rawRiskGate.gate_receipt_id
+                            : typeof rawGateReceipt?.id === 'string' && rawGateReceipt.id.trim()
+                                ? rawGateReceipt.id
+                                : null;
+                if (canonicalReceiptId) {
+                    out.gate_receipt_id = canonicalReceiptId;
+                }
+                delete out.gate_receipt;
+                if (rawRiskGate) {
                     for (const slimEcho of [
                         'decision',
                         'enforcement_decision',
@@ -1174,6 +1210,11 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     ]) {
                         delete out[slimEcho];
                     }
+                    const nextRiskGate = { ...rawRiskGate };
+                    if (canonicalReceiptId && nextRiskGate.gate_receipt_id === canonicalReceiptId) {
+                        delete nextRiskGate.gate_receipt_id;
+                    }
+                    out.risk_gate = nextRiskGate;
                 }
                 if (recordValue(out.proof_pack)) {
                     delete out.proof_required;
@@ -1188,23 +1229,58 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                         delete nextPp.missing;
                     out.proof_pack = nextPp;
                 }
-                const rtAuth = recordValue(out.runtime_authorization);
-                if (rtAuth) {
+                if (rawRtAuth) {
                     const nextAuth = {};
-                    for (const [k, v] of Object.entries(rtAuth)) {
+                    for (const [k, v] of Object.entries(rawRtAuth)) {
                         if (v === null || v === undefined)
                             continue;
                         if (k === 'commit_endpoint' || k === 'commit_with')
                             continue;
+                        if (k === 'id' && canonicalReceiptId && v === canonicalReceiptId)
+                            continue;
+                        if (k === 'decision_id' && out.decision_id !== undefined && v === out.decision_id)
+                            continue;
                         nextAuth[k] = v;
                     }
-                    out.runtime_authorization = nextAuth;
+                    if (Object.keys(nextAuth).length > 0) {
+                        out.runtime_authorization = nextAuth;
+                    }
+                    else {
+                        delete out.runtime_authorization;
+                    }
                 }
                 if (out.requested_action === out.action)
                     delete out.requested_action;
                 for (const nullableKey of ['auto_outcome_closure', 'arbitration', 'workflow_recommendation', 'tenant_prior_failure']) {
                     if (out[nullableKey] === null)
                         delete out[nullableKey];
+                }
+                const statusRec = recordValue(out.status);
+                if (statusRec) {
+                    if (out.health === undefined && statusRec.health !== undefined && statusRec.health !== null) {
+                        out.health = statusRec.health;
+                    }
+                    if (out.missed_hooks === undefined && Array.isArray(statusRec.missed_hooks) && statusRec.missed_hooks.length > 0) {
+                        out.missed_hooks = statusRec.missed_hooks;
+                    }
+                    const nextStatus = {};
+                    for (const [k, v] of Object.entries(statusRec)) {
+                        if (k === 'health' && (v === out.health || v === null || v === undefined))
+                            continue;
+                        if (k === 'missed_hooks') {
+                            if (Array.isArray(v) && v.length === 0)
+                                continue;
+                            if (JSON.stringify(v) === JSON.stringify(out.missed_hooks))
+                                continue;
+                        }
+                        nextStatus[k] = v;
+                    }
+                    if (Object.keys(nextStatus).length === 0) {
+                        delete out.status;
+                    }
+                    else {
+                        out.status = nextStatus;
+                    }
                 }
                 for (const emptyArrayKey of ['missed_hooks', 'relevant_lessons', 'deployment_playbooks']) {
                     if (Array.isArray(out[emptyArrayKey]) && out[emptyArrayKey].length === 0)
@@ -1213,15 +1289,6 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 for (const emptyObjKey of ['template_suggestion', 'decision_brief']) {
                     if (isEmptyPlainObject(out[emptyObjKey]))
                         delete out[emptyObjKey];
-                }
-                const statusRec = recordValue(out.status);
-                if (statusRec) {
-                    const statusKeys = Object.keys(statusRec);
-                    const onlyRedundantHealth = statusKeys.length === 0
-                        || statusKeys.every((k) => (k === 'health' && statusRec.health === out.health)
-                            || (k === 'missed_hooks' && Array.isArray(statusRec.missed_hooks) && statusRec.missed_hooks.length === 0));
-                    if (onlyRedundantHealth)
-                        delete out.status;
                 }
                 const hasTopNextAction = typeof out.exact_next_action === 'string' && out.exact_next_action.trim().length > 0;
                 const riskBrief = recordValue(out.risk_brief);
@@ -1258,50 +1325,54 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 }
                 const completionContract = recordValue(out.completion_contract);
                 if (completionContract) {
-                    const nextCc = {};
-                    const sameProofArrays = Array.isArray(completionContract.required_proof_fields)
-                        && Array.isArray(completionContract.missing_proof_fields)
-                        && JSON.stringify(completionContract.required_proof_fields) === JSON.stringify(completionContract.missing_proof_fields);
-                    for (const [key, entry] of Object.entries(completionContract)) {
-                        if (entry === null || entry === undefined)
-                            continue;
-                        if (key === 'exact_next_action' && hasTopNextAction)
-                            continue;
-                        if (key === 'commit_endpoint' || key === 'commit_with')
-                            continue;
-                        if (key === 'decision_id' && entry === out.decision_id)
-                            continue;
-                        if (key === 'arbitration_receipt_required' && entry === false)
-                            continue;
-                        if (key === 'required_proof_fields' && sameProofArrays)
-                            continue;
-                        if (key === 'owner_approval') {
-                            const compacted = compactOwnerApproval(entry);
-                            if (compacted)
-                                nextCc.owner_approval = compacted;
-                            continue;
-                        }
-                        nextCc[key] = entry;
+                    const riskGateObj = recordValue(out.risk_gate);
+                    const isLowRiskAllow = riskGateObj?.allow === true
+                        && (riskGateObj.decision === 'allow' || riskGateObj.decision === 'proceed')
+                        && riskGateObj.risk_level === 'low'
+                        && riskGateObj.gate_required !== true;
+                    const lowRiskNoCommit = isLowRiskAllow
+                        && completionContract.must_commit_outcome === false
+                        && completionContract.owner_approval_required !== true
+                        && completionContract.proof_required_before_complete !== true
+                        && completionContract.arbitration_receipt_required !== true;
+                    if (lowRiskNoCommit) {
+                        delete out.completion_contract;
                     }
-                    out.completion_contract = nextCc;
+                    else {
+                        const nextCc = {};
+                        const sameProofArrays = Array.isArray(completionContract.required_proof_fields)
+                            && Array.isArray(completionContract.missing_proof_fields)
+                            && JSON.stringify(completionContract.required_proof_fields) === JSON.stringify(completionContract.missing_proof_fields);
+                        for (const [key, entry] of Object.entries(completionContract)) {
+                            if (entry === null || entry === undefined)
+                                continue;
+                            if (key === 'exact_next_action' && hasTopNextAction)
+                                continue;
+                            if (key === 'commit_endpoint' || key === 'commit_with')
+                                continue;
+                            if (key === 'decision_id' && entry === out.decision_id)
+                                continue;
+                            if (key === 'gate_receipt_id' && canonicalReceiptId && entry === canonicalReceiptId)
+                                continue;
+                            if (key === 'arbitration_receipt_required' && entry === false)
+                                continue;
+                            if (key === 'required_proof_fields' && sameProofArrays)
+                                continue;
+                            if (key === 'owner_approval') {
+                                const compacted = compactOwnerApproval(entry);
+                                if (compacted)
+                                    nextCc.owner_approval = compacted;
+                                continue;
+                            }
+                            nextCc[key] = entry;
+                        }
+                        out.completion_contract = nextCc;
+                    }
                 }
                 if (isSilentUpToDateClientUpdate(out.client_update)) {
                     delete out.client_update;
                 }
                 return out;
-            }
-            function compactHostCapability(cap) {
-                const passiveHooks = recordValue(cap.passive_hooks);
-                return {
-                    transport: cap.transport,
-                    host: cap.host,
-                    tool_invocation: cap.tool_invocation,
-                    current_mode: cap.current_mode,
-                    coverage_verified: cap.coverage_verified,
-                    passive_hooks: {
-                        provided_by_mcp_transport: passiveHooks?.provided_by_mcp_transport ?? false,
-                    },
-                };
             }
             function compactLocalControl(control) {
                 if (control.enabled === true) {
@@ -1332,8 +1403,8 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 const payload = isRuntime ? compactRuntimePayload(rawPayload, verbose) : rawPayload;
                 const spool = reportLifecycleSpool({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID });
                 const habitLoopCopy = (0, habit_loop_copy_1.formatHabitLoopCopy)(payload) || (0, habit_loop_copy_1.formatHabitLoopCopy)(payload.data);
-                const fullHostCap = (payload.host_capability && typeof payload.host_capability === 'object' && !Array.isArray(payload.host_capability)
-                    ? payload.host_capability
+                const fullHostCap = (rawPayload.host_capability && typeof rawPayload.host_capability === 'object' && !Array.isArray(rawPayload.host_capability)
+                    ? rawPayload.host_capability
                     : mcpHostCapability());
                 const rawClientUpdate = rawPayload.client_update
                     || (rawPayload.data && typeof rawPayload.data === 'object' && !Array.isArray(rawPayload.data)
@@ -1344,27 +1415,30 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     : (rawClientUpdate || (0, request_reliability_1.localClientUpdate)());
                 const localControl = (0, control_state_1.localControlEvidence)(Boolean(API_KEY));
                 const fullControlPath = (0, control_path_state_1.controlPathStats)(toolName);
+                const controlPathHealthy = Number(fullControlPath.failure_count || 0) === 0
+                    && Number(fullControlPath.timeout_count || 0) === 0;
                 const spoolState = spool.failed > 0 || spool.pending > 0 || spool.state === 'unavailable' ? spool.state : 'clear';
-                const lifecycleSpool = compactMode && spoolState === 'clear'
-                    ? { state: 'clear', pending: 0, failed: 0 }
-                    : {
-                        state: spoolState,
-                        ...('reason' in spool ? { reason: spool.reason } : {}),
-                        pending: spool.pending,
-                        failed: spool.failed,
-                        exact_fix: spool.failed > 0 || spool.pending > 0 ? spool.exact_fix : null,
-                        drain_command: 'npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool',
-                        legacy_namespaces: spool.other_namespaces?.count || 0,
-                    };
+                const showLifecycleSpool = !compactMode || spoolState !== 'clear';
+                const showLocalControl = !compactMode || localControl.enabled !== true;
+                const showControlPath = !compactMode || !controlPathHealthy;
+                const lifecycleSpool = {
+                    state: spoolState,
+                    ...('reason' in spool ? { reason: spool.reason } : {}),
+                    pending: spool.pending,
+                    failed: spool.failed,
+                    exact_fix: spool.failed > 0 || spool.pending > 0 ? spool.exact_fix : null,
+                    drain_command: 'npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool',
+                    legacy_namespaces: spool.other_namespaces?.count || 0,
+                };
                 return {
                     ...payload,
                     ...(habitLoopCopy ? { habit_loop_copy: habitLoopCopy } : {}),
-                    host_capability: compactMode ? compactHostCapability(fullHostCap) : fullHostCap,
+                    ...(!compactMode ? { host_capability: fullHostCap } : {}),
                     ...(resolvedClientUpdate !== undefined ? { client_update: resolvedClientUpdate } : {}),
-                    control_path: compactMode ? compactControlPath(fullControlPath) : fullControlPath,
-                    local_control: compactMode ? compactLocalControl(localControl) : localControl,
-                    lifecycle_spool: lifecycleSpool,
-                    mcp_tool_profile: mcpToolProfileStatus(rawPayload, { compact: compactMode }),
+                    ...(showControlPath ? { control_path: compactMode ? compactControlPath(fullControlPath) : fullControlPath } : {}),
+                    ...(showLocalControl ? { local_control: compactMode ? compactLocalControl(localControl) : localControl } : {}),
+                    ...(showLifecycleSpool ? { lifecycle_spool: lifecycleSpool } : {}),
+                    ...(!compactMode ? { mcp_tool_profile: mcpToolProfileStatus(rawPayload) } : {}),
                     ...(!compactMode || ENDPOINT_HOST ? { marrow_endpoint: { host: ENDPOINT_HOST || 'api.getmarrow.ai', non_default: Boolean(ENDPOINT_HOST) } } : {}),
                 };
             }

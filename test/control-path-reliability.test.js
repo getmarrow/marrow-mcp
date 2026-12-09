@@ -491,6 +491,7 @@ test('a cached ask does not shorten the next runtime call below the customer def
     const runtime = runMcp(home, env, mcpInput('marrow_agent_runtime', {
       action: 'Review a local documentation note',
       type: 'general',
+      verbose: true,
     }));
     assert.equal(runtime.status, 0, runtime.stderr);
     const runtimeMessages = runtime.stdout.trim().split('\n').map((line) => JSON.parse(line));

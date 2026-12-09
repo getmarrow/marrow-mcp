@@ -281,13 +281,25 @@ function withAuthorizationTruth(runtime) {
             && runtimeShape.risk_level === 'low');
     const durable = Boolean(receiptId
         && (runtime.gate_receipt?.required || runtime.risk_gate?.gate_required || !fastGuidance));
+    const completionContract = runtime.completion_contract && typeof runtime.completion_contract === 'object' && !Array.isArray(runtime.completion_contract)
+        ? runtime.completion_contract
+        : null;
+    const riskDecision = runtime.risk_gate?.decision;
+    const isLowRiskAllowed = (runtime.risk_gate?.risk_level === 'low' || runtimeShape.risk_level === 'low')
+        && runtime.risk_gate?.allow === true
+        && (riskDecision === 'allow' || riskDecision === 'proceed')
+        && runtime.gate_receipt?.required !== true
+        && runtime.risk_gate?.gate_required !== true;
+    const backendSkipsDecisionCreation = isLowRiskAllowed && Boolean(completionContract && (completionContract.must_commit_outcome === false
+        || completionContract.decision_creation_required === false));
+    const decisionCreationRequired = !decisionId && !backendSkipsDecisionCreation;
     const runtimeAuthorization = receiptId ? {
         id: receiptId,
         kind: durable ? 'durable_gate_receipt' : 'low_risk_guidance_receipt',
         durable,
         decision_state: decisionId ? 'created' : 'not_created',
-        decision_creation_required: !decisionId,
-        decision_creation_endpoint: decisionId ? null : '/v1/agent/think',
+        decision_creation_required: decisionCreationRequired,
+        decision_creation_endpoint: decisionCreationRequired ? '/v1/agent/think' : null,
         ...(decisionId ? { decision_id: decisionId } : {}),
     } : undefined;
     const { decision_id: _nullableDecisionId, runtime_authorization: _untrustedRuntimeAuthorization, ...runtimeWithoutNullableDecision } = runtime;

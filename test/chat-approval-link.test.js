@@ -263,7 +263,7 @@ const autoCall = (mcp, extra = {}, action = HOLD) => mcp.call('marrow_auto', { a
 test('MB1: a held receipt with a person present (host elicitation) makes exactly one approval-link request {person_present: true}', async () => {
   await scenario({ receipts: 'same' }, { capability: true }, async (double, mcp) => {
     const first = await runtimeCall(mcp);
-    assert.equal(first.json.gate_receipt.decision, 'review_required', 'the hold itself is unchanged');
+    assert.equal(first.json.risk_gate.decision, 'review_required', 'the hold itself is unchanged');
     assert.equal(first.json.gate_receipt_id, 'gate-held');
     assert.equal(double.links().length, 1);
     assert.deepEqual(double.links()[0].body, { person_present: true });
@@ -334,7 +334,7 @@ test('MB2: no person present (no capability, no request_owner_link) makes no req
     assert.equal(double.links().length, 0);
     assert.equal(direct.json.owner_approval_request, undefined);
     assert.equal(direct.json.exact_next_action, 'Obtain explicit owner approval before this action runs.');
-    assert.equal(direct.json.gate_receipt.decision, 'review_required');
+    assert.equal(direct.json.risk_gate.decision, 'review_required');
     const auto = await autoCall(mcp);
     assert.equal(double.links().length, 0);
     assert.equal(auto.json.phase, 'owner_approval_required');
@@ -410,7 +410,7 @@ test('MB2: a hold the owner declined needs the explicit request: the host capabi
 test('MB2: an action that is not held makes no request even with a person present', async () => {
   await scenario({}, { capability: true }, async (double, mcp) => {
     const low = await runtimeCall(mcp, { request_owner_link: true }, 'run the unit tests LOWRISK');
-    assert.equal(low.json.gate_receipt.decision, 'allow');
+    assert.equal(low.json.risk_gate.decision, 'allow');
     assert.equal(double.links().length, 0);
     assert.equal(low.json.owner_approval_request, undefined);
   });
@@ -488,10 +488,10 @@ test('MB4: a service that never heard of the new reason (not_sent) leaves the ho
     assert.equal(double.links().length, 1);
     assert.equal(held.json.owner_approval_request.state, 'not_sent');
     assert.match(held.json.owner_approval_request.message, /^Nothing was sent to the account owner, so this hold waits for them/);
-    assert.equal(held.json.gate_receipt.decision, 'review_required');
+    assert.equal(held.json.risk_gate.decision, 'review_required');
     await runtimeCall(mcp);
     const low = await runtimeCall(mcp, {}, 'run the unit tests LOWRISK');
-    assert.equal(low.json.gate_receipt.decision, 'allow');
+    assert.equal(low.json.risk_gate.decision, 'allow');
     assert.equal(double.links().length, 1, 'no loop, no retry storm');
   });
 });
@@ -570,8 +570,8 @@ test('MB6: a caller that forges request_owner_link on every call gets one reques
     const ids = [];
     for (let index = 0; index < 5; index += 1) {
       const held = await runtimeCall(mcp, { request_owner_link: true }, `${HOLD} ${index}`);
-      assert.equal(held.json.gate_receipt.decision, 'review_required');
-      assert.equal(held.json.gate_receipt.owner_approval_required, true);
+      assert.equal(held.json.risk_gate.decision, 'review_required');
+      assert.equal(held.json.completion_contract.owner_approval_required, true);
       ids.push(held.json.gate_receipt_id);
       await runtimeCall(mcp, { request_owner_link: true }, `${HOLD} ${index}`);
     }
@@ -646,6 +646,8 @@ test('MB8: the operational payload keeps every field it had and adds owner_appro
   await scenario({ receipts: 'same' }, { capability: true }, async (double, mcp) => {
     const keysWith = Object.keys((await runtimeCall(mcp)).json).sort();
     assert.deepEqual(keysWith.filter((key) => key !== 'owner_approval_request'), keysWithout);
-    assert.ok(keysWith.includes('host_capability') && keysWith.includes('control_path') && keysWith.includes('lifecycle_spool'));
+    assert.ok(keysWith.includes('risk_gate') && keysWith.includes('gate_receipt_id') && keysWith.includes('runtime_authorization'));
+    const verboseKeys = Object.keys((await runtimeCall(mcp, { verbose: true })).json).sort();
+    assert.ok(verboseKeys.includes('host_capability') && verboseKeys.includes('control_path') && verboseKeys.includes('lifecycle_spool'));
   });
 });

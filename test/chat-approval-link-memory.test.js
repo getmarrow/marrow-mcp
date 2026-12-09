@@ -232,7 +232,7 @@ test('PP2 (2), (3): a memory full of live receipts sends nothing for a new one, 
     const again = await runtimeCall(mcp, {}, `${HOLD} 259`);
     assert.equal(double.links().length, LIMIT, 'a new receipt on a full memory of live receipts sends no request');
     for (const held of [fullRuntime, again]) {
-      assert.equal(held.json.gate_receipt.decision, 'review_required', 'still held');
+      assert.equal(held.json.risk_gate.decision, 'review_required', 'still held');
       assert.equal(held.json.owner_approval_request, undefined, 'no claim of a send');
     }
     assert.equal(fullAuto.json.phase, 'owner_approval_required');
@@ -540,7 +540,7 @@ test('ADV an expiry made from text, through the real tool: a reply whose expires
       assert.equal(double.links().length, LIMIT);
       const held = await runtimeCall(mcp, {}, `${HOLD} 257`);
       assert.equal(double.links().length, LIMIT, `expires_at ${JSON.stringify(text)}: no slot freed, no request`);
-      assert.equal(held.json.gate_receipt.decision, 'review_required', 'still held');
+      assert.equal(held.json.risk_gate.decision, 'review_required', 'still held');
       assert.equal(held.json.owner_approval_request, undefined);
     });
   }
