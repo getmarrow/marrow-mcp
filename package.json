@@ -1,6 +1,6 @@
 {
   "name": "@getmarrow/mcp",
-  "version": "3.9.121",
+  "version": "3.9.122",
   "mcpName": "ai.getmarrow/marrow",
   "description": "Marrow AI MCP server: an approval gate before your AI agent acts, and proof the next agent can reuse.",
   "bin": {

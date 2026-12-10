@@ -211,7 +211,16 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.121
+## What's New in v3.9.122
+
+Compact runtime deduplication, read-only low-risk UX polish, accurate `authorization_state` reporting, secondary-tool compaction, and legacy spool hygiene while keeping all 58/17/7 tool contracts and fail-closed security boundaries intact.
+
+- **Compact `marrow_agent_runtime` deduplication:** emits a single canonical top-level `gate_receipt_id`, strips redundant `gate_receipt` wrappers and identical nested receipt IDs, hoists and deduplicates `health` / `missed_hooks`, and omits healthy process-constant metadata (`lifecycle_spool` when clear, `local_control` when enabled, healthy `control_path`, and `host_capability` / `mcp_tool_profile`) while surfacing degraded states immediately and keeping full diagnostics under `verbose: true`.
+- **Read-only low-risk UX & fail-closed compaction guards:** respects `must_commit_outcome: false` / `decision_creation_required: false` on low-risk allowed non-gated actions, rewrites `/v1/agent/think` and `/v1/agent/commit` paths to MCP tool names (`marrow_think` / `marrow_commit`), and tightens fail-closed compaction guards and URL rewrite boundaries.
+- **Authorization truth, secondary-tool compaction & spool hygiene:** fixes `authorization_state` truth reporting, compacts secondary MCP tool responses (`verbose: true` opt-in), prunes empty legacy spools safely, and forwards `failure_cause_code` on `marrow_commit`.
+- Version 3.9.122 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned exactly to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.121 and still apply.
 
 MCP zero-friction workflows and `-84%` to `-90%` default response token reduction while keeping all 58/17/7 tool contracts and security boundaries intact.
 
