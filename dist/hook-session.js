@@ -185,11 +185,9 @@ async function runSessionHookCommand(input) {
                     ? 'agent task cancelled'
                     : identity.harness === 'windsurf'
                         ? 'cascade response completed'
-                        : identity.harness === 'gemini'
+                        : identity.harness === 'gemini' || identity.harness === 'grok' || identity.harness === 'antigravity'
                             ? 'agent turn completed'
-                            : identity.harness === 'grok'
-                                ? 'agent turn completed'
-                                : 'agent session ended',
+                            : 'agent session ended',
                 outcome_state: 'pending',
             }),
         });
@@ -216,11 +214,13 @@ async function runSessionHookCommand(input) {
         }
     }
     catch (error) {
-        if (!['gemini', 'grok'].includes(identity.harness))
+        if (!['gemini', 'grok', 'antigravity'].includes(identity.harness))
             throw error;
     }
     finally {
         if (identity.harness === 'gemini')
             process.stdout.write('{}');
+        else if (identity.harness === 'antigravity')
+            process.stdout.write('{"decision":"stop"}');
     }
 }

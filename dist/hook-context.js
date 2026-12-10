@@ -625,6 +625,11 @@ function emitNoContext() {
 }
 function emitContext(context) {
     const additional = [heldReplyAgentText, context].filter(Boolean).join('\n');
+    if ((0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]).harness === 'antigravity') {
+        const text = [heldReplyUserText, additional].filter(Boolean).join('\n');
+        process.stdout.write(JSON.stringify(text ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {}));
+        return;
+    }
     process.stdout.write(JSON.stringify({
         ...(heldReplyUserText ? { systemMessage: heldReplyUserText } : {}),
         ...(additional ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: additional } } : {}),

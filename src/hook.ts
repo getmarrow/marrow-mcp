@@ -214,13 +214,13 @@ export async function runHookCommand(input?: unknown): Promise<void> {
   const identity = resolveNativeHookIdentity(process.argv[2]);
   if (process.env.MARROW_AUTO_HOOK === 'false') {
     await recordSessionBypass('hooks_switched_off', identity, input);
-    if (identity.harness === 'gemini') process.stdout.write('{}');
+    if (identity.harness === 'gemini' || identity.harness === 'antigravity') process.stdout.write('{}');
     return;
   }
 
   // Only a valid file that says "disabled" switches this hook off. A file that cannot be read or is invalid
   // never does: the hook runs as if control were on (the prompt hook tells the person once).
-  try { if (!readLocalControlState().enabled) { if (identity.harness === 'gemini') process.stdout.write('{}'); return; } }
+  try { if (!readLocalControlState().enabled) { if (identity.harness === 'gemini' || identity.harness === 'antigravity') process.stdout.write('{}'); return; } }
   catch { /* unreadable control state: keep checking */ }
 
   try {
@@ -383,7 +383,7 @@ export async function runHookCommand(input?: unknown): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
     debug(`[marrow-hook] ${message}`);
   } finally {
-    if (identity.harness === 'gemini') process.stdout.write('{}');
+    if (identity.harness === 'gemini' || identity.harness === 'antigravity') process.stdout.write('{}');
     else emitHeldActionContext(identity, lastHookEventName);
   }
 }

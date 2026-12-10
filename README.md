@@ -8,7 +8,7 @@
 
 Marrow AI is the runtime control and proof layer for teams running AI agents. It applies policy and prior lessons before consequential actions, then records the evidence and outcome afterward.
 
-Use `@getmarrow/mcp` when your agent client supports the Model Context Protocol and you want Marrow available inside the agent's normal workflow. It works with Claude Code, Claude Desktop, Cursor and other MCP-compatible clients without replacing the model or harness.
+Use `@getmarrow/mcp` when your agent client supports the Model Context Protocol and you want Marrow available inside the agent's normal workflow. It works with Claude Code, Claude Desktop, Cursor, Codex, Antigravity CLI (`agy`), Windsurf, Cline, Gemini CLI, Grok, Hermes, OpenClaw, Pi, VS Code / GitHub Copilot, OpenCode, Roo Code, Kilo Code, Zed, Continue.dev, and other MCP-compatible clients without replacing the model or harness — including native Windows PowerShell (`.ps1`) and digest-verified Node hooks via `@getmarrow/install@0.1.88+` (zero WSL/bash required).
 
 ## Quick start
 
@@ -25,6 +25,10 @@ Use `@getmarrow/mcp` when your agent client supports the Model Context Protocol 
    ```bash
    npx -y @getmarrow/install@latest doctor --self-test
    ```
+
+### Hosted Remote MCP (no local install / OAuth 2.1)
+
+For web and no-code clients that connect to a remote MCP server over OAuth 2.1 — **Claude Web** (`claude.ai` / `claude.com`), **Claude Desktop** (RFC 8252 loopback), **ChatGPT Connectors**, **n8n** (Cloud / Self-Hosted), and **Zapier** — point the client at `https://api.getmarrow.ai/mcp` or use the 1-click setup tabs in [getmarrow.ai/account/](https://getmarrow.ai/account/) (see [Hosted Remote MCP docs](https://getmarrow.ai/docs/#hosted-mcp)).
 
 **What is enforced.** On the 30-day evaluation and Business, deploys and publishes are held in hooks and the governed runner. Team and Free warn. If Marrow is unreachable, hooks hold high-risk actions and let routine actions run with a warning, and the governed runner stops protected actions it cannot verify. Over MCP, the agent gets the decision and is expected to follow it. Hooks run inside the agent host and are not an external execution boundary: an agent or person who edits the host settings, or works outside the host, is not held.
 
@@ -211,7 +215,15 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.122
+## What's New in v3.9.123
+
+Fixes native Antigravity CLI (`agy`) lifecycle hook input normalization and strict protojson output compliance so `PreToolUse`, `PostToolUse`, `Stop`, and `PreInvocation` work directly without a wrapper script.
+
+- **Antigravity (`agy`) camelCase stdin normalization (`normalizeAntigravityHookEvent`):** routes Antigravity `PreToolUse`, `PostToolUse`, `Stop`, and `PreInvocation` payloads before `normalizeGrokHookEvent`, mapping `toolCall` (`id`, `name`, `args`), `conversationId`, `cwd`, `transcriptPath`, and `error` (`run_command` → `Bash`, `read_file`/`view_file` → `Read`, `write_file`/`write_to_file` → `Write`, `edit_file`/`replace_file_content`/`multi_replace_file_content` → `Edit`, and `call_mcp_tool` → `normalizedMcpToolName`) while preserving `file_path` for secret-path protection and `PreToolUse`/`PostToolUse` correlation.
+- **Strict Antigravity protojson responses & timeout budget:** emits `{"decision":"allow"}` / `{"decision":"deny","reason":...}` / `{"decision":"ask"|"force_ask","reason":...}` on `antigravity-pre-action-hook` (including local-control-disabled, own-tool, `MARROW_AUTO_HOOK=false`, keyless seatbelt, loop-guard, and internal-error paths), `{}` on `antigravity-hook` (`PostToolUse`), `{"decision":"stop"}` on `antigravity-session-hook` (`Stop`), and `injectSteps` / `{}` on `antigravity-context-hook` (`PreInvocation`), with a `4_000 ms` pre-tool and settle budget matching the 5 s hook timeout.
+- Version 3.9.123 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.122 and still apply.
 
 Compact runtime deduplication, read-only low-risk UX polish, accurate `authorization_state` reporting, secondary-tool compaction, and legacy spool hygiene while keeping all 58/17/7 tool contracts and fail-closed security boundaries intact.
 
@@ -246,7 +258,7 @@ These behaviors shipped in 3.9.117 and still apply.
 
 These behaviors shipped in 3.9.116 and still apply.
 
-- **Receipt chain and signed export.** `marrow_decision_trace` with a gate receipt id shows the action's chain (attempt, decision, owner approval, outcome); `marrow_buyer_proof` with a gate receipt id returns the exact signed export text, which SDK 3.8.0 `verifySignedRecords` checks offline.
+- **Receipt chain and signed export.** `marrow_decision_trace` with a gate receipt id shows the action's chain (attempt, decision, owner approval, outcome); `marrow_buyer_proof` with a gate receipt id returns the exact signed export text, which SDK `verifySignedRecords` or the zero-login [getmarrow.ai/verify/](https://getmarrow.ai/verify/) verifier checks offline.
 - **Clear outage text.** When Marrow is unreachable or slow, the hook says so and what to do; the decisions are unchanged.
 - **Agent scope.** A refusal for a key bound to other agents names the agent ids that key may use.
 
@@ -505,7 +517,7 @@ When invoked by a supported host, the configured hooks send compact classificati
 
 Setup installs distinct Claude Code and Grok hook entrypoints. The public entrypoint supplies only a client-reported display label; it is not host provenance. Hook event JSON cannot select the lifecycle harness or agent. Agent identity comes only from owner configuration when present, otherwise the request omits it so the authenticated service can derive the credential-bound identity. Every hook lifecycle event is marked `source: client_self_reported` and omits `capability_level: native_hooks`, adapter certification, configuration fingerprints, expected hooks, and observed-hook certification fields. Legacy, unknown, and custom entrypoints stay generic.
 
-Claude Code hooks may cooperatively request guidance and apply the harness permission response, but that does not certify always-on control. Codex native hooks map a block to the supported synchronous deny response; a review-required hold follows [Approvals in the Host Prompt](#approvals-in-the-host-prompt). Cursor and Composer use the same Cursor-native pre-action, result, failure, and stop adapters. Cline uses native pre-action and post-tool adapters plus TaskCancel closeout; its documented TaskComplete hook remains coming soon and is not claimed as observed coverage. Windsurf uses native pre-action, success-result, and response-closeout adapters and requires Restricted Mode to be off. Gemini CLI uses native BeforeTool, AfterTool, and AfterAgent adapters; AfterAgent is the deterministic per-turn closeout and no SessionEnd delivery is claimed. Grok uses global native PreToolUse, PostToolUse/PostToolUseFailure, and one nonblocking Stop closeout; Marrow's generated Grok file contains no duplicate SessionEnd closeout. These native paths keep MCP on demand and require restart plus host hook review. Where a native contract cannot make a generic ask enforceable (Cursor at `preToolUse`, Gemini, and Grok), protected review-required or unavailable-control work is denied and waits for approval; Cline and Windsurf hand an ordinary hold to the host's own prompt when a person is evidenced. All activity remains client-self-reported rather than verified host telemetry, and the governed wrapper remains an explicit bounded fallback. Unknown and custom hosts remain on demand unless they provide a bounded event adapter, whose activity is still not certification without an independent authority.
+Claude Code hooks may cooperatively request guidance and apply the harness permission response, but that does not certify always-on control. Codex native hooks map a block to the supported synchronous deny response; a review-required hold follows [Approvals in the Host Prompt](#approvals-in-the-host-prompt). Cursor and Composer use the same Cursor-native pre-action, result, failure, and stop adapters. Cline uses native pre-action and post-tool adapters plus TaskCancel closeout; its documented TaskComplete hook remains coming soon and is not claimed as observed coverage. Windsurf uses native pre-action, success-result, and response-closeout adapters and requires Restricted Mode to be off. Gemini CLI uses native BeforeTool, AfterTool, and AfterAgent adapters; AfterAgent is the deterministic per-turn closeout and no SessionEnd delivery is claimed. Grok uses global native PreToolUse, PostToolUse/PostToolUseFailure, and one nonblocking Stop closeout; Marrow's generated Grok file contains no duplicate SessionEnd closeout. Antigravity CLI (`agy`) uses global or workspace `hooks.json` native `PreToolUse`, `PostToolUse`, and `Stop` adapters emitting strict Antigravity protojson responses. These native paths keep MCP on demand and require restart plus host hook review. Where a native contract cannot make a generic ask enforceable (Cursor at `preToolUse`, Gemini, and Grok), protected review-required or unavailable-control work is denied and waits for approval; Cline and Windsurf hand an ordinary hold to the host's own prompt when a person is evidenced. All activity remains client-self-reported rather than verified host telemetry, and the governed wrapper remains an explicit bounded fallback. Unknown and custom hosts remain on demand unless they provide a bounded event adapter, whose activity is still not certification without an independent authority.
 
 Transient lifecycle receipts use a bounded owner-only spool and are retried with stable event IDs. Dead letters self-heal: recoverable failures are retried automatically with bounded attempts and cooldown during passive nudges, and conflicted events are recognized as server-owned evidence that is never replayed. Operators can inspect and drain it without exposing event content:
 

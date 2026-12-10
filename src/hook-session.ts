@@ -195,9 +195,7 @@ export async function runSessionHookCommand(input?: unknown): Promise<void> {
           ? 'agent task cancelled'
           : identity.harness === 'windsurf'
           ? 'cascade response completed'
-          : identity.harness === 'gemini'
-          ? 'agent turn completed'
-          : identity.harness === 'grok'
+          : identity.harness === 'gemini' || identity.harness === 'grok' || identity.harness === 'antigravity'
           ? 'agent turn completed'
           : 'agent session ended',
         outcome_state: 'pending',
@@ -224,8 +222,9 @@ export async function runSessionHookCommand(input?: unknown): Promise<void> {
       }
     }
   } catch (error) {
-    if (!['gemini', 'grok'].includes(identity.harness)) throw error;
+    if (!['gemini', 'grok', 'antigravity'].includes(identity.harness)) throw error;
   } finally {
     if (identity.harness === 'gemini') process.stdout.write('{}');
+    else if (identity.harness === 'antigravity') process.stdout.write('{"decision":"stop"}');
   }
 }

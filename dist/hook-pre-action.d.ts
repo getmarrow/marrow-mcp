@@ -221,6 +221,10 @@ export declare function grokPreActionHookOutput(result: PreActionControlResult):
     decision: 'allow' | 'deny';
     reason?: string;
 };
+export declare function antigravityPreActionHookOutput(result: PreActionControlResult): {
+    decision: 'allow' | 'deny';
+    reason?: string;
+};
 export declare function preActionHookOutput(result: PreActionControlResult, harness?: HookHarness, prompt?: OwnerApprovalPrompt, 
 /** An older service without host approvals: Claude Code asks in its dialog exactly as 3.9.98 did. */
 legacyServiceAsk?: boolean): Record<string, unknown>;

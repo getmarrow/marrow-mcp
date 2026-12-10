@@ -97,7 +97,7 @@ export function preToolBudgetMs(host: ApprovalHost): number {
   if (host === 'codex') return 2_000;
   // Cursor: a keyed commit needs 3 serial calls (median 3.2 s) and the hook is killed at 15 s; 9 s leaves 6 s.
   if (host === 'cursor') return 9_000;
-  if (host === 'grok' || host === 'gemini') return 4_000;
+  if (host === 'grok' || host === 'gemini' || host === 'antigravity') return 4_000;
   return 14_000;
 }
 
@@ -133,7 +133,7 @@ export function stepTimeoutMs(ctx: { deadlineAt?: number }, max: number, reserve
  * it. A hook cut short keeps its queued report, which a later hook resends.
  */
 export function settleBudgetMs(host: ApprovalHost): number {
-  return host === 'codex' || host === 'cursor' ? 4_000 : 9_000;
+  return host === 'codex' || host === 'cursor' || host === 'antigravity' ? 4_000 : 9_000;
 }
 
 export type HoldContext = {

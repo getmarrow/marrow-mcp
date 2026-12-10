@@ -156,7 +156,7 @@ async function runHookCommand(input) {
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
     if (process.env.MARROW_AUTO_HOOK === 'false') {
         await (0, owner_bypass_1.recordSessionBypass)('hooks_switched_off', identity, input);
-        if (identity.harness === 'gemini')
+        if (identity.harness === 'gemini' || identity.harness === 'antigravity')
             process.stdout.write('{}');
         return;
     }
@@ -164,7 +164,7 @@ async function runHookCommand(input) {
     // never does: the hook runs as if control were on (the prompt hook tells the person once).
     try {
         if (!(0, control_state_1.readLocalControlState)().enabled) {
-            if (identity.harness === 'gemini')
+            if (identity.harness === 'gemini' || identity.harness === 'antigravity')
                 process.stdout.write('{}');
             return;
         }
@@ -327,7 +327,7 @@ async function runHookCommand(input) {
         debug(`[marrow-hook] ${message}`);
     }
     finally {
-        if (identity.harness === 'gemini')
+        if (identity.harness === 'gemini' || identity.harness === 'antigravity')
             process.stdout.write('{}');
         else
             emitHeldActionContext(identity, lastHookEventName);

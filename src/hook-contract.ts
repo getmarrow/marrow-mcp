@@ -10,7 +10,7 @@ import {
   listNativeHookMatcher, nativeHookMatcher, normalizedMcpToolName, r2NativeHookMatcher,
 } from './own-tool';
 
-export const MCP_ADAPTER_VERSION = '3.9.122';
+export const MCP_ADAPTER_VERSION = '3.9.123';
 export const NATIVE_HOOK_MATCHER = nativeHookMatcher();
 /**
  * Matchers older versions wrote, so a hook carrying one needs repair: the
@@ -426,11 +426,136 @@ function normalizeCursorExecutionEvent(source: Record<string, unknown>): Record<
   return normalized;
 }
 
+const ANTIGRAVITY_EVENT_NAMES = new Set(['PreToolUse', 'PostToolUse', 'Stop', 'PreInvocation', 'PostInvocation', 'SessionStart']);
+
+function isAntigravityHookPayload(source: Record<string, unknown>): boolean {
+  const hookEventName = typeof source.hookEventName === 'string' ? source.hookEventName.trim() : '';
+  if (!ANTIGRAVITY_EVENT_NAMES.has(hookEventName)) return false;
+  return (source.toolCall != null && typeof source.toolCall === 'object' && !Array.isArray(source.toolCall))
+    || typeof source.conversationId === 'string'
+    || Array.isArray(source.workspacePaths)
+    || typeof source.artifactDirectoryPath === 'string'
+    || typeof source.terminationReason === 'string'
+    || typeof source.executionNum === 'number'
+    || typeof source.stepIdx === 'number'
+    || typeof source.invocationNum === 'number';
+}
+
+function normalizeAntigravityHookEvent(source: Record<string, unknown>): Record<string, unknown> {
+  const hookEventName = typeof source.hookEventName === 'string' ? source.hookEventName.trim() : '';
+  if (!ANTIGRAVITY_EVENT_NAMES.has(hookEventName)) return {};
+  const normalized: Record<string, unknown> = { hook_event_name: hookEventName };
+  const conversationId = boundedCorrelationId(source.conversationId);
+  if (conversationId) {
+    normalized.session_id = conversationId;
+    normalized.conversation_id = conversationId;
+  }
+  const cwd = typeof source.cwd === 'string' && source.cwd.trim() ? source.cwd.trim().slice(0, 4096) : undefined;
+  if (cwd) normalized.cwd = cwd;
+  const transcriptPath = typeof source.transcriptPath === 'string' && source.transcriptPath.trim()
+    ? source.transcriptPath.trim().slice(0, 4096)
+    : undefined;
+  if (transcriptPath) normalized.transcript_path = transcriptPath;
+
+  if (hookEventName === 'Stop' || hookEventName === 'SessionStart' || hookEventName === 'PostInvocation') {
+    return normalized;
+  }
+  if (hookEventName === 'PreInvocation') {
+    const invocationNum = typeof source.invocationNum === 'number' && Number.isFinite(source.invocationNum) ? source.invocationNum : 0;
+    if (invocationNum === 0 && typeof source.lastUserInput === 'string' && source.lastUserInput.trim()) {
+      normalized.prompt = source.lastUserInput.slice(0, 16_384);
+    }
+    return normalized;
+  }
+
+  const toolCall = source.toolCall && typeof source.toolCall === 'object' && !Array.isArray(source.toolCall)
+    ? source.toolCall as Record<string, unknown>
+    : null;
+  if (!toolCall) return normalized;
+
+  const toolUseId = boundedCorrelationId(toolCall.id);
+  if (toolUseId) normalized.tool_use_id = toolUseId;
+
+  const rawName = typeof toolCall.name === 'string' ? toolCall.name : '';
+  const trimmedName = rawName.trim().slice(0, 256);
+  if (trimmedName !== rawName) normalized.input_truncated = true;
+  const rawArgs = toolCall.args && typeof toolCall.args === 'object' && !Array.isArray(toolCall.args)
+    ? toolCall.args as Record<string, unknown>
+    : {};
+
+  let mappedInput: unknown = rawArgs;
+  if (trimmedName === 'run_command') {
+    normalized.tool_name = 'Bash';
+    const command = typeof rawArgs.CommandLine === 'string' ? rawArgs.CommandLine : '';
+    mappedInput = { command: command.slice(0, 65_536) };
+    if (command.length > 65_536) normalized.input_truncated = true;
+  } else if (trimmedName === 'write_file' || trimmedName === 'write_to_file') {
+    normalized.tool_name = 'Write';
+    const filePath = typeof rawArgs.Path === 'string' ? rawArgs.Path : typeof rawArgs.TargetFile === 'string' ? rawArgs.TargetFile : '';
+    mappedInput = filePath ? { ...rawArgs, file_path: filePath } : { ...rawArgs };
+  } else if (trimmedName === 'edit_file' || trimmedName === 'replace_file_content' || trimmedName === 'multi_replace_file_content') {
+    normalized.tool_name = 'Edit';
+    const filePath = typeof rawArgs.Path === 'string' ? rawArgs.Path : typeof rawArgs.TargetFile === 'string' ? rawArgs.TargetFile : '';
+    mappedInput = filePath ? { ...rawArgs, file_path: filePath } : { ...rawArgs };
+  } else if (trimmedName === 'read_file' || trimmedName === 'view_file') {
+    normalized.tool_name = 'Read';
+    const filePath = typeof rawArgs.Path === 'string' ? rawArgs.Path : typeof rawArgs.AbsolutePath === 'string' ? rawArgs.AbsolutePath : '';
+    mappedInput = filePath ? { ...rawArgs, file_path: filePath } : { ...rawArgs };
+  } else if (trimmedName === 'call_mcp_tool') {
+    const rawServer = rawArgs.ServerName;
+    const rawTool = rawArgs.ToolName;
+    const server = boundedWindsurfName(rawServer) || 'unknown';
+    const nestedTool = boundedWindsurfName(rawTool) || 'unknown';
+    const own = rawName === 'call_mcp_tool' && isMarrowOwnTool(rawServer, rawTool);
+    normalized.tool_name = normalizedMcpToolName(own, nestedTool, server, rawServer, rawTool);
+    if (server !== rawServer || nestedTool !== rawTool) normalized.input_truncated = true;
+    const rawMcpArgs = rawArgs.Arguments;
+    if (typeof rawMcpArgs === 'string' && rawMcpArgs.length <= 262_144) {
+      try {
+        mappedInput = JSON.parse(rawMcpArgs);
+      } catch {
+        mappedInput = { raw: rawMcpArgs.slice(0, 4096) };
+        if (rawMcpArgs.length > 4096) normalized.input_truncated = true;
+      }
+    } else if (rawMcpArgs && typeof rawMcpArgs === 'object') {
+      mappedInput = rawMcpArgs;
+    } else if (typeof rawMcpArgs === 'string') {
+      mappedInput = {};
+      normalized.input_truncated = true;
+    } else {
+      mappedInput = {};
+    }
+  } else {
+    const paddedOwn = trimmedName !== rawName && isOfficialMarrowMcpTool(trimmedName);
+    if (trimmedName && !paddedOwn && /^[A-Za-z0-9._:-]+$/.test(trimmedName)) {
+      normalized.tool_name = trimmedName;
+    }
+    mappedInput = rawArgs;
+  }
+
+  if (hookEventName === 'PreToolUse') {
+    normalized.tool_input = mappedInput;
+    return normalized;
+  }
+
+  normalized.tool_input = {};
+  const errorText = typeof source.error === 'string' && source.error.trim()
+    ? source.error.trim().slice(0, 2048)
+    : undefined;
+  normalized.success = errorText === undefined;
+  if (errorText !== undefined) normalized.error = errorText;
+  return attachPrivateHookLoopGuardPayload(normalized, {
+    toolInput: mappedInput,
+    toolResult: errorText !== undefined ? { error: errorText } : { success: true },
+  });
+}
+
 export function normalizeHookEventPayload(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const source = value as Record<string, unknown>;
   if (CURSOR_EXECUTION_EVENTS.has(String(source.hook_event_name || ''))) return normalizeCursorExecutionEvent(source);
   if (typeof source.agent_action_name === 'string') return normalizeWindsurfHookEvent(source);
+  if (isAntigravityHookPayload(source)) return normalizeAntigravityHookEvent(source);
   if (['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop'].includes(String(source.hookEventName || ''))) {
     return normalizeGrokHookEvent(source);
   }

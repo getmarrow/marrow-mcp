@@ -771,7 +771,13 @@ if (cliArgs.hook) {
   // The pre-action event is spooled before the answer; one detached nudge delivers it after the answer.
   deferPreActionLifecycleToNudge();
   void runPreActionHookCommand().catch(() => {
-    process.stderr.write('Marrow\'s pre-action check stopped on an internal error, so this action was held. Run `npx -y @getmarrow/install@latest doctor` in this terminal, then retry.\n');
+    const internalHold = 'Marrow\'s pre-action check stopped on an internal error, so this action was held. Run `npx -y @getmarrow/install@latest doctor` in this terminal, then retry.';
+    if (process.argv[2] === 'antigravity-pre-action-hook') {
+      process.stdout.write(JSON.stringify({ decision: 'deny', reason: internalHold }));
+      process.exitCode = 0;
+      return;
+    }
+    process.stderr.write(`${internalHold}\n`);
     process.exitCode = 2;
   }).finally(() => {
     launchBackgroundLifecycleNudge(preActionLifecycleSpooled());

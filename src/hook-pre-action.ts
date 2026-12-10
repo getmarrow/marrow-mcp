@@ -247,6 +247,7 @@ export function heldActionHookOutput(
   if (plan.kind === 'pass') return passHookOutput(harness, plan.contextText);
   if (plan.kind === 'ask') {
     if (harness === 'cursor') return { permission: 'ask', user_message: plan.promptText, agent_message: 'Marrow asked the user to approve this held action in Cursor.' };
+    if (harness === 'antigravity') return { decision: 'force_ask', reason: fitHookText(plan.promptText, STOP_TEXT_LIMIT) };
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: plan.promptText } };
   }
   // The approval code goes only to a user-only channel: Cursor user_message,
@@ -265,6 +266,7 @@ export function heldActionHookOutput(
       ? { decision: 'deny', reason: plan.agentText, systemMessage: typedReplyUserText(plan.userText, code) }
       : { decision: 'deny', reason: 'Marrow blocked this action because required governance approval or proof is unavailable.' };
   }
+  if (harness === 'antigravity') return { decision: 'deny', reason: fitHookText(plan.agentText, STOP_TEXT_LIMIT) };
   if (harness === 'grok') return { decision: 'deny', reason: GROK_FIXED_DENIAL };
   return {
     hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: plan.agentText },
@@ -294,7 +296,7 @@ export function approvedHoldHookOutput(harness: HookHarness, contextText: string
   if (harness === 'windsurf') return null;
   if (harness === 'cursor') return { permission: 'allow' };
   if (harness === 'cline') return { cancel: false };
-  if (harness === 'gemini' || harness === 'grok') return { decision: 'allow' };
+  if (harness === 'gemini' || harness === 'grok' || harness === 'antigravity') return { decision: 'allow' };
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: contextText } };
 }
 
@@ -602,7 +604,7 @@ export function localControlAllowOutput(harness: HookHarness): Record<string, un
   if (harness === 'windsurf') return null;
   if (harness === 'cursor') return { permission: 'allow' };
   if (harness === 'cline') return { cancel: false };
-  if (harness === 'gemini' || harness === 'grok') return { decision: 'allow' };
+  if (harness === 'gemini' || harness === 'grok' || harness === 'antigravity') return { decision: 'allow' };
   return {};
 }
 
@@ -638,6 +640,7 @@ export function seatbeltPassOutput(
   if (harness === 'windsurf') return null;
   if (harness === 'cline') return { cancel: false };
   if (harness === 'gemini') return { decision: 'allow' };
+  if (harness === 'antigravity') return { decision: 'ask', reason: SEATBELT_CURSOR_ASK_USER_TEXT };
   if (harness === 'grok') return { decision: 'deny', reason: GROK_FIXED_DENIAL };
   if (harness === 'cursor') {
     return typeof hookEventName === 'string' && CURSOR_ASK_EVENTS.has(hookEventName)
@@ -657,7 +660,7 @@ export function localLoopGuardDenyOutput(
   if (harness === 'cline') return { cancel: true, errorMessage: bounded };
   // The installed Grok guard passes only an allow or this fixed denial; any other text is its launch failure (audit M1).
   if (harness === 'grok') return { decision: 'deny', reason: GROK_FIXED_DENIAL };
-  if (harness === 'gemini') return { decision: 'deny', reason: bounded };
+  if (harness === 'gemini' || harness === 'antigravity') return { decision: 'deny', reason: bounded };
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: bounded } };
 }
 
@@ -1299,6 +1302,30 @@ export function grokPreActionHookOutput(result: PreActionControlResult): { decis
     : { decision: 'allow' };
 }
 
+export function antigravityPreActionHookOutput(result: PreActionControlResult): { decision: 'allow' | 'deny'; reason?: string } {
+  if (isMarrowOutage(result)) return { decision: 'allow' };
+  const { runtime, permit, protectedRisk } = result;
+  const verdict = runtimeGateVerdict(runtime);
+  const receiptId = typeof runtime?.gate_receipt_id === 'string'
+    ? runtime.gate_receipt_id
+    : typeof runtime?.runtime_authorization?.id === 'string'
+    ? runtime.runtime_authorization.id
+    : null;
+  if (verdict) {
+    return { decision: 'deny', reason: gateDecisionMessage(verdict, false, NO_OWNER_PROMPT, receiptId) };
+  }
+  if (protectedRisk && (!runtime || !permit?.verified)) {
+    return {
+      decision: 'deny',
+      reason: boundedText(
+        result.enforcementError || 'Marrow could not verify the required action permit. Retry after governance is available.',
+        STOP_TEXT_LIMIT,
+      ),
+    };
+  }
+  return { decision: 'allow' };
+}
+
 // The generic sentences the service puts in before_you_act when it has nothing specific to say.
 const GENERIC_BEFORE_YOU_ACT = [
   'Do not repeat the failed path. Apply the avoid list before acting.',
@@ -1358,6 +1385,7 @@ export function preActionHookOutput(
   if (harness === 'cline') return clinePreActionHookOutput(result);
   if (harness === 'gemini') return geminiPreActionHookOutput(result);
   if (harness === 'grok') return grokPreActionHookOutput(result);
+  if (harness === 'antigravity') return antigravityPreActionHookOutput(result);
   if (isMarrowOutage(result)) {
     return {
       hookSpecificOutput: {
@@ -1712,6 +1740,7 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
   const identity = resolveNativeHookIdentity(process.argv[2]);
   if (process.env.MARROW_AUTO_HOOK === 'false') {
     await recordSessionBypass('hooks_switched_off', identity, input);
+    if (identity.harness === 'antigravity') process.stdout.write(JSON.stringify({ decision: 'allow' }));
     return;
   }
   let event = input;
@@ -1752,7 +1781,7 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
     process.stdout.write(JSON.stringify(
       identity.harness === 'cursor' ? { permission: 'allow' }
         : identity.harness === 'cline' ? { cancel: false }
-        : ['gemini', 'grok'].includes(identity.harness) ? { decision: 'allow' }
+        : ['gemini', 'grok', 'antigravity'].includes(identity.harness) ? { decision: 'allow' }
         : {},
     ));
     return;
