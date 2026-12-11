@@ -451,7 +451,7 @@ test('M0/M4: the new texts carry the receipt and no runnable command; the dummy 
 test('M2-1: the three ask emitters share one source (the auto deny lives in ownerApprovalPrompt)', () => {
   const source = readFileSync(join(__dirname, '..', 'src', 'hook-pre-action.ts'), 'utf8');
   // planHeldAction (claudePrompt), resumeWaitingHold (dialogAvailable) and the legacy ask (prompt.available) all take it from there.
-  assert.match(source, /const dialogAvailable = holdContext\.host === 'claude-code' && ownerApprovalPrompt\(identity\.harness, source\)\.available/);
+  assert.match(source, /const dialogAvailable = \(holdContext\.host === 'claude-code' \|\| holdContext\.host === 'antigravity'\) && ownerApprovalPrompt\(identity\.harness, source\)\.available/);
   assert.match(source, /const claudePrompt = ownerApprovalPrompt\(identity\.harness, source\)/);
   assert.equal((source.match(/permissionDecision: 'ask'/g) || []).length, 2, 'the legacy ask and the held-action ask are the only ask outputs of this file');
 });
