@@ -371,3 +371,261 @@ test('CLI antigravity hooks emit strict protojson across PreToolUse, PostToolUse
     fs.rmSync(enabledHome, { recursive: true, force: true });
   }
 });
+
+test('Antigravity interactive ownerApprovalPrompt emits force_ask on holds and fails closed to deny when headless', async () => {
+  const { ownerApprovalPrompt, runPreActionHookCommand } = require('../dist/hook-pre-action');
+  assert.deepEqual(ownerApprovalPrompt('antigravity', {}, {}), { available: true, unavailableReason: '' });
+  for (const env of [{ CI: 'true' }, { CI: '1' }, { MARROW_NON_INTERACTIVE: '1' }, { AGY_HEADLESS: '1' }, { ANTIGRAVITY_HEADLESS: 'true' }]) {
+    const prompt = ownerApprovalPrompt('antigravity', {}, env);
+    assert.equal(prompt.available, false, JSON.stringify(env));
+    assert.equal(prompt.headless, true, JSON.stringify(env));
+    assert.ok(prompt.unavailableReason.length > 0);
+  }
+  assert.equal(ownerApprovalPrompt('antigravity', {}, { CI: 'false', AGY_HEADLESS: '0' }).available, true);
+
+  // End-to-end hold on antigravity-pre-action-hook: interactive -> force_ask; headless -> deny
+  const runHold = async (extraEnv) => {
+    const home = makeTempHome(true);
+    const prevArgv2 = process.argv[2];
+    const prevFetch = globalThis.fetch;
+    const prevWrite = process.stdout.write;
+    const savedEnv = {};
+    const keys = ['HOME', 'MARROW_API_KEY', 'MARROW_BASE_URL', 'MARROW_EVENT_SPOOL_PATH', 'MARROW_HOOK_BACKGROUND_NUDGE', 'CI', 'MARROW_NON_INTERACTIVE', 'AGY_HEADLESS', 'ANTIGRAVITY_HEADLESS'];
+    for (const k of keys) savedEnv[k] = process.env[k];
+    let stdout = '';
+    try {
+      process.argv[2] = 'antigravity-pre-action-hook';
+      process.env.HOME = home;
+      process.env.MARROW_API_KEY = 'fixture-antigravity-hold-key';
+      process.env.MARROW_BASE_URL = 'https://api.example.test';
+      process.env.MARROW_EVENT_SPOOL_PATH = path.join(home, '.marrow', 'spool.json');
+      process.env.MARROW_HOOK_BACKGROUND_NUDGE = 'false';
+      for (const k of ['CI', 'MARROW_NON_INTERACTIVE', 'AGY_HEADLESS', 'ANTIGRAVITY_HEADLESS']) delete process.env[k];
+      Object.assign(process.env, extraEnv);
+      process.stdout.write = (chunk) => { stdout += String(chunk); return true; };
+      globalThis.fetch = async (url) => {
+        const pathname = new URL(String(url)).pathname;
+        if (pathname === '/v1/agent/runtime') {
+          return Response.json({
+            data: {
+              ok: true,
+              decision_id: 'decision-agy-hold',
+              runtime_authorization: { id: 'gate-agy-hold', kind: 'durable_gate_receipt', durable: true, decision_state: 'created', decision_creation_required: false, decision_id: 'decision-agy-hold' },
+              gate_receipt: { id: 'gate-agy-hold', decision: 'review_required', required: true, owner_approval_required: true, expires_at: '2030-01-01T00:30:00.000Z' },
+              proof_pack: { required: true, fields: ['summary', 'checks', 'outcome'], complete: false },
+              completion_contract: {
+                decision_id: 'decision-agy-hold',
+                decision_creation_required: false,
+                owner_approval_required: true,
+                arbitration_receipt_required: false,
+                owner_approval: {
+                  mode: 'ordinary_non_arbitrated',
+                  proof_path: null,
+                  proof_shape: null,
+                  dashboard_receipt_required: false,
+                  trusted_completion_receipt_required: true,
+                  receipt_field: 'owner_approval_receipt_id',
+                  approval_endpoint: '/v1/dashboard/enforcement/owner-approval',
+                  approval_authority: 'host_operator_or_dashboard_owner',
+                  approval_status_endpoint: '/v1/agent/gate-receipts/gate-agy-hold/owner-approval',
+                  approval_status_poll_after_ms: 5000,
+                  host_approval_endpoint: '/v1/agent/gate-receipts/gate-agy-hold/host-approval',
+                  host_approval_accepted: true,
+                  host_approval_trust: 'client_attested',
+                  approval_categories: ['production_deploy'],
+                  verified_approval_required: false,
+                  verified_approval_categories: [],
+                },
+              },
+              risk_gate: { allow: false, decision: 'review_required', enforced: true, gate_required: true, gate_receipt_id: 'gate-agy-hold', reasons: [{ message: 'Deploy requires owner review.' }] },
+              gate_receipt_id: 'gate-agy-hold',
+            },
+          });
+        }
+        return Response.json({ data: { accepted: true } });
+      };
+      await runPreActionHookCommand({
+        conversationId: 'conv-agy-hold-1',
+        hookEventName: 'PreToolUse',
+        cwd: '/tmp',
+        stepIdx: 1,
+        toolCall: { id: 'toolu_deploy_1', name: 'run_command', args: { CommandLine: 'wrangler deploy' } },
+      });
+      return JSON.parse(stdout);
+    } finally {
+      process.argv[2] = prevArgv2;
+      globalThis.fetch = prevFetch;
+      process.stdout.write = prevWrite;
+      for (const k of keys) {
+        if (savedEnv[k] === undefined) delete process.env[k];
+        else process.env[k] = savedEnv[k];
+      }
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  };
+
+  const interactive = await runHold({});
+  assert.equal(interactive.decision, 'force_ask');
+  assert.match(interactive.reason, /Marrow holds this action for your approval/);
+  assert.deepEqual(Object.keys(interactive).sort(), ['decision', 'reason']);
+
+  const headlessCi = await runHold({ CI: 'true' });
+  assert.equal(headlessCi.decision, 'deny');
+  assert.match(headlessCi.reason, /Nobody can approve it in this run/);
+  assert.deepEqual(Object.keys(headlessCi).sort(), ['decision', 'reason']);
+
+  const headlessAgy = await runHold({ AGY_HEADLESS: '1' });
+  assert.equal(headlessAgy.decision, 'deny');
+});
+
+test('Antigravity PostToolUseFailure normalizes with success=false and PostToolUse restores ranWith for correlation and skip checks', async () => {
+  const { runHookCommand } = require('../dist/hook');
+  const postFailure = normalizeHookEventPayload({
+    conversationId: 'conv-agy-fail-1',
+    hookEventName: 'PostToolUseFailure',
+    cwd: '/tmp/ws',
+    stepIdx: 9,
+    toolCall: { id: 'toolu_fail_1', name: 'run_command', args: { CommandLine: 'git push origin main' } },
+  });
+  assert.equal(postFailure.hook_event_name, 'PostToolUseFailure');
+  assert.equal(postFailure.session_id, 'conv-agy-fail-1');
+  assert.equal(postFailure.tool_name, 'Bash');
+  assert.equal(postFailure.success, false);
+  assert.deepEqual(postFailure.tool_input, {});
+  assert.deepEqual(privateHookLoopGuardPayload(postFailure).toolInput, { command: 'git push origin main' });
+
+  const home = makeTempHome(true);
+  const prevArgv2 = process.argv[2];
+  const prevFetch = globalThis.fetch;
+  const prevWrite = process.stdout.write;
+  const savedEnv = {};
+  const keys = ['HOME', 'MARROW_API_KEY', 'MARROW_BASE_URL', 'MARROW_EVENT_SPOOL_PATH', 'MARROW_HOOK_BACKGROUND_NUDGE'];
+  for (const k of keys) savedEnv[k] = process.env[k];
+  const sentEvents = [];
+  try {
+    process.argv[2] = 'antigravity-hook';
+    process.env.HOME = home;
+    process.env.MARROW_API_KEY = 'fixture-agy-post-key';
+    process.env.MARROW_BASE_URL = 'https://api.example.test';
+    process.env.MARROW_EVENT_SPOOL_PATH = path.join(home, '.marrow', 'spool.json');
+    process.env.MARROW_HOOK_BACKGROUND_NUDGE = 'false';
+    process.stdout.write = () => true;
+    globalThis.fetch = async (url, init) => {
+      if (new URL(String(url)).pathname === '/v1/agent/integrations/events') {
+        sentEvents.push(JSON.parse(init.body));
+      }
+      return Response.json({ data: { accepted: true } });
+    };
+
+    // Read-only run_command (`ls`) must be skipped via ranWith (never logged over network).
+    await runHookCommand({
+      conversationId: 'conv-agy-post-1',
+      hookEventName: 'PostToolUse',
+      cwd: '/tmp/ws',
+      stepIdx: 1,
+      toolCall: { id: 'toolu_ls_1', name: 'run_command', args: { CommandLine: 'ls -la' } },
+    });
+    assert.equal(sentEvents.length, 0, 'read-only Antigravity PostToolUse must skip network event via ranWith');
+
+    // Mutating run_command (`git push origin main`) must match PreToolUse correlation_id, classify review on github, and never send raw tool_input.
+    const preNormalized = normalizeHookEventPayload({
+      conversationId: 'conv-agy-post-1',
+      hookEventName: 'PreToolUse',
+      cwd: '/tmp/ws',
+      stepIdx: 2,
+      toolCall: { id: 'toolu_push_1', name: 'run_command', args: { CommandLine: 'git push origin main' } },
+    });
+    const expectedCorrelation = stableToolCorrelation({ ...preNormalized, session_id: 'conv-agy-post-1' });
+    await runHookCommand({
+      conversationId: 'conv-agy-post-1',
+      hookEventName: 'PostToolUseFailure',
+      cwd: '/tmp/ws',
+      stepIdx: 3,
+      error: 'rejected non-fast-forward',
+      toolCall: { id: 'toolu_push_1', name: 'run_command', args: { CommandLine: 'git push origin main' } },
+    });
+    assert.equal(sentEvents.length, 1);
+    assert.equal(sentEvents[0].event_type, 'command_failed');
+    assert.equal(sentEvents[0].success, false);
+    assert.equal(sentEvents[0].correlation_id, expectedCorrelation, 'PostToolUseFailure correlation_id must match PreToolUse');
+    assert.match(sentEvents[0].action, /review on github/);
+    assert.equal(sentEvents[0].tool_input, undefined, 'raw tool_input must never be sent on the wire');
+  } finally {
+    process.argv[2] = prevArgv2;
+    globalThis.fetch = prevFetch;
+    process.stdout.write = prevWrite;
+    for (const k of keys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity read-only native tools and read-only research invoke_subagent avoid false holds while protecting secrets and write subagents', () => {
+  // Read-only Antigravity native tools on non-secret paths
+  for (const [tool_name, tool_input] of [
+    ['search_web', { query: 'deploy to production with .env' }],
+    ['find_by_name', { SearchDirectory: '/tmp/ws/src', Pattern: '*.ts' }],
+    ['grep_search', { SearchPath: '/tmp/ws/src', Query: 'deploy' }],
+    ['view_file_outline', { AbsolutePath: '/tmp/ws/src/index.ts' }],
+    ['view_code_item', { File: '/tmp/ws/src/index.ts', NodePaths: ['main'] }],
+    ['command_status', { CommandId: 'cmd_1' }],
+    ['list_resources', { ServerName: 'docs' }],
+    ['read_resource', { ServerName: 'docs', Uri: 'docs://readme' }],
+  ]) {
+    const c = classifyTool({ tool_name, tool_input });
+    assert.equal(c.readOnly, true, `${tool_name} should be readOnly`);
+    assert.equal(c.protected, false, `${tool_name} should not be protected`);
+  }
+
+  // Content-read Antigravity tools targeting secret files MUST remain protected
+  for (const [tool_name, tool_input] of [
+    ['grep_search', { SearchPath: '/tmp/ws/.env', Query: 'KEY' }],
+    ['grep_search', { SearchPath: '/proc/self', Query: 'TOKEN' }],
+    ['view_file_outline', { AbsolutePath: '/home/user/.ssh/id_rsa' }],
+    ['view_code_item', { File: '/tmp/ws/.env', NodePaths: ['secret'] }],
+  ]) {
+    const c = classifyTool({ tool_name, tool_input });
+    assert.equal(c.readOnly, false, `${tool_name} on secret path must not be readOnly`);
+    assert.equal(c.protected, true, `${tool_name} on secret path must stay protected`);
+  }
+
+  // Strictly read-only research subagent delegation ignores prose words like .env / deploy / production
+  const research = classifyTool({
+    tool_name: 'invoke_subagent',
+    tool_input: {
+      TypeName: 'research',
+      Role: 'Codebase Researcher',
+      Prompt: 'Investigate why .env parsing fails during production deploy and git push',
+    },
+  });
+  assert.equal(research.readOnly, true);
+  assert.equal(research.protected, false);
+  assert.equal(research.risk, 'low');
+
+  // Research subagent carrying shell fields is NOT exempted
+  const researchWithShell = classifyTool({
+    tool_name: 'invoke_subagent',
+    tool_input: {
+      TypeName: 'research',
+      Prompt: 'check',
+      command: 'git push origin main',
+    },
+  });
+  assert.equal(researchWithShell.readOnly, false);
+  assert.equal(researchWithShell.protected, true);
+
+  // Write-capable subagents (self, custom, missing, unknown TypeName) MUST remain protected
+  for (const tool_input of [
+    { TypeName: 'self', Role: 'Deployer', Prompt: 'deploy to production' },
+    { TypeName: 'custom-writer', Role: 'Writer', Prompt: 'rotate secret credentials' },
+    { Role: 'Unknown', Prompt: 'deploy to production' },
+    { TypeName: 'unknown-type', Prompt: 'publish npm package' },
+  ]) {
+    const c = classifyTool({ tool_name: 'invoke_subagent', tool_input });
+    assert.equal(c.readOnly, false, JSON.stringify(tool_input));
+    assert.equal(c.protected, true, JSON.stringify(tool_input));
+    assert.equal(c.risk, 'high', JSON.stringify(tool_input));
+  }
+});

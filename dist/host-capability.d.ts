@@ -62,5 +62,10 @@ export interface MarrowHostCapability {
     always_on_state: 'not_verified';
     exact_next_action: string;
 }
+/**
+ * Maps an MCP `initialize` `params.clientInfo.name` string to a recognized display-only
+ * host label when MARROW_CLIENT is unset. Never grants or certifies coverage.
+ */
+export declare function hostLabelFromClientInfoName(value: unknown): string | undefined;
 export declare function resolveHostCapability(input?: HostCapabilityInput): MarrowHostCapability;
 export declare function hostCapabilityInstructions(capability: MarrowHostCapability): string;

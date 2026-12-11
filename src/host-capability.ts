@@ -13,10 +13,51 @@ const KNOWN_HOST_LABELS = new Set([
   'windsurf',
   'gemini',
   'antigravity',
+  'cline',
+  'vscode',
+  'copilot',
+  'opencode',
+  'zed',
+  'continue',
+  'hermes',
+  'openclaw',
+  'pi',
+  'roo-code',
+  'kilo-code',
   'kimi',
   'qwen',
   'deepseek',
 ]);
+
+const HOST_LABEL_ALIASES: Record<string, string> = {
+  claude: 'claude-code',
+  claude_code: 'claude-code',
+  'claude-code': 'claude-code',
+  'openai-codex': 'codex',
+  google: 'gemini',
+  'gemini-cli': 'gemini',
+  agy: 'antigravity',
+  'antigravity-cli': 'antigravity',
+  'antigravity-ide': 'antigravity',
+  'vscode-copilot': 'vscode',
+  'vs-code': 'vscode',
+  'visual-studio-code': 'vscode',
+  'github-copilot': 'copilot',
+  'open-code': 'opencode',
+  'hermes-agent': 'hermes',
+  'open-claw': 'openclaw',
+  'continue-dev': 'continue',
+  'continue.dev': 'continue',
+  'zed-editor': 'zed',
+  'pi-coding-agent': 'pi',
+  roo: 'roo-code',
+  roo_code: 'roo-code',
+  roocode: 'roo-code',
+  'roo-cline': 'roo-code',
+  kilo: 'kilo-code',
+  kilo_code: 'kilo-code',
+  kilocode: 'kilo-code',
+};
 
 const SDK_ACTIVE_ACTIVITY = 'sdk_passive_runtime:active';
 const GOVERNED_RUNNER_ACTIVITY = 'governed_runner:wrapped_command';
@@ -80,10 +121,47 @@ export interface MarrowHostCapability {
 }
 
 function normalizeHostLabel(value: string | undefined): { host: string; source: 'adapter_hint' | 'generic_fallback' } {
-  const normalized = String(value || '').trim().toLowerCase();
+  const raw = String(value || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/^@/, '');
+  const normalized = HOST_LABEL_ALIASES[raw] || raw;
   return KNOWN_HOST_LABELS.has(normalized)
     ? { host: normalized, source: 'adapter_hint' }
     : { host: 'mcp-client', source: 'generic_fallback' };
+}
+
+/**
+ * Maps an MCP `initialize` `params.clientInfo.name` string to a recognized display-only
+ * host label when MARROW_CLIENT is unset. Never grants or certifies coverage.
+ */
+export function hostLabelFromClientInfoName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const slug = trimmed.toLowerCase().replace(/[\s_]+/g, '-').replace(/^@/, '');
+  const exact = HOST_LABEL_ALIASES[slug] || slug;
+  if (KNOWN_HOST_LABELS.has(exact)) return exact;
+  const lower = trimmed.toLowerCase();
+  if (/antigravity|\bagy\b/.test(lower)) return 'antigravity';
+  if (/cursor/.test(lower)) return 'cursor';
+  if (/windsurf/.test(lower)) return 'windsurf';
+  if (/roo[-_\s]?code|roocode|roo[-_\s]?cline/.test(lower)) return 'roo-code';
+  if (/kilo[-_\s]?code|kilocode/.test(lower)) return 'kilo-code';
+  if (/\bcline\b/.test(lower)) return 'cline';
+  if (/claude/.test(lower)) return 'claude-code';
+  if (/codex/.test(lower)) return 'codex';
+  if (/gemini/.test(lower)) return 'gemini';
+  if (/\bgrok\b/.test(lower)) return 'grok';
+  if (/vscode|vs[-_\s]?code|visual studio code/.test(lower)) return 'vscode';
+  if (/copilot/.test(lower)) return 'copilot';
+  if (/opencode|open[-_\s]code/.test(lower)) return 'opencode';
+  if (/hermes/.test(lower)) return 'hermes';
+  if (/openclaw|open[-_\s]claw/.test(lower)) return 'openclaw';
+  if (/\bcontinue(?:\.dev)?\b/.test(lower)) return 'continue';
+  if (/\bzed\b/.test(lower)) return 'zed';
+  if (slug === 'pi' || slug.startsWith('pi-') || slug.endsWith('-pi')) return 'pi';
+  if (/\bkimi\b/.test(lower)) return 'kimi';
+  if (/\bqwen\b/.test(lower)) return 'qwen';
+  if (/\bdeepseek\b/.test(lower)) return 'deepseek';
+  return undefined;
 }
 
 export function resolveHostCapability(input: HostCapabilityInput = {}): MarrowHostCapability {

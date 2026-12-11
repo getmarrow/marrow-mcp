@@ -325,7 +325,7 @@ for (const [status, code] of [[409, 'server_owned'], [422, 'schema_rejected']]) 
     const off = await state({ MARROW_HOOK_BACKGROUND_NUDGE: 'false' }, `toolu_sa5off${status}`);
     rmSync(spoolDir(ctx.home), { recursive: true, force: true });
     const on = await state({}, `toolu_sa5on${status}`);
-    assert.equal(on.state, 'dead_letter');
+    assert.equal(on.state, status === 409 ? undefined : 'dead_letter');
     assert.equal(on.state, off.state);
     assert.equal(on.owned, off.owned);
     assert.equal(on.reason, off.reason);

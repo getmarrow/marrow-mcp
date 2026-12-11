@@ -215,7 +215,17 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.123
+## What's New in v3.9.124
+
+UX and reliability pack across pre-action hook denials, Antigravity interactive approvals and read-only tools, lifecycle spool self-healing, Codex passive model usage, post-tool correlation, and full 18-host recognition while preserving all fail-closed security boundaries.
+
+- **Actionable `HTTP 401 UNAUTHORIZED` hook denial:** names the resolved key source cleanly (`process environment MARROW_API_KEY` vs `~/.marrow/env`, never key bytes) and provides the owner recovery command while keeping fail-closed `deny`.
+- **Antigravity interactive owner approval & native read-only tools:** enables interactive `ownerApprovalPrompt()` for `antigravity` (emitting `force_ask` on Marrow holds and failing closed to `deny` under headless markers such as `CI=true`, `MARROW_NON_INTERACTIVE=1`, or `AGY_HEADLESS=1`), keeps `seatbeltPassOutput()` aligned with protojson `ask`, recognizes Antigravity read-only native tools (`search_web`, `find_by_name`, `grep_search`, `view_file_outline`, `view_code_item`, `command_status`, `list_resources`, `read_resource`) with secret-path protection on content readers, and treats strictly read-only `invoke_subagent` (`TypeName: "research"`) as non-acting read-only delegation while keeping write-capable subagents fully protected.
+- **Lifecycle spool capacity & same-namespace auth recovery:** prunes `409` (`server_owned`) rows immediately during delivery, recovery, and drain so they never leak capacity toward `MAX_EVENTS`, and allows bounded passive recovery of same-namespace `401`/`403` dead letters after a `2xx` delivery proves the exact `(apiKey, agentId)` binding authenticates (aborting immediately if `401`/`403` recurs).
+- **Codex passive usage, post-tool correlation, and 18-host recognition:** widens Codex native transcript version checks to a strict semver floor (`>= 0.157.1` and `< 1.0.0`) with optional `agentId` support; restores private `toolInput` once (`ranWith`) in `PostToolUse` for Antigravity/Gemini/Grok classification and correlation and routes Antigravity `PostToolUseFailure` cleanly; recognizes all 18 hosts in `host-capability` and `SOURCE_CLIENTS` and falls back to MCP `initialize` `params.clientInfo.name` when `MARROW_CLIENT` is unset.
+- Version 3.9.124 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.123 and still apply.
 
 Fixes native Antigravity CLI (`agy`) lifecycle hook input normalization and strict protojson output compliance so `PreToolUse`, `PostToolUse`, `Stop`, and `PreInvocation` work directly without a wrapper script.
 

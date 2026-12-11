@@ -124,3 +124,49 @@ test('repeated native captures submit one normalized compact request with persis
     f.close();
   }
 });
+
+test('transcript version uses strict semver floor >= 0.157.1 and < 1.0.0', () => {
+  for (const version of ['0.157.1', '0.157.2', '0.158.0', '0.999.9']) {
+    const f = fixture({ cli_version: version });
+    try {
+      const out = observe(f.input, undefined, { sessionsRoot: f.root });
+      assert.equal(out.reason, 'observed_delta', version);
+      assert.equal(out.usage.input_tokens, 50, version);
+    } finally { f.close(); }
+  }
+  for (const version of ['0.157.0', '0.156.9', '1.0.0', '1.157.1', '0.157.1-alpha.1', 'v0.157.1', '0.157', 'unknown']) {
+    const f = fixture({ cli_version: version });
+    try {
+      const out = observe(f.input, undefined, { sessionsRoot: f.root });
+      assert.equal(out.reason, 'transcript_version_or_identity_unproven', version);
+      assert.equal(out.usage, undefined, version);
+    } finally { f.close(); }
+  }
+});
+
+test('captureCodexNativeUsage works without explicit agentId and isolates checkpoints by apiKey', async () => {
+  const f = fixture({ cli_version: '0.158.0' }), originalFetch = global.fetch, oldHome = process.env.HOME, oldCodex = process.env.CODEX_HOME;
+  const calls = [];
+  try {
+    process.env.HOME = f.root; process.env.CODEX_HOME = f.root;
+    fs.mkdirSync(join(f.root, 'sessions'), { mode: 0o700 });
+    const moved = join(f.root, 'sessions', 'fixture.jsonl');
+    fs.renameSync(f.file, moved);
+    f.input.transcript_path = moved;
+    global.fetch = async (_url, init) => {
+      calls.push({ auth: init.headers.Authorization, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ data: { recorded: true } }), { status: 200 });
+    };
+    await capture(f.input, 'key-one', 'https://fixture.example.test', undefined);
+    await capture(f.input, 'key-one', 'https://fixture.example.test', undefined);
+    assert.equal(calls.length, 1, 'same key deduplicates via checkpoint without explicit agentId');
+    assert.equal(calls[0].body.agent_id, undefined);
+    await capture(f.input, 'key-two', 'https://fixture.example.test', undefined);
+    assert.equal(calls.length, 2, 'different apiKey uses an isolated checkpoint namespace');
+  } finally {
+    global.fetch = originalFetch;
+    if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
+    if (oldCodex === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodex;
+    f.close();
+  }
+});

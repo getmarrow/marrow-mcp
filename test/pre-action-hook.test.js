@@ -1592,3 +1592,58 @@ test('Day one (bug 1): a reached rejection gets a plain fix, never "Restore trus
     assert.doesNotMatch(controlRejectionMessage(error), /Restore trusted governance|\/v1\/|synthetic-private-service-text/);
   }
 });
+
+test('HTTP 401 UNAUTHORIZED names the resolved key source cleanly, prints the owner fix, and fails closed without leaking key bytes', async () => {
+  const { controlFailureKind } = require('../dist/hook-pre-action.js');
+  const err401 = new MarrowRequestError({
+    code: 'authentication_required',
+    backendCode: 'UNAUTHORIZED',
+    message: 'Invalid API key',
+    status: 401,
+    exactFix: 'raw backend fix',
+  });
+  assert.equal(controlFailureKind(err401), 'unauthorized');
+  assert.equal(
+    controlRejectionMessage(err401, 'agent-one', undefined, 'MARROW_API_KEY'),
+    'Marrow rejected the API key (process environment MARROW_API_KEY) (HTTP 401 UNAUTHORIZED). Owner: refresh MARROW_API_KEY in ~/.marrow/env (chmod 600) or unset any stale shell export, run `npx -y @getmarrow/install@latest doctor --self-test`, then restart your agent.',
+  );
+  assert.equal(
+    controlRejectionMessage(err401, 'agent-one', undefined, '/home/alice/.marrow/env:MARROW_API_KEY'),
+    'Marrow rejected the API key (~/.marrow/env) (HTTP 401 UNAUTHORIZED). Owner: refresh MARROW_API_KEY in ~/.marrow/env (chmod 600) or unset any stale shell export, run `npx -y @getmarrow/install@latest doctor --self-test`, then restart your agent.',
+  );
+  assert.equal(
+    controlRejectionMessage(err401, 'agent-one', undefined, '/home/alice/.marrow/env.local:MARROW_KEY'),
+    'Marrow rejected the API key (~/.marrow/env.local) (HTTP 401 UNAUTHORIZED). Owner: refresh MARROW_API_KEY in ~/.marrow/env (chmod 600) or unset any stale shell export, run `npx -y @getmarrow/install@latest doctor --self-test`, then restart your agent.',
+  );
+  // Arbitrary / secret-looking source strings are never echoed verbatim.
+  const sanitized = controlRejectionMessage(err401, 'agent-one', undefined, 'fixture-raw-key-material-never-echo');
+  assert.doesNotMatch(sanitized, /fixture-raw-key-material-never-echo/);
+  assert.match(sanitized, /^Marrow rejected the API key \(HTTP 401 UNAUTHORIZED\)\. Owner: refresh MARROW_API_KEY/);
+
+  // Cline gets the actionable unauthorized message within its 500-char limit.
+  const clineOut = clinePreActionHookOutput({
+    runtime: null,
+    permit: null,
+    protectedRisk: true,
+    failure: 'unauthorized',
+    enforcementError: controlRejectionMessage(err401, 'agent-one', undefined, 'MARROW_API_KEY'),
+  });
+  assert.equal(clineOut.cancel, true);
+  assert.match(clineOut.errorMessage, /HTTP 401 UNAUTHORIZED/);
+  assert.ok(clineOut.errorMessage.length <= 500);
+
+  // End-to-end hook run with a process environment key fails closed with the actionable 401 message.
+  const { output } = await runHookAgainst(
+    () => new Response(JSON.stringify({ error: 'bad_token_secret', code: 'UNAUTHORIZED' }), {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    }),
+    publishEvent({ permission_mode: 'default' }),
+    'claude-pre-action-hook',
+  );
+  const decision = JSON.parse(output).hookSpecificOutput;
+  assert.equal(decision.permissionDecision, 'deny');
+  assert.match(decision.permissionDecisionReason, /Marrow rejected the API key \(process environment MARROW_API_KEY\) \(HTTP 401 UNAUTHORIZED\)\./);
+  assert.match(decision.permissionDecisionReason, /npx -y @getmarrow\/install@latest doctor --self-test/);
+  assert.doesNotMatch(output, /test-pre-action-key|bad_token_secret/);
+});

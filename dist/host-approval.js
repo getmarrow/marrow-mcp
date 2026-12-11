@@ -327,6 +327,9 @@ function planHeldAction(input) {
         if (host === 'claude-code' && input.claudePrompt?.available) {
             return { kind: 'ask', promptText: claudePrompt };
         }
+        if (host === 'antigravity' && input.claudePrompt?.available && !guidance.operatorOnly) {
+            return { kind: 'ask', promptText: claudePrompt };
+        }
         // After an operator decline only a marked answer counts; Cursor's dialog carries no marker.
         if (host === 'cursor' && exports.CURSOR_ASK_EVENTS.has(input.hookEvent) && input.cursorInteractive === true && !guidance.operatorOnly) {
             return {
@@ -383,7 +386,7 @@ function planHeldAction(input) {
         const agentText = dialogLaterAgentText(`Marrow is holding this action for approval (gate receipt ${id}), so it did not run.`, input.claudePrompt?.unavailableReason || '', kind);
         return { kind: 'deny', agentText, userText: forPerson(agentText), code: false, dialogLater: true, laterPrompt: claudePrompt, userNotice: dialogLaterNotice(kind) };
     }
-    if (unattended || (host === 'claude-code' && input.claudePrompt?.headless)) {
+    if (unattended || ((host === 'claude-code' || host === 'antigravity') && input.claudePrompt?.headless)) {
         // Unattended: the action waits quietly and the agent carries on. The person
         // sees it at their next interactive session; the owner is pinged only on opt-in.
         const pinged = policy === 'now';

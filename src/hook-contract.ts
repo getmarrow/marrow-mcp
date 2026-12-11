@@ -10,7 +10,7 @@ import {
   listNativeHookMatcher, nativeHookMatcher, normalizedMcpToolName, r2NativeHookMatcher,
 } from './own-tool';
 
-export const MCP_ADAPTER_VERSION = '3.9.123';
+export const MCP_ADAPTER_VERSION = '3.9.124';
 export const NATIVE_HOOK_MATCHER = nativeHookMatcher();
 /**
  * Matchers older versions wrote, so a hook carrying one needs repair: the
@@ -426,7 +426,7 @@ function normalizeCursorExecutionEvent(source: Record<string, unknown>): Record<
   return normalized;
 }
 
-const ANTIGRAVITY_EVENT_NAMES = new Set(['PreToolUse', 'PostToolUse', 'Stop', 'PreInvocation', 'PostInvocation', 'SessionStart']);
+const ANTIGRAVITY_EVENT_NAMES = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'PreInvocation', 'PostInvocation', 'SessionStart']);
 
 function isAntigravityHookPayload(source: Record<string, unknown>): boolean {
   const hookEventName = typeof source.hookEventName === 'string' ? source.hookEventName.trim() : '';
@@ -542,11 +542,12 @@ function normalizeAntigravityHookEvent(source: Record<string, unknown>): Record<
   const errorText = typeof source.error === 'string' && source.error.trim()
     ? source.error.trim().slice(0, 2048)
     : undefined;
-  normalized.success = errorText === undefined;
+  const isFailure = hookEventName === 'PostToolUseFailure' || errorText !== undefined;
+  normalized.success = !isFailure;
   if (errorText !== undefined) normalized.error = errorText;
   return attachPrivateHookLoopGuardPayload(normalized, {
     toolInput: mappedInput,
-    toolResult: errorText !== undefined ? { error: errorText } : { success: true },
+    toolResult: isFailure ? { error: errorText ?? 'tool_failed' } : { success: true },
   });
 }
 

@@ -266,3 +266,124 @@ test('README documents the model-neutral capability matrix and independent certi
   assert.doesNotMatch(readme, /MCP-only hosts receive the same model-neutral control instructions and six-tool default surface/);
   assert.doesNotMatch(readme, /Marrow reports passive coverage only from observed lifecycle receipts/);
 });
+
+test('all 18 hosts and aliases resolve cleanly in host-capability without granting coverage', () => {
+  const { hostLabelFromClientInfoName } = require('../dist/host-capability.js');
+  const hosts = [
+    'grok', 'claude-code', 'codex', 'cursor', 'windsurf', 'gemini', 'antigravity',
+    'cline', 'vscode', 'copilot', 'opencode', 'zed', 'continue', 'hermes',
+    'openclaw', 'pi', 'roo-code', 'kilo-code', 'kimi', 'qwen', 'deepseek',
+  ];
+  for (const host of hosts) {
+    const cap = resolveHostCapability({ hostLabel: host });
+    assert.equal(cap.host, host);
+    assert.equal(cap.host_identity_source, 'adapter_hint');
+    assert.equal(cap.coverage_verified, false);
+  }
+  for (const [alias, expected] of [
+    ['vscode-copilot', 'vscode'],
+    ['agy', 'antigravity'],
+    ['open-code', 'opencode'],
+    ['roo_code', 'roo-code'],
+    ['kilocode', 'kilo-code'],
+    ['hermes-agent', 'hermes'],
+    ['pi-coding-agent', 'pi'],
+  ]) {
+    const cap = resolveHostCapability({ hostLabel: alias });
+    assert.equal(cap.host, expected, alias);
+    assert.equal(cap.host_identity_source, 'adapter_hint', alias);
+  }
+  assert.equal(hostLabelFromClientInfoName('Google Antigravity'), 'antigravity');
+  assert.equal(hostLabelFromClientInfoName('agy'), 'antigravity');
+  assert.equal(hostLabelFromClientInfoName('cursor-vscode'), 'cursor');
+  assert.equal(hostLabelFromClientInfoName('Visual Studio Code'), 'vscode');
+  assert.equal(hostLabelFromClientInfoName('codex-mcp-client'), 'codex');
+  assert.equal(hostLabelFromClientInfoName('Claude Code'), 'claude-code');
+  assert.equal(hostLabelFromClientInfoName('Zed'), 'zed');
+  assert.equal(hostLabelFromClientInfoName('my-api-runner'), undefined, 'word api must not match pi');
+  assert.equal(hostLabelFromClientInfoName('arbitrary-future-client'), undefined);
+});
+
+test('MCP initialize clientInfo.name maps recognized hosts into host_capability when MARROW_CLIENT is unset', () => {
+  const runWithClientInfo = (clientInfoName, extraEnv = {}) => {
+    const home = mkdtempSync(join(tmpdir(), 'marrow-clientinfo-'));
+    try {
+      const fetchMock = join(home, 'fetch-mock.cjs');
+      writeFileSync(fetchMock, `
+globalThis.fetch = async () => Response.json({ data: { health: 'healthy', agent_id: 'a1' } });
+`);
+      const env = {
+        ...process.env,
+        HOME: home,
+        MARROW_API_KEY: 'fixture-capability-key',
+        MARROW_BASE_URL: 'https://127.0.0.1:9',
+        MARROW_REQUEST_TIMEOUT_MS: '1000',
+        NODE_OPTIONS: `--require=${fetchMock}`,
+        ...extraEnv,
+      };
+      for (const key of ['MARROW_CLIENT', 'MARROW_HARNESS', 'MARROW_AGENT_CLIENT']) {
+        if (!Object.hasOwn(extraEnv, key)) delete env[key];
+      }
+      const input = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: clientInfoName, version: '1.0.0' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'marrow_agent_status', arguments: { verbose: true } } },
+      ].map((row) => JSON.stringify(row)).join('\n') + '\n';
+      const child = spawnSync(process.execPath, [join(__dirname, '..', 'dist', 'cli.js')], {
+        env, input, encoding: 'utf8', timeout: 4_000,
+      });
+      if (child.error) throw child.error;
+      assert.equal(child.status, 0, child.stderr);
+      const msgs = new Map(child.stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((m) => m.id != null).map((m) => [m.id, m]));
+      const statusPayload = JSON.parse(msgs.get(2).result.content[0].text);
+      return {
+        initHost: msgs.get(1).result._meta.host_capability.host,
+        statusHost: statusPayload.host_capability.host,
+      };
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+
+  assert.deepEqual(runWithClientInfo('antigravity'), { initHost: 'antigravity', statusHost: 'antigravity' });
+  assert.deepEqual(runWithClientInfo('agy'), { initHost: 'antigravity', statusHost: 'antigravity' });
+  assert.deepEqual(runWithClientInfo('Visual Studio Code'), { initHost: 'vscode', statusHost: 'vscode' });
+  assert.deepEqual(runWithClientInfo('Zed'), { initHost: 'zed', statusHost: 'zed' });
+  // Explicit MARROW_CLIENT overrides clientInfo.name fallback
+  assert.deepEqual(runWithClientInfo('antigravity', { MARROW_CLIENT: 'codex' }), { initHost: 'codex', statusHost: 'codex' });
+});
+
+test('SOURCE_CLIENTS accepts vscode, zed, continue, pi, roo-code, kilo-code and aliases on outbound X-Marrow-Client', async () => {
+  const { marrowRuntimeStatus } = require('../dist/index.js');
+  const origFetch = globalThis.fetch;
+  const origClient = process.env.MARROW_CLIENT;
+  const origHarness = process.env.MARROW_HARNESS;
+  const origAgentClient = process.env.MARROW_AGENT_CLIENT;
+  delete process.env.MARROW_HARNESS;
+  delete process.env.MARROW_AGENT_CLIENT;
+  try {
+    for (const [envVal, expected] of [
+      ['vscode', 'vscode'],
+      ['vscode-copilot', 'vscode'],
+      ['zed', 'zed'],
+      ['continue', 'continue'],
+      ['pi', 'pi'],
+      ['roo-code', 'roo-code'],
+      ['kilo-code', 'kilo-code'],
+      ['agy', 'antigravity'],
+    ]) {
+      process.env.MARROW_CLIENT = envVal;
+      let sentHeader = null;
+      globalThis.fetch = async (_url, init) => {
+        sentHeader = init.headers['X-Marrow-Client'];
+        return Response.json({ data: { ok: true, health: 'available' } });
+      };
+      await marrowRuntimeStatus('fixture-key', 'https://api.example.test', true);
+      assert.equal(sentHeader, expected, envVal);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origClient === undefined) delete process.env.MARROW_CLIENT; else process.env.MARROW_CLIENT = origClient;
+    if (origHarness === undefined) delete process.env.MARROW_HARNESS; else process.env.MARROW_HARNESS = origHarness;
+    if (origAgentClient === undefined) delete process.env.MARROW_AGENT_CLIENT; else process.env.MARROW_AGENT_CLIENT = origAgentClient;
+  }
+});

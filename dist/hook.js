@@ -216,8 +216,15 @@ async function runHookCommand(input) {
             return;
         }
         const privateLoopPayload = (0, hook_contract_1.privateHookLoopGuardPayload)(event);
+        // Antigravity, Gemini, and Grok after-events keep tool_input empty on the normalized event and
+        // retain the executed input only in the private (never sent on wire) payload. Restore it once
+        // locally so classification, skip-checks, action derivation, hold settlement, and correlation
+        // match PreToolUse without ever placing raw tool_input on the wire.
+        const ranWith = privateLoopPayload.toolInput !== undefined
+            ? { ...event, tool_input: privateLoopPayload.toolInput }
+            : event;
         // Labels and the loop guard's read-only flag only: no mapper on this path (postTool), so it adds ~no latency.
-        const classified = (0, hook_pre_action_1.classifyTool)(event, { ownUnproven: (0, hook_tool_policy_1.isOfficialMarrowMcpEvent)(event), postTool: true });
+        const classified = (0, hook_pre_action_1.classifyTool)(ranWith, { ownUnproven: (0, hook_tool_policy_1.isOfficialMarrowMcpEvent)(ranWith), postTool: true });
         const sessionId = (0, session_id_1.marrowSessionId)(resolvedEnv.sessionId || getString(event.session_id) || getString(event.conversation_id) || getString(event.task_id)
             || (0, hook_contract_1.stableSessionWorkflowId)(undefined, [identity.harness, process.cwd()]), identity.agent_id);
         const agentId = identity.agent_id;
@@ -227,7 +234,7 @@ async function runHookCommand(input) {
             agentId,
             harness: identity.harness,
             toolName: event.tool_name,
-            toolInput: privateLoopPayload.toolInput ?? event.tool_input,
+            toolInput: ranWith.tool_input,
             invocationId: event.tool_use_id,
             readOnly: classified.readOnly,
         };
@@ -242,9 +249,6 @@ async function runHookCommand(input) {
         // waited hold was approved and retried. Report and close, or hand off.
         const heldContext = holdContextFor(identity, event, sessionId);
         if (heldContext) {
-            // Gemini and Grok after-events keep the tool input only in the private
-            // (never sent) payload: the call is matched with the input it ran with.
-            const ranWith = privateLoopPayload.toolInput !== undefined ? { ...event, tool_input: privateLoopPayload.toolInput } : event;
             const correlation = (0, hook_contract_1.stableToolCorrelation)({ ...ranWith, session_id: sessionId });
             const handoff = await (0, host_approval_1.settleAfterTool)(heldContext, {
                 correlation,
@@ -260,11 +264,11 @@ async function runHookCommand(input) {
             else
                 await (0, host_approval_1.flushHoldOutbox)(heldContext, 1, 2_000).catch(() => undefined);
         }
-        if (shouldSkipAutoLog(event)) {
+        if (shouldSkipAutoLog(ranWith)) {
             debug('[marrow-hook] recorded read-only result locally; skipped network event');
             return;
         }
-        const action = deriveAction(event, identity.harness, rawEvent);
+        const action = deriveAction(ranWith, identity.harness, rawEvent);
         if (!action)
             return;
         const apiKey = resolvedEnv.apiKey || '';
@@ -278,7 +282,7 @@ async function runHookCommand(input) {
         const eventType = toolName === 'bash'
             ? success ? 'command_completed' : 'command_failed'
             : success ? 'tool_completed' : 'tool_failed';
-        const lifecycleCorrelation = (0, hook_contract_1.stableToolCorrelation)({ ...event, session_id: sessionId });
+        const lifecycleCorrelation = (0, hook_contract_1.stableToolCorrelation)({ ...ranWith, session_id: sessionId });
         // One record per attempt: its id names its payload, so the same action run again is a new record.
         // Spool only: PostToolUse runs on every tool call, so it must add ~no latency.
         // cli.ts launches a detached background nudge that delivers the spooled event.

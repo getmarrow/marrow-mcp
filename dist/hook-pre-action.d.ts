@@ -72,7 +72,7 @@ type PreActionControlResult = {
     enforcementError?: string;
     /** The hold is because this machine has no usable key (NO_KEY_TEXT, CLAIMED_NO_KEY_TEXT or SETUP_UNCONFIRMED_TEXT); set where those texts are set. */
     credentialsUnavailable?: boolean;
-    failure?: 'credential_scope' | 'unavailable';
+    failure?: 'credential_scope' | 'unauthorized' | 'unavailable';
     outage?: boolean;
     /** Marrow did not answer inside the hook's time budget (slow, not down). */
     timedOut?: boolean;
@@ -83,7 +83,7 @@ export declare function isMarrowOutage(result: PreActionControlResult): boolean;
 /** The routine-pass text of an outage answer: the slow text only for `slow: true`, else the unavailable text. */
 export declare function outagePassText(result: PreActionControlResult): string;
 export declare function controlFailureKind(error: unknown): PreActionControlResult['failure'];
-export declare function controlRejectionMessage(error: unknown, agentId?: string, kind?: PreActionControlResult['failure']): string;
+export declare function controlRejectionMessage(error: unknown, agentId?: string, kind?: PreActionControlResult['failure'], keySource?: unknown): string;
 export type OwnerApprovalPrompt = {
     available: boolean;
     unavailableReason: string;
@@ -95,8 +95,11 @@ export type OwnerApprovalPrompt = {
 };
 /**
  * Whether a PreToolUse "ask" from this hook reaches a person who can approve.
- * Only Claude Code asks; the generic entrypoint counts as Claude Code only when
- * Claude Code itself spawned the hook (CLAUDE_CODE_CHILD_SESSION, v2.1.172+).
+ * Claude Code asks in interactive default/acceptEdits modes; the generic entrypoint
+ * counts as Claude Code only when Claude Code itself spawned the hook
+ * (CLAUDE_CODE_CHILD_SESSION, v2.1.172+). Antigravity asks via protojson `force_ask`
+ * in interactive sessions and fails closed to deny when headless/non-interactive
+ * env markers (`CI`, `MARROW_NON_INTERACTIVE`, `AGY_HEADLESS`, `ANTIGRAVITY_HEADLESS`) are set.
  * Every "ask" emitter takes its answer from here (a new hold, a retried hold
  * that waited for a dialog, and the legacy service), so auto mode, which never
  * asks, is decided here once.

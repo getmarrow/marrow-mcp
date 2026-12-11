@@ -832,11 +832,37 @@ export function shouldNudgeLifecycleSpool(spool: LifecycleSpoolStatus): boolean 
   return spool.pending > 0 || spool.recoverable > 0;
 }
 
+const MAX_AUTH_PROVEN_NAMESPACES = 128;
+const authProvenNamespaces = new Set<string>();
+
+function authNamespaceKey(path: string, apiKey: string, agentId?: string): string {
+  const credentialHash = createHash('sha256').update(`${apiKey}:${agentId || 'account'}`).digest('hex');
+  return `${path}\0${credentialHash}`;
+}
+
+function noteAuthProven(path: string, apiKey: string, agentId?: string): void {
+  const key = authNamespaceKey(path, apiKey, agentId);
+  if (!authProvenNamespaces.has(key) && authProvenNamespaces.size >= MAX_AUTH_PROVEN_NAMESPACES) {
+    const oldest = authProvenNamespaces.values().next().value;
+    if (oldest !== undefined) authProvenNamespaces.delete(oldest);
+  }
+  authProvenNamespaces.add(key);
+}
+
+function clearAuthProven(path: string, apiKey: string, agentId?: string): void {
+  authProvenNamespaces.delete(authNamespaceKey(path, apiKey, agentId));
+}
+
+function isAuthProven(path: string, apiKey: string, agentId?: string): boolean {
+  return authProvenNamespaces.has(authNamespaceKey(path, apiKey, agentId));
+}
+
 async function attemptQueuedDelivery(input: {
   path: string;
   ownsParent: boolean;
   apiKey: string;
   baseUrl: string;
+  agentId?: string;
   event: StoredEvent;
   timeoutMs: number;
   /** Rows the caller just read under the spool lock; skips a second acquisition for the capacity check. */
@@ -845,13 +871,17 @@ async function attemptQueuedDelivery(input: {
   if (reservedSpoolBytes(input.rows ?? snapshot(input.path, input.ownsParent).events) > MAX_SPOOL_BYTES) return { status: -1 };
   const result = await deliver(input.baseUrl, input.apiKey, input.event, input.timeoutMs);
   const { status } = result;
+  if (status >= 200 && status < 300) noteAuthProven(input.path, input.apiKey, input.agentId);
+  else if (status === 401 || status === 403) clearAuthProven(input.path, input.apiKey, input.agentId);
   let rows: StoredEvent[] = [];
   const written = mutate(input.path, input.ownsParent, (events) => {
     // The persisted rows after this write, returned so callers need not lock again to read them.
     rows = events;
     const current = events.find((row) => row.event_id === input.event.event_id);
     if (!current || current.delivery_state !== 'queued') return;
-    if (status >= 200 && status < 300) {
+    // Both 2xx and 409 (server already holds durable evidence for this event_id)
+    // remove the row from the spool so slots are never leaked toward MAX_EVENTS.
+    if ((status >= 200 && status < 300) || status === 409) {
       events.splice(events.indexOf(current), 1);
       return;
     }
@@ -864,9 +894,6 @@ async function attemptQueuedDelivery(input: {
     if (!current.retry_blocked) current.retry_reason = result.reason;
     if (!retryable(status)) {
       current.delivery_state = 'dead_letter';
-      // A 409 from this route means the server holds durable evidence for this
-      // event id, on a first attempt or during recovery.
-      if (status === 409) current.server_owned = true;
       if ((current.recovery_attempts ?? 0) >= RECOVERY_MAX_ATTEMPTS) current.recovery_exhausted = true;
     } else if (result.retryBlocked || current.retry_blocked) {
       current.retry_blocked = true;
@@ -952,15 +979,18 @@ async function recoverLifecycleDeadLetters(input: {
   const now = Date.now();
   const recovered = mutate(location.path, location.ownsParent, (events) => {
     const selected: StoredEvent[] = [];
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const row = events[index];
+      if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned') {
+        // The server already holds durable evidence for 409 rows; prune them so
+        // they never leak slots toward MAX_EVENTS.
+        events.splice(index, 1);
+      }
+    }
     for (const row of events) {
       if (row.delivery_state !== 'dead_letter') continue;
       const classification = deadLetterClass(row);
-      if (classification === 'server_owned') {
-        // Legacy 409 corpses carry only last_status; the server already answered
-        // definitively, so mark them without redelivery.
-        if (row.server_owned !== true) row.server_owned = true;
-        continue;
-      }
+      if (classification === 'server_owned') continue;
       if (classification === 'auth') continue;
       if (row.recovery_exhausted === true) continue;
       const attempts = row.recovery_attempts ?? 0;
@@ -984,15 +1014,63 @@ async function recoverLifecycleDeadLetters(input: {
     return selected;
   }).result;
   const remainingMs = deadline - Date.now();
-  if (recovered.length === 0 || remainingMs <= 0) return;
-  await drainLifecycleSpool({
-    ...input,
-    maxEvents: recovered.length,
-    budgetMs: remainingMs,
-    requestTimeoutMs: PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS,
-    retryDeadLetters: false,
-    retryWithinBudget: false,
-  });
+  if (recovered.length > 0 && remainingMs > 0) {
+    await drainLifecycleSpool({
+      ...input,
+      maxEvents: recovered.length,
+      budgetMs: remainingMs,
+      requestTimeoutMs: PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS,
+      retryDeadLetters: false,
+      retryWithinBudget: false,
+    });
+  }
+  // When a delivery on this exact (spool file, apiKey, agentId) namespace has
+  // succeeded with 2xx, allow bounded passive recovery of same-namespace auth
+  // dead letters one at a time, aborting immediately if 401/403 recurs.
+  const remainingSlots = RECOVERY_MAX_EVENTS_PER_NUDGE - recovered.length;
+  if (remainingSlots <= 0 || !isAuthProven(location.path, input.apiKey, input.agentId)) return;
+  for (let slot = 0; slot < remainingSlots; slot += 1) {
+    const authLeftMs = deadline - Date.now();
+    if (authLeftMs <= 0 || !isAuthProven(location.path, input.apiKey, input.agentId)) break;
+    const authNow = Date.now();
+    const candidate = mutate(location.path, location.ownsParent, (events) => {
+      if (spoolHoldUntil(events, authNow) > authNow) return undefined;
+      for (const row of events) {
+        if (row.delivery_state !== 'dead_letter' || deadLetterClass(row) !== 'auth') continue;
+        if (row.recovery_exhausted === true) continue;
+        const attempts = row.recovery_attempts ?? 0;
+        if (attempts >= RECOVERY_MAX_ATTEMPTS) {
+          row.recovery_exhausted = true;
+          continue;
+        }
+        if (row.last_recovery_at && authNow - Date.parse(row.last_recovery_at) < RECOVERY_COOLDOWN_MS) continue;
+        row.delivery_state = 'queued';
+        row.attempts = 0;
+        delete row.last_status;
+        delete row.last_attempt_at;
+        delete row.next_attempt_at;
+        delete row.retry_reason;
+        delete row.retry_blocked;
+        row.recovery_attempts = attempts + 1;
+        row.last_recovery_at = new Date(authNow).toISOString();
+        return { ...row };
+      }
+      return undefined;
+    }).result;
+    if (!candidate) break;
+    const attemptTimeoutMs = Math.min(PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS, deadline - Date.now());
+    if (attemptTimeoutMs <= 0) break;
+    const { status } = await attemptQueuedDelivery({
+      path: location.path,
+      ownsParent: location.ownsParent,
+      apiKey: input.apiKey,
+      baseUrl: input.baseUrl,
+      agentId: input.agentId,
+      event: candidate,
+      timeoutMs: attemptTimeoutMs,
+    });
+    if (status === 401 || status === 403 || status === -1 || retryable(status)) break;
+  }
 }
 
 export function nudgeLifecycleSpool(input: {
@@ -1031,8 +1109,18 @@ export async function drainLifecycleSpool(input: {
   retryWithinBudget?: boolean;
 }): Promise<LifecycleSpoolStatus> {
   const location = spoolPath(input.apiKey, input.agentId);
-  if (reservedSpoolBytes(snapshot(location.path, location.ownsParent).events) > MAX_SPOOL_BYTES) {
+  const initialEvents = snapshot(location.path, location.ownsParent).events;
+  if (reservedSpoolBytes(initialEvents) > MAX_SPOOL_BYTES) {
     return lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+  }
+  if (initialEvents.some((row) => row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned')) {
+    mutate(location.path, location.ownsParent, (events) => {
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        if (events[index].delivery_state === 'dead_letter' && deadLetterClass(events[index]) === 'server_owned') {
+          events.splice(index, 1);
+        }
+      }
+    });
   }
   const retryDeadLetters = input.retryDeadLetters !== false;
   const maxEvents = Number.isInteger(input.maxEvents)
@@ -1098,6 +1186,7 @@ export async function drainLifecycleSpool(input: {
       ownsParent: location.ownsParent,
       apiKey: input.apiKey,
       baseUrl: input.baseUrl,
+      agentId: input.agentId,
       event: queued,
       timeoutMs: remainingMs,
     });
@@ -1180,6 +1269,7 @@ export async function recordLifecycleEvent(input: {
       ownsParent: location.ownsParent,
       apiKey: input.apiKey,
       baseUrl: input.baseUrl,
+      agentId: input.event.agent_id,
       event: queued.result,
       timeoutMs: PASSIVE_DELIVERY_REQUEST_TIMEOUT_MS,
       rows,
@@ -1199,6 +1289,7 @@ export async function recordLifecycleEvent(input: {
           ownsParent: location.ownsParent,
           apiKey: input.apiKey,
           baseUrl: input.baseUrl,
+          agentId: input.event.agent_id,
           event: previous,
           timeoutMs: PASSIVE_DELIVERY_REQUEST_TIMEOUT_MS,
           rows,

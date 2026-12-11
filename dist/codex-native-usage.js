@@ -14,7 +14,23 @@ const model_usage_1 = require("./model-usage");
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
 exports.CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 50 };
-const TRANSCRIPT_VERSIONS = new Set(['0.157.1']);
+const MIN_TRANSCRIPT_VERSION = [0, 157, 1];
+/** Accepts strict semver `major.minor.patch` with `>= 0.157.1` and `< 1.0.0`. */
+function isSupportedTranscriptVersion(value) {
+    if (typeof value !== 'string')
+        return false;
+    const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value.trim());
+    if (!match)
+        return false;
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    const patch = Number(match[3]);
+    if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch))
+        return false;
+    if (major !== MIN_TRANSCRIPT_VERSION[0])
+        return false;
+    return minor > MIN_TRANSCRIPT_VERSION[1] || (minor === MIN_TRANSCRIPT_VERSION[1] && patch >= MIN_TRANSCRIPT_VERSION[2]);
+}
 const record = (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 const hash = (v) => (0, node_crypto_1.createHash)('sha256').update(JSON.stringify(v)).digest('hex');
 const count = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -156,7 +172,7 @@ function observeCodexNativeUsage(input, previous, options = {}) {
         if (firstLineEnd < 0)
             return { reason: 'transcript_metadata_limit' };
         const header = record(JSON.parse(head.slice(0, firstLineEnd))), meta = record(header?.payload);
-        if (header?.type !== 'session_meta' || meta?.id !== hook.session_id || !TRANSCRIPT_VERSIONS.has(String(meta?.cli_version)))
+        if (header?.type !== 'session_meta' || meta?.id !== hook.session_id || !isSupportedTranscriptVersion(meta?.cli_version))
             return { reason: 'transcript_version_or_identity_unproven' };
         if (meta?.parent_thread_id || record(meta?.source)?.subagent)
             return { reason: 'subagent_binding_unproven' };
@@ -208,7 +224,7 @@ function observeCodexNativeUsage(input, previous, options = {}) {
         return { reason: 'native_usage_unavailable' };
     }
 }
-function checkpointPath(thread, agentId) {
+function checkpointPath(thread, apiKey, agentId) {
     const home = (0, node_os_1.homedir)(), parent = (0, node_path_1.join)(home, '.marrow'), root = (0, node_path_1.join)(parent, 'codex-native-usage');
     try {
         if (!ownedPath(home, true))
@@ -221,7 +237,8 @@ function checkpointPath(thread, agentId) {
             if (!ownedPath(dir, true))
                 return null;
         }
-        return (0, node_path_1.join)(root, `${hash([agentId, thread])}.json`);
+        const namespace = hash(`${apiKey}:${agentId || 'account'}`);
+        return (0, node_path_1.join)(root, `${hash([namespace, agentId || 'account', thread])}.json`);
     }
     catch {
         return null;
@@ -233,9 +250,9 @@ async function captureCodexNativeUsage(input, apiKey, baseUrl, agentId) {
     const thread = hook?.method === 'thread/tokenUsage/updated' ? params?.threadId : hook?.session_id;
     if (hook?.subagent_transcript_path !== undefined || hook?.agent_id !== undefined)
         return;
-    if (!apiKey || !agentId || typeof thread !== 'string' || !UUID.test(thread))
+    if (!apiKey || typeof thread !== 'string' || !UUID.test(thread))
         return;
-    const file = checkpointPath(thread, agentId);
+    const file = checkpointPath(thread, apiKey, agentId);
     if (!file)
         return;
     let previous;

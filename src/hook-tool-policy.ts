@@ -38,6 +38,14 @@ const READ_ONLY_TOOLS = new Set([
   'session_status',
   'search_tool',
   'web_search',
+  'search_web',
+  'find_by_name',
+  'grep_search',
+  'view_file_outline',
+  'view_code_item',
+  'command_status',
+  'list_resources',
+  'read_resource',
   'open_page',
   'get_command_or_subagent_output',
   'marrow_list_memories',
@@ -55,7 +63,7 @@ const READ_ONLY_TOOLS = new Set([
 const LOCAL_TASK_TOOLS = new Set(['taskcreate', 'taskupdate', 'taskoutput', 'todowrite', 'tasklist', 'taskget', 'todoread']);
 
 // Tools that read file content; a secret target makes the read protected.
-const CONTENT_READ_TOOLS = new Set(['read', 'read_file', 'notebookread', 'grep']);
+const CONTENT_READ_TOOLS = new Set(['read', 'read_file', 'notebookread', 'grep', 'grep_search', 'view_file_outline', 'view_code_item']);
 // File-editing tools are judged by the file they write, never by the text they write.
 const FILE_EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'search_replace', 'notebookedit', 'write_to_file', 'replace_in_file']);
 const SHELL_TOOLS = new Set(['bash', 'run_terminal_command', 'shell', 'execute_command', 'run_shell_command']);
@@ -833,7 +841,7 @@ export function toolTargetPaths(event: ToolPolicyEvent): string[] {
   const paths: string[] = [];
   const input = asRecord(event.tool_input);
   if (input) {
-    for (const key of ['file_path', 'path', 'target_file', 'filename', 'notebook_path', 'glob']) {
+    for (const key of ['file_path', 'path', 'target_file', 'filename', 'notebook_path', 'glob', 'Path', 'AbsolutePath', 'SearchPath', 'File', 'TargetFile', 'SearchDirectory']) {
       const value = stringValue(input[key]);
       if (value) paths.push(value);
     }
@@ -874,7 +882,7 @@ export function isSecretMaterialAccess(event: ToolPolicyEvent, printsEnvironment
 /** isSecretMaterialAccess for the call's own tool name only (every tool before the built-ins were hooked). */
 export function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, printsEnvironment?: EnvironmentPrintCheck): boolean {
   const tool = normalizeHookToolName(event.tool_name);
-  if (CONTENT_READ_TOOLS.has(tool)) return toolTargetPaths(event).some((path) => isSecretPath(path) || secretThroughLink(path, false) || (tool === 'grep' && (isProcessFolder(path) || isApprovalStateFolder(path))));
+  if (CONTENT_READ_TOOLS.has(tool)) return toolTargetPaths(event).some((path) => isSecretPath(path) || secretThroughLink(path, false) || ((tool === 'grep' || tool === 'grep_search') && (isProcessFolder(path) || isApprovalStateFolder(path))));
   if (FILE_EDIT_TOOLS.has(tool)) return toolTargetPaths(event).some((path) => isProtectedWriteTarget(path) || secretThroughLink(path, true));
   if (!SHELL_TOOLS.has(tool)) return false;
   const command = shellCommandText(event);
@@ -892,6 +900,22 @@ export function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, printsEnvi
 }
 
 /**
+ * True only for Antigravity's built-in strictly read-only research subagent
+ * (`invoke_subagent` with exact `TypeName: "research"` and no shell text fields).
+ * That subagent has no write, shell, or network tools, so prompt prose mentioning
+ * words like `.env` or `deploy` is non-acting delegation. Write-capable subagents
+ * (`self`, custom agents, or missing/unknown `TypeName`) stay fully protected.
+ */
+export function isReadOnlyResearchSubagent(event: ToolPolicyEvent): boolean {
+  if (isMcpHookTool(event.tool_name)) return false;
+  if (event.tool_name !== 'invoke_subagent') return false;
+  const input = asRecord(event.tool_input);
+  if (!input || input.TypeName !== 'research') return false;
+  if (shellTexts(event).length > 0) return false;
+  return true;
+}
+
+/**
  * The text whose words decide a tool's action type, surfaces and keyword
  * protection. Read-only shell segments, task bookkeeping and the content an
  * editing tool writes are excluded: naming a word is not performing it.
@@ -899,6 +923,7 @@ export function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, printsEnvi
 export function toolClassificationText(event: ToolPolicyEvent): string {
   const tool = normalizeHookToolName(event.tool_name);
   if (LOCAL_TASK_TOOLS.has(tool)) return tool;
+  if (isReadOnlyResearchSubagent(event)) return tool;
   if (FILE_EDIT_TOOLS.has(tool)) return [tool, ...toolTargetPaths(event)].join(' ');
   const command = hookToolCommand(event);
   if (SHELL_TOOLS.has(tool)) {
@@ -965,8 +990,9 @@ export function isReadOnlyToolEventAsNamed(event: ToolPolicyEvent, printsEnviron
   // Nothing PowerShell runs is a read-only inspection: the Bash twin of a PowerShell call never is.
   if (event[SHELL_DIALECT] === 'powershell') return false;
   if (LOCAL_TASK_TOOLS.has(tool)) return true;
+  if (isReadOnlyResearchSubagent(event)) return true;
   if (READ_ONLY_TOOLS.has(tool)) return !isSecretMaterialAccess(event, printsEnvironment);
-  if (['edit', 'write', 'multiedit', 'search_replace', 'run_terminal_command', 'spawn_subagent'].includes(tool)) return false;
+  if (['edit', 'write', 'multiedit', 'search_replace', 'run_terminal_command', 'spawn_subagent', 'invoke_subagent'].includes(tool)) return false;
   if (MUTATION_TOOL_VERB.test(tool)) return false;
   if (READ_ONLY_TOOL_VERB.test(tool)) return true;
 

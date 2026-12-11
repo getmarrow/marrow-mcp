@@ -957,7 +957,7 @@ test('nudge automatically recovers a transport-class dead letter once the server
   } finally { globalThis.fetch = originalFetch; rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('a 409 during recovery marks the dead letter server_owned without operator attention', async () => {
+test('a 409 during recovery prunes the dead letter so server-owned conflicts never leak spool slots', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-recovery-conflict-'));
   const path = join(directory, 'spool.json');
   const originalFetch = globalThis.fetch;
@@ -972,17 +972,15 @@ test('a 409 during recovery marks the dead letter server_owned without operator 
       const scope = { apiKey: input.apiKey, baseUrl: input.baseUrl, agentId: input.event.agent_id };
       await nudgeLifecycleSpool(scope);
       assert.equal(calls, 1);
-      const [row] = JSON.parse(readFileSync(path, 'utf8'));
-      assert.equal(row.delivery_state, 'dead_letter');
-      assert.equal(row.server_owned, true);
-      assert.equal(row.recovery_attempts, 1);
+      assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), []);
       const status = lifecycleSpoolStatus(scope);
       assert.equal(status.failed, 0);
-      assert.equal(status.server_owned, 1);
+      assert.equal(status.server_owned, 0);
       assert.equal(status.recoverable, 0);
-      assert.notEqual(status.state, 'attention_required');
+      assert.equal(status.available, status.capacity);
+      assert.equal(status.state, 'clear');
       await nudgeLifecycleSpool(scope);
-      assert.equal(calls, 1, 'server-owned evidence is never replayed');
+      assert.equal(calls, 1, 'pruned server-owned evidence is never replayed');
     });
   } finally { globalThis.fetch = originalFetch; rmSync(directory, { recursive: true, force: true }); }
 });
@@ -1178,7 +1176,7 @@ test('a legacy dead letter without last_status is recovery-eligible', async () =
   } finally { globalThis.fetch = originalFetch; rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('a 409 on first delivery marks the event server_owned immediately', async () => {
+test('a 409 on first delivery prunes the event immediately without leaking spool capacity', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-first-conflict-'));
   const path = join(directory, 'spool.json');
   const originalFetch = globalThis.fetch;
@@ -1187,24 +1185,24 @@ test('a 409 on first delivery marks the event server_owned immediately', async (
     await withSpoolPath(path, async () => {
       globalThis.fetch = async () => { calls += 1; return new Response('{}', { status: 409 }); };
       const receipt = await recordLifecycleEvent(lifecycleInput({ event_id: 'first-delivery-conflict' }));
-      assert.equal(receipt.accepted, false);
-      assert.equal(receipt.failed, true);
-      const [row] = JSON.parse(readFileSync(path, 'utf8'));
-      assert.equal(row.delivery_state, 'dead_letter');
-      assert.equal(row.server_owned, true);
+      assert.equal(receipt.accepted, true);
+      assert.equal(receipt.failed, false);
+      assert.equal(receipt.queued, false);
+      assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), []);
       const scope = { apiKey: 'test-mcp-spool-key', agentId: 'agent-one', baseUrl: 'https://api.example.com' };
       const status = lifecycleSpoolStatus(scope);
       assert.equal(status.failed, 0);
-      assert.equal(status.server_owned, 1);
-      assert.notEqual(status.state, 'attention_required');
+      assert.equal(status.server_owned, 0);
+      assert.equal(status.available, status.capacity);
+      assert.equal(status.state, 'clear');
       globalThis.fetch = async () => { calls += 1; return new Response('{}', { status: 200 }); };
       await nudgeLifecycleSpool(scope);
-      assert.equal(calls, 1, 'server-owned evidence is never replayed by the nudge');
+      assert.equal(calls, 1, 'pruned server-owned evidence is never replayed by the nudge');
     });
   } finally { globalThis.fetch = originalFetch; rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('manual drain retries auth and exhausted dead letters but skips server_owned', async () => {
+test('manual drain retries auth and exhausted dead letters and prunes server_owned without replaying', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-manual-drain-authority-'));
   const path = join(directory, 'spool.json');
   const originalFetch = globalThis.fetch;
@@ -1231,19 +1229,118 @@ test('manual drain retries auth and exhausted dead letters but skips server_owne
       assert.deepEqual(calls.sort(), ['drain-auth', 'drain-exhausted'], 'manual drain retries auth and exhausted classes only');
       const remaining = JSON.parse(readFileSync(path, 'utf8'));
       assert.equal(remaining.some((row) => row.event_id === 'drain-auth'), false, 'delivered auth event is removed');
+      assert.equal(remaining.some((row) => row.event_id === 'drain-owned'), false, 'server-owned row is pruned without replay');
       const exhausted = remaining.find((row) => row.event_id === 'drain-exhausted');
       assert.equal(exhausted.delivery_state, 'queued');
       assert.equal(exhausted.recovery_exhausted, undefined, 'manual requeue clears exhaustion for a fresh budget');
       assert.equal(exhausted.recovery_attempts, undefined);
-      const owned = remaining.find((row) => row.event_id === 'drain-owned');
-      assert.equal(owned.delivery_state, 'dead_letter');
-      assert.equal(owned.server_owned, true);
-      assert.equal(owned.last_attempt_at, undefined, 'server-owned rows are never re-attempted');
       assert.equal(drained.failed, 0);
-      assert.equal(drained.server_owned, 1);
+      assert.equal(drained.server_owned, 0);
       assert.equal(drained.pending, 1);
     });
   } finally { globalThis.fetch = originalFetch; rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('nudge prunes legacy server_owned 409 rows without replaying and frees spool capacity', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-prune-legacy-409-'));
+  const path = join(directory, 'spool.json');
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    await withSpoolPath(path, async () => {
+      await recordLifecycleEvent({ ...lifecycleInput({ event_id: 'legacy-409-a' }), deferDelivery: true });
+      await recordLifecycleEvent({ ...lifecycleInput({ event_id: 'legacy-409-b' }), deferDelivery: true });
+      const rows = JSON.parse(readFileSync(path, 'utf8'));
+      writeFileSync(path, JSON.stringify([
+        { ...rows[0], delivery_state: 'dead_letter', last_status: 409, retry_reason: 'permanent_http' },
+        { ...rows[1], delivery_state: 'dead_letter', last_status: 409, retry_reason: 'permanent_http', server_owned: true },
+      ]), { mode: 0o600 });
+      globalThis.fetch = async () => { calls += 1; return new Response('{}', { status: 200 }); };
+      const scope = { apiKey: 'test-mcp-spool-key', agentId: 'agent-one', baseUrl: 'https://api.example.com' };
+      assert.equal(lifecycleSpoolStatus(scope).server_owned, 2);
+      await nudgeLifecycleSpool(scope);
+      assert.equal(calls, 0, 'legacy 409 rows are pruned without replay');
+      assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), []);
+      const status = lifecycleSpoolStatus(scope);
+      assert.equal(status.server_owned, 0);
+      assert.equal(status.available, status.capacity);
+      assert.equal(status.state, 'clear');
+    });
+  } finally { globalThis.fetch = originalFetch; rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('same-namespace 2xx enables bounded auth dead-letter recovery, aborts on recurring 401/403, and preserves cross-namespace isolation', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-same-ns-auth-recovery-'));
+  const pathA = join(directory, 'spool-a.json');
+  const pathB = join(directory, 'spool-b.json');
+  const originalFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-11T00:00:00.000Z') });
+  try {
+    // 1. Bounded recovery up to 5 per nudge after a 2xx delivery on the same spool file
+    await withSpoolPath(pathA, async () => {
+      const scopeA = { apiKey: 'key-alpha', agentId: 'agent-alpha', baseUrl: 'https://api.example.com' };
+      await recordLifecycleEvent({ ...lifecycleInput({ event_id: 'seed', agent_id: 'agent-alpha' }), apiKey: 'key-alpha', deferDelivery: true });
+      const [base] = JSON.parse(readFileSync(pathA, 'utf8'));
+      const seeded = [
+        { ...base, event_id: 'fresh-queued', delivery_state: 'queued' },
+        ...Array.from({ length: 7 }, (_, i) => ({
+          ...base,
+          event_id: `auth-dead-${i + 1}`,
+          delivery_state: 'dead_letter',
+          last_status: i % 2 === 0 ? 401 : 403,
+          retry_reason: 'authentication_rejected',
+        })),
+      ];
+      writeFileSync(pathA, JSON.stringify(seeded), { mode: 0o600 });
+      const deliveredIds = [];
+      globalThis.fetch = async (_url, init) => {
+        deliveredIds.push(JSON.parse(init.body).event_id);
+        return new Response('{}', { status: 200 });
+      };
+      await nudgeLifecycleSpool(scopeA);
+      // 1 fresh queued + at most 5 recovered auth dead letters
+      assert.equal(deliveredIds.length, 6);
+      assert.equal(deliveredIds[0], 'fresh-queued');
+      const remaining = JSON.parse(readFileSync(pathA, 'utf8'));
+      assert.equal(remaining.length, 2, 'only 5 auth rows recovered per nudge; 2 remain untouched');
+      assert.ok(remaining.every((r) => r.delivery_state === 'dead_letter' && r.recovery_attempts === undefined));
+
+      // 2. Abort immediately if 401 recurs on the first remaining auth row (second stays untouched)
+      const abortAttempts = [];
+      globalThis.fetch = async (_url, init) => {
+        abortAttempts.push(JSON.parse(init.body).event_id);
+        return new Response('{}', { status: 401 });
+      };
+      await nudgeLifecycleSpool(scopeA);
+      assert.deepEqual(abortAttempts, ['auth-dead-6'], 'aborts immediately on recurring 401 without trying auth-dead-7');
+      const afterAbort = JSON.parse(readFileSync(pathA, 'utf8'));
+      assert.equal(afterAbort.length, 2);
+      assert.equal(afterAbort[0].recovery_attempts, 1);
+      assert.equal(afterAbort[1].recovery_attempts, undefined);
+
+      // 3. After recurring 401 cleared auth proof, a subsequent nudge with no 2xx does NOT retry auth-dead-7
+      globalThis.fetch = async (_url, init) => {
+        abortAttempts.push(JSON.parse(init.body).event_id);
+        return new Response('{}', { status: 200 });
+      };
+      await nudgeLifecycleSpool(scopeA);
+      assert.equal(abortAttempts.length, 1, 'cleared auth proof prevents retries until a new 2xx succeeds');
+    });
+
+    // 4. Cross-namespace isolation: 2xx on scopeA never unlocks auth recovery on scopeB
+    await withSpoolPath(pathB, async () => {
+      const scopeB = { apiKey: 'key-beta', agentId: 'agent-beta', baseUrl: 'https://api.example.com' };
+      await recordLifecycleEvent({ ...lifecycleInput({ event_id: 'seed-b', agent_id: 'agent-beta' }), apiKey: 'key-beta', deferDelivery: true });
+      const [baseB] = JSON.parse(readFileSync(pathB, 'utf8'));
+      writeFileSync(pathB, JSON.stringify([
+        { ...baseB, event_id: 'beta-auth-dead', delivery_state: 'dead_letter', last_status: 401, retry_reason: 'authentication_rejected' },
+      ]), { mode: 0o600 });
+      let betaCalls = 0;
+      globalThis.fetch = async () => { betaCalls += 1; return new Response('{}', { status: 200 }); };
+      await nudgeLifecycleSpool(scopeB);
+      assert.equal(betaCalls, 0, '2xx on namespace A never unlocks auth recovery on namespace B');
+    });
+  } finally { globalThis.fetch = originalFetch; t.mock.timers.reset(); rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('status partitions a mixed spool into failed, recoverable, server_owned, and recovery_exhausted', async () => {

@@ -108,7 +108,7 @@ import { controlPathStats, recordControlPathSample } from './control-path-state'
 import { redactSensitiveText, redactSensitiveValue } from './redact';
 import { cachedStatusPayload, readStatusCache, writeStatusCache } from './status-cache';
 import { formatHabitLoopCopy } from './habit-loop-copy';
-import { hostCapabilityInstructions, resolveHostCapability } from './host-capability';
+import { hostCapabilityInstructions, hostLabelFromClientInfoName, resolveHostCapability } from './host-capability';
 import { runSessionLoopGuardSelfTest } from './session-loop-guard';
 import type { MarrowAutoResult } from './index';
 import type { ThinkResult, MarrowMemory } from './types';
@@ -863,6 +863,7 @@ const ELICITATION_PROTOCOL_VERSIONS = ['2025-06-18', '2025-11-25'];
 const ELICITATION_TIMEOUT_MS = 120_000;
 let clientElicitation = false;
 let clientHost = 'other';
+let initializedClientHost: string | undefined;
 let serverRequestSeq = 0;
 const pendingClientRequests = new Map<string, { resolve: (value: { result?: unknown; error?: unknown }) => void; timer: ReturnType<typeof setTimeout> }>();
 
@@ -872,6 +873,7 @@ function noteClientCapabilities(params: unknown): string {
   const requested = typeof record.protocolVersion === 'string' ? record.protocolVersion : '';
   const info = record.clientInfo && typeof record.clientInfo === 'object' ? record.clientInfo as Record<string, unknown> : {};
   const name = typeof info.name === 'string' ? info.name.toLowerCase() : '';
+  initializedClientHost = hostLabelFromClientInfoName(info.name);
   clientHost = /claude/.test(name) ? 'claude-code' : /cursor/.test(name) ? 'cursor' : /hermes/.test(name) ? 'hermes'
     : /codex/.test(name) ? 'codex' : /antigravity|\bagy\b/.test(name) ? 'antigravity' : /gemini/.test(name) ? 'gemini' : 'other';
   clientElicitation = Boolean(capabilities.elicitation && typeof capabilities.elicitation === 'object')
@@ -1122,7 +1124,7 @@ function toolFailure(toolName: string | undefined, failure: MarrowRequestError, 
 
 function mcpHostCapability() {
   return resolveHostCapability({
-    hostLabel: process.env.MARROW_CLIENT || process.env.MARROW_HARNESS || process.env.MARROW_AGENT_CLIENT,
+    hostLabel: process.env.MARROW_CLIENT || process.env.MARROW_HARNESS || process.env.MARROW_AGENT_CLIENT || initializedClientHost,
   });
 }
 
@@ -2126,8 +2128,8 @@ async function handleRequest(req: {
   try {
     if (method === 'initialize') {
       initialized = true;
-      const hostCapability = mcpHostCapability();
       const protocolVersion = noteClientCapabilities(params);
+      const hostCapability = mcpHostCapability();
       success(id, {
         protocolVersion,
         capabilities: { tools: {}, prompts: {} },
@@ -2927,8 +2929,10 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         // Validate the full backend projection before compacting top-level primary_tool_availability.
         const toolProfileStatus = mcpToolProfileStatus(result);
         const localControl = localControlEvidence(Boolean(API_KEY));
+        const fullHostCap = mcpHostCapability() as unknown as Record<string, unknown>;
         const output: Record<string, unknown> = {
           ...result,
+          host_capability: verbose ? fullHostCap : compactHostCapability(fullHostCap),
           local_control: verbose ? localControl : compactLocalControl(localControl),
           mcp_tool_profile: toolProfileStatus,
         };

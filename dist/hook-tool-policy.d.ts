@@ -88,6 +88,14 @@ export declare function isSecretMaterialAccess(event: ToolPolicyEvent, printsEnv
 /** isSecretMaterialAccess for the call's own tool name only (every tool before the built-ins were hooked). */
 export declare function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, printsEnvironment?: EnvironmentPrintCheck): boolean;
 /**
+ * True only for Antigravity's built-in strictly read-only research subagent
+ * (`invoke_subagent` with exact `TypeName: "research"` and no shell text fields).
+ * That subagent has no write, shell, or network tools, so prompt prose mentioning
+ * words like `.env` or `deploy` is non-acting delegation. Write-capable subagents
+ * (`self`, custom agents, or missing/unknown `TypeName`) stay fully protected.
+ */
+export declare function isReadOnlyResearchSubagent(event: ToolPolicyEvent): boolean;
+/**
  * The text whose words decide a tool's action type, surfaces and keyword
  * protection. Read-only shell segments, task bookkeeping and the content an
  * editing tool writes are excluded: naming a word is not performing it.

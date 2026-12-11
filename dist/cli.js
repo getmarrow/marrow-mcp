@@ -815,6 +815,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
             const ELICITATION_TIMEOUT_MS = 120_000;
             let clientElicitation = false;
             let clientHost = 'other';
+            let initializedClientHost;
             let serverRequestSeq = 0;
             const pendingClientRequests = new Map();
             function noteClientCapabilities(params) {
@@ -823,6 +824,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 const requested = typeof record.protocolVersion === 'string' ? record.protocolVersion : '';
                 const info = record.clientInfo && typeof record.clientInfo === 'object' ? record.clientInfo : {};
                 const name = typeof info.name === 'string' ? info.name.toLowerCase() : '';
+                initializedClientHost = (0, host_capability_1.hostLabelFromClientInfoName)(info.name);
                 clientHost = /claude/.test(name) ? 'claude-code' : /cursor/.test(name) ? 'cursor' : /hermes/.test(name) ? 'hermes'
                     : /codex/.test(name) ? 'codex' : /antigravity|\bagy\b/.test(name) ? 'antigravity' : /gemini/.test(name) ? 'gemini' : 'other';
                 clientElicitation = Boolean(capabilities.elicitation && typeof capabilities.elicitation === 'object')
@@ -1066,7 +1068,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
             }
             function mcpHostCapability() {
                 return (0, host_capability_1.resolveHostCapability)({
-                    hostLabel: process.env.MARROW_CLIENT || process.env.MARROW_HARNESS || process.env.MARROW_AGENT_CLIENT,
+                    hostLabel: process.env.MARROW_CLIENT || process.env.MARROW_HARNESS || process.env.MARROW_AGENT_CLIENT || initializedClientHost,
                 });
             }
             function isSilentUpToDateClientUpdate(value) {
@@ -1976,8 +1978,8 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 try {
                     if (method === 'initialize') {
                         initialized = true;
-                        const hostCapability = mcpHostCapability();
                         const protocolVersion = noteClientCapabilities(params);
+                        const hostCapability = mcpHostCapability();
                         success(id, {
                             protocolVersion,
                             capabilities: { tools: {}, prompts: {} },
@@ -2661,8 +2663,10 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             // Validate the full backend projection before compacting top-level primary_tool_availability.
                             const toolProfileStatus = mcpToolProfileStatus(result);
                             const localControl = (0, control_state_1.localControlEvidence)(Boolean(API_KEY));
+                            const fullHostCap = mcpHostCapability();
                             const output = {
                                 ...result,
+                                host_capability: verbose ? fullHostCap : compactHostCapability(fullHostCap),
                                 local_control: verbose ? localControl : compactLocalControl(localControl),
                                 mcp_tool_profile: toolProfileStatus,
                             };

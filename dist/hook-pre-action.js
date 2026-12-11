@@ -301,6 +301,8 @@ const CONTROL_UNAVAILABLE_CODES = new Set(['tls_failure', 'invalid_response', 'e
 function controlFailureKind(error) {
     if (!(error instanceof request_reliability_1.MarrowRequestError))
         return undefined;
+    if (error.status === 401 || error.backendCode === 'UNAUTHORIZED')
+        return 'unauthorized';
     if (error.status === 403 && AGENT_CREDENTIAL_SCOPE_CODES.has(error.backendCode || ''))
         return 'credential_scope';
     return CONTROL_UNAVAILABLE_CODES.has(error.code) ? 'unavailable' : undefined;
@@ -308,6 +310,25 @@ function controlFailureKind(error) {
 // The network edge in front of Marrow refused the request: the deny stands, but it is not an outage.
 const EDGE_REFUSAL_TEXT = "Marrow's network edge refused this request (HTTP 403), so this protected action was denied. This is not an outage; retry once, and if it repeats tell the owner.";
 const DOCTOR_FIX = 'Run `npx -y @getmarrow/install@latest doctor` in this terminal to check this machine\'s Marrow setup, then retry.';
+const UNAUTHORIZED_OWNER_FIX = 'Owner: refresh MARROW_API_KEY in ~/.marrow/env (chmod 600) or unset any stale shell export, run `npx -y @getmarrow/install@latest doctor --self-test`, then restart your agent.';
+/** Maps resolveMarrowEnv().source to a closed, secret-free source label (never key bytes or arbitrary paths). */
+function safeKeySourceLabel(source) {
+    if (typeof source !== 'string')
+        return null;
+    const trimmed = source.trim();
+    if (!trimmed)
+        return null;
+    if (trimmed === 'MARROW_API_KEY' || trimmed === 'MARROW_KEY' || /^MARROW_KEY_[A-Z0-9]{1,32}$/.test(trimmed)) {
+        return `process environment ${trimmed}`;
+    }
+    if (trimmed === '~/.marrow/env' || /(?:^|[/\\])\.marrow[/\\]env(?::MARROW_(?:API_)?KEY)?$/.test(trimmed)) {
+        return '~/.marrow/env';
+    }
+    if (trimmed === '~/.marrow/env.local' || /(?:^|[/\\])\.marrow[/\\]env\.local(?::MARROW_(?:API_)?KEY)?$/.test(trimmed)) {
+        return '~/.marrow/env.local';
+    }
+    return null;
+}
 /**
  * A plain fix for a reached control failure: a known code's own fix, or the
  * service's exact_fix when it is plain (no API calls, dashboard steps or
@@ -318,6 +339,9 @@ function plainControlFix(error) {
     if (!(error instanceof request_reliability_1.MarrowRequestError))
         return DOCTOR_FIX;
     const code = String(error.backendCode || '');
+    if (error.status === 401 || code === 'UNAUTHORIZED') {
+        return UNAUTHORIZED_OWNER_FIX;
+    }
     if (code === 'AGENT_NOT_REGISTERED' || code === 'MARROW_AGENT_NOT_REGISTERED') {
         if (/agent limit/i.test(error.message)) {
             return 'Marrow could not add this agent: this account has reached its plan\'s agent limit. The account owner can archive an unused agent or change the plan in Marrow, then retry.';
@@ -336,7 +360,12 @@ function plainControlFix(error) {
 }
 // Names a reached control failure by HTTP status and stable failure code, with a plain
 // fix (see plainControlFix); private service text is never echoed into the agent transcript.
-function controlRejectionMessage(error, agentId, kind = controlFailureKind(error)) {
+function controlRejectionMessage(error, agentId, kind = controlFailureKind(error), keySource) {
+    if (kind === 'unauthorized') {
+        const sourceLabel = safeKeySourceLabel(keySource);
+        const where = sourceLabel ? ` (${sourceLabel})` : '';
+        return `Marrow rejected the API key${where} (HTTP 401 UNAUTHORIZED). ${UNAUTHORIZED_OWNER_FIX}`;
+    }
     const detail = [];
     if (error instanceof request_reliability_1.MarrowRequestError) {
         if (typeof error.status === 'number' && Number.isInteger(error.status))
@@ -369,18 +398,51 @@ function controlRejectionMessage(error, agentId, kind = controlFailureKind(error
 const OWNER_PROMPT_PERMISSION_MODES = new Set(['default', 'acceptEdits']);
 const FIX_DEFAULT_MODE = 'To approve it, switch Claude Code to its default permission mode and retry this exact action.';
 const FIX_HEADLESS = 'To approve it, retry this exact action in an interactive Claude Code session in default permission mode.';
+const FIX_ANTIGRAVITY_HEADLESS = 'To approve it, retry this exact action in an interactive Antigravity session.';
 /** Claude Code entrypoints with no one at a dialog (claude -p and the Agent SDKs); hooks inherit it. */
 const HEADLESS_CLAUDE_ENTRYPOINTS = host_approval_1.HEADLESS_CLAUDE_ENTRYPOINTS;
 const NO_OWNER_PROMPT = { available: false, unavailableReason: 'this agent host cannot prompt the owner' };
+function isTruthyEnvFlag(value) {
+    if (typeof value !== 'string')
+        return false;
+    const normalized = value.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'yes';
+}
+function antigravityHeadlessMarker(env = process.env) {
+    if (isTruthyEnvFlag(env.AGY_HEADLESS))
+        return 'AGY_HEADLESS';
+    if (isTruthyEnvFlag(env.ANTIGRAVITY_HEADLESS))
+        return 'ANTIGRAVITY_HEADLESS';
+    if (isTruthyEnvFlag(env.MARROW_NON_INTERACTIVE))
+        return 'MARROW_NON_INTERACTIVE';
+    if (isTruthyEnvFlag(env.CI))
+        return 'CI';
+    return null;
+}
 /**
  * Whether a PreToolUse "ask" from this hook reaches a person who can approve.
- * Only Claude Code asks; the generic entrypoint counts as Claude Code only when
- * Claude Code itself spawned the hook (CLAUDE_CODE_CHILD_SESSION, v2.1.172+).
+ * Claude Code asks in interactive default/acceptEdits modes; the generic entrypoint
+ * counts as Claude Code only when Claude Code itself spawned the hook
+ * (CLAUDE_CODE_CHILD_SESSION, v2.1.172+). Antigravity asks via protojson `force_ask`
+ * in interactive sessions and fails closed to deny when headless/non-interactive
+ * env markers (`CI`, `MARROW_NON_INTERACTIVE`, `AGY_HEADLESS`, `ANTIGRAVITY_HEADLESS`) are set.
  * Every "ask" emitter takes its answer from here (a new hold, a retried hold
  * that waited for a dialog, and the legacy service), so auto mode, which never
  * asks, is decided here once.
  */
 function ownerApprovalPrompt(harness, event, env = process.env) {
+    if (harness === 'antigravity') {
+        const marker = antigravityHeadlessMarker(env);
+        if (marker) {
+            return {
+                available: false,
+                unavailableReason: `${marker} is set, no one sees a dialog`,
+                headless: true,
+                fix: FIX_ANTIGRAVITY_HEADLESS,
+            };
+        }
+        return { available: true, unavailableReason: '' };
+    }
     const claudeCode = harness === 'claude-code' || (harness === 'mcp-client' && env.CLAUDE_CODE_CHILD_SESSION === '1');
     if (!claudeCode) {
         return harness === 'codex'
@@ -577,6 +639,8 @@ function seatbeltPassOutput(harness, hookEventName, heldBefore) {
         return { cancel: false };
     if (harness === 'gemini')
         return { decision: 'allow' };
+    // Antigravity protojson defines both "ask" (normal confirmation honoring host "Always Allow" cache,
+    // matching seatbelt pass-through semantics) and "force_ask" (always prompt, used for Marrow holds in heldActionHookOutput).
     if (harness === 'antigravity')
         return { decision: 'ask', reason: exports.SEATBELT_CURSOR_ASK_USER_TEXT };
     if (harness === 'grok')
@@ -1219,13 +1283,15 @@ function clinePreActionHookOutput(result) {
             cancel: true,
             errorMessage: result.credentialsUnavailable === true
                 ? fitHookText(result.enforcementError, CLINE_ERROR_LIMIT)
-                : result.failure === 'credential_scope'
-                    ? 'This Marrow API key is not authorized to obtain action permits for this agent. Use the API key issued to this agent and retry.'
-                    : result.failure === 'unavailable' && result.enforcementError === EDGE_REFUSAL_TEXT
-                        ? EDGE_REFUSAL_TEXT
-                        : result.failure === 'unavailable'
-                            ? 'Marrow is unavailable, so this protected action was denied. Retry when Marrow is reachable.'
-                            : `Marrow could not confirm a permit for this protected action. ${DOCTOR_FIX}`,
+                : result.failure === 'unauthorized'
+                    ? fitHookText(result.enforcementError || `Marrow rejected the API key (HTTP 401 UNAUTHORIZED). ${UNAUTHORIZED_OWNER_FIX}`, CLINE_ERROR_LIMIT)
+                    : result.failure === 'credential_scope'
+                        ? 'This Marrow API key is not authorized to obtain action permits for this agent. Use the API key issued to this agent and retry.'
+                        : result.failure === 'unavailable' && result.enforcementError === EDGE_REFUSAL_TEXT
+                            ? EDGE_REFUSAL_TEXT
+                            : result.failure === 'unavailable'
+                                ? 'Marrow is unavailable, so this protected action was denied. Retry when Marrow is reachable.'
+                                : `Marrow could not confirm a permit for this protected action. ${DOCTOR_FIX}`,
         };
     }
     return { cancel: false };
@@ -1568,7 +1634,7 @@ function attendedConfirmed(ctx, cursorInteractive) {
  * background agent. Missing evidence is not unattended.
  */
 function unattendedRun(ctx, claudePrompt, cursorInteractive) {
-    if (ctx.host === 'claude-code')
+    if (ctx.host === 'claude-code' || ctx.host === 'antigravity')
         return claudePrompt.headless === true;
     if (ctx.host === 'codex' || ctx.host === 'gemini')
         return (0, host_session_1.localInteractiveSession)(ctx.host) === false;
@@ -1950,7 +2016,7 @@ async function runPreActionHook(input, watch) {
         return;
     }
     // The same action retried after a hold that waited for approval: its status decides.
-    const dialogAvailable = holdContext.host === 'claude-code' && ownerApprovalPrompt(identity.harness, source).available;
+    const dialogAvailable = (holdContext.host === 'claude-code' || holdContext.host === 'antigravity') && ownerApprovalPrompt(identity.harness, source).available;
     // The exact target (not only the correlation) binds a hold's approval to this call.
     const target = (0, hook_contract_1.exactHookTarget)(source);
     const waited = await (0, host_approval_1.resumeWaitingHold)(holdContext, { correlation, target, toolUseId, generationId, dialogAvailable }).catch(() => null);
@@ -2165,7 +2231,7 @@ async function runPreActionHook(input, watch) {
                             runtime: null,
                             permit: null,
                             protectedRisk: enforcementRequired,
-                            enforcementError: controlRejectionMessage(error, agentId),
+                            enforcementError: controlRejectionMessage(error, agentId, undefined, resolved.source),
                             ...(controlFailureKind(error) ? { failure: controlFailureKind(error) } : {}),
                         })),
         lifecycle,

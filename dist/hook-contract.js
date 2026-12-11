@@ -29,7 +29,7 @@ const env_1 = require("./env");
 const normalized_action_1 = require("./normalized-action");
 const own_server_identity_1 = require("./own-server-identity");
 const own_tool_1 = require("./own-tool");
-exports.MCP_ADAPTER_VERSION = '3.9.123';
+exports.MCP_ADAPTER_VERSION = '3.9.124';
 exports.NATIVE_HOOK_MATCHER = (0, own_tool_1.nativeHookMatcher)();
 /**
  * Matchers older versions wrote, so a hook carrying one needs repair: the
@@ -435,7 +435,7 @@ function normalizeCursorExecutionEvent(source) {
         normalized.outcome_unknown = true;
     return normalized;
 }
-const ANTIGRAVITY_EVENT_NAMES = new Set(['PreToolUse', 'PostToolUse', 'Stop', 'PreInvocation', 'PostInvocation', 'SessionStart']);
+const ANTIGRAVITY_EVENT_NAMES = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'PreInvocation', 'PostInvocation', 'SessionStart']);
 function isAntigravityHookPayload(source) {
     const hookEventName = typeof source.hookEventName === 'string' ? source.hookEventName.trim() : '';
     if (!ANTIGRAVITY_EVENT_NAMES.has(hookEventName))
@@ -561,12 +561,13 @@ function normalizeAntigravityHookEvent(source) {
     const errorText = typeof source.error === 'string' && source.error.trim()
         ? source.error.trim().slice(0, 2048)
         : undefined;
-    normalized.success = errorText === undefined;
+    const isFailure = hookEventName === 'PostToolUseFailure' || errorText !== undefined;
+    normalized.success = !isFailure;
     if (errorText !== undefined)
         normalized.error = errorText;
     return attachPrivateHookLoopGuardPayload(normalized, {
         toolInput: mappedInput,
-        toolResult: errorText !== undefined ? { error: errorText } : { success: true },
+        toolResult: isFailure ? { error: errorText ?? 'tool_failed' } : { success: true },
     });
 }
 function normalizeHookEventPayload(value) {

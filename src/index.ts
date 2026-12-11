@@ -75,7 +75,7 @@ const fetch = reliableFetch;
 
 export type { Narrative, CommitResult, CommitInput, MarrowAuditBundleParams } from './types';
 
-const SOURCE_CLIENTS = new Set(['claude-code', 'cursor', 'windsurf', 'openclaw', 'codex', 'gemini', 'antigravity', 'grok', 'deepseek', 'qwen', 'kimi', 'minimax', 'cline', 'opencode', 'hermes', 'glm', 'custom', 'unknown']);
+const SOURCE_CLIENTS = new Set(['claude-code', 'cursor', 'windsurf', 'openclaw', 'codex', 'gemini', 'antigravity', 'grok', 'deepseek', 'qwen', 'kimi', 'minimax', 'cline', 'vscode', 'copilot', 'opencode', 'zed', 'continue', 'pi', 'roo-code', 'kilo-code', 'hermes', 'glm', 'custom', 'unknown']);
 
 const SAFE_ARBITRATION_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 const SAFE_ARBITRATION_EVIDENCE_KIND = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,39}$/;
@@ -205,8 +205,28 @@ function defaultSourceClient(): string {
     kimi: 'kimi',
     minimax: 'minimax',
     cline: 'cline',
+    vscode: 'vscode',
+    'vscode-copilot': 'vscode',
+    'vs-code': 'vscode',
+    'visual-studio-code': 'vscode',
+    copilot: 'copilot',
+    'github-copilot': 'copilot',
     opencode: 'opencode',
     'open-code': 'opencode',
+    zed: 'zed',
+    'zed-editor': 'zed',
+    continue: 'continue',
+    'continue-dev': 'continue',
+    pi: 'pi',
+    'pi-coding-agent': 'pi',
+    'roo-code': 'roo-code',
+    roo_code: 'roo-code',
+    roocode: 'roo-code',
+    roo: 'roo-code',
+    'kilo-code': 'kilo-code',
+    kilo_code: 'kilo-code',
+    kilocode: 'kilo-code',
+    kilo: 'kilo-code',
     hermes: 'hermes',
     'hermes-agent': 'hermes',
     glm: 'glm',
