@@ -227,6 +227,13 @@ test('rejects subagent, traversal, cross-conversation path, symlink, group-writa
     assert.equal(observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot }).reason, 'transcript_path_rejected');
     fs.chmodSync(f.file, 0o644);
 
+    // Non-sticky world-writable ancestor above brainRoot (0o777) rejected (sticky /tmp 0o1777 and Ubuntu 0o775 remain allowed)
+    const agyDir = join(f.home, '.gemini', 'antigravity-cli');
+    fs.chmodSync(agyDir, 0o777);
+    assert.equal(observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot }).reason, 'transcript_path_rejected');
+    fs.chmodSync(agyDir, 0o775);
+    assert.equal(observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot }).reason, 'observed_delta');
+
     // Symlinked transcript rejected
     const target = join(f.base, 'outside.jsonl');
     fs.writeFileSync(target, JSON.stringify(plannerRow()) + '\n', { mode: 0o600 });

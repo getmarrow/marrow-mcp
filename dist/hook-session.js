@@ -94,6 +94,7 @@ function sessionEndAutoCommitOpen(value) {
     return Boolean(value);
 }
 async function runSessionHookCommand(input) {
+    const startedAt = Date.now();
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
     try {
         if (process.env.MARROW_AUTO_HOOK === 'false') {
@@ -213,7 +214,12 @@ async function runSessionHookCommand(input) {
                 await (0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId);
             }
             else if (identity.harness === 'antigravity') {
-                await (0, antigravity_native_usage_1.captureAntigravityNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId);
+                const remainingUsageBudgetMs = 2_500 - (Date.now() - startedAt);
+                if (remainingUsageBudgetMs >= 150) {
+                    await (0, antigravity_native_usage_1.captureAntigravityNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
+                        submitTimeoutMs: Math.max(150, Math.min(1_000, remainingUsageBudgetMs)),
+                    });
+                }
             }
         }
     }

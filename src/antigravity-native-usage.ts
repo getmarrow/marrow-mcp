@@ -73,6 +73,7 @@ function safeTranscript(path: string, root: string): boolean {
       let stat;
       try { stat = lstatSync(current); } catch { return false; }
       if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+      if ((stat.mode & 0o002) !== 0 && (stat.mode & 0o1000) === 0) return false;
     }
     current = dirname(current);
   }

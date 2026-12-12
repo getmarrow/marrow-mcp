@@ -60,6 +60,8 @@ function safeTranscript(path, root) {
             }
             if (stat.isSymbolicLink() || !stat.isDirectory())
                 return false;
+            if ((stat.mode & 0o002) !== 0 && (stat.mode & 0o1000) === 0)
+                return false;
         }
         current = (0, node_path_1.dirname)(current);
     }

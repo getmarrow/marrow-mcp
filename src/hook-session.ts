@@ -114,6 +114,7 @@ export function sessionEndAutoCommitOpen(value?: unknown): boolean {
 }
 
 export async function runSessionHookCommand(input?: unknown): Promise<void> {
+  const startedAt = Date.now();
   const identity = resolveNativeHookIdentity(process.argv[2]);
   try {
     if (process.env.MARROW_AUTO_HOOK === 'false') { await recordSessionBypass('hooks_switched_off', identity, input); return; }
@@ -221,7 +222,12 @@ export async function runSessionHookCommand(input?: unknown): Promise<void> {
       } else if (identity.harness === 'codex') {
         await captureCodexNativeUsage(payload, resolved.apiKey, baseUrl, agentId);
       } else if (identity.harness === 'antigravity') {
-        await captureAntigravityNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId);
+        const remainingUsageBudgetMs = 2_500 - (Date.now() - startedAt);
+        if (remainingUsageBudgetMs >= 150) {
+          await captureAntigravityNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
+            submitTimeoutMs: Math.max(150, Math.min(1_000, remainingUsageBudgetMs)),
+          });
+        }
       }
     }
   } catch (error) {

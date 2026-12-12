@@ -2716,3 +2716,91 @@ test('MCP version upgrade triggers one bounded recovery pass on exhausted schema
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('persisted ceiling stops permanently malformed recovery_exhausted row across fresh processes without starving valid rows behind it', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-cross-proc-ceiling-'));
+  const path = join(directory, 'spool.json');
+  const originalFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-12T00:00:00.000Z') });
+  try {
+    await withSpoolPath(path, async () => {
+      const apiKey = 'cross-proc-ceiling-key';
+      const agentId = 'agent-agy';
+      const scope = { apiKey, baseUrl: 'https://api.example.com', agentId };
+      const recentRecovery = new Date(Date.now() - 60_000).toISOString();
+
+      await recordLifecycleEvent({
+        ...lifecycleInput({ event_id: 'cp-seed', agent_id: agentId, harness: 'antigravity' }),
+        apiKey,
+        deferDelivery: true,
+      });
+      const [base] = JSON.parse(readFileSync(path, 'utf8'));
+
+      // Index 0: permanently malformed recovery_exhausted row (attempts=3)
+      // Index 1: valid cooling-down recoverable row behind it
+      writeFileSync(path, JSON.stringify([
+        { ...base, event_id: 'cp-live-1', harness: 'antigravity', delivery_state: 'queued' },
+        {
+          ...base,
+          event_id: 'cp-malformed-idx0',
+          harness: 'antigravity',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: 3,
+          recovery_exhausted: true,
+          last_recovery_at: recentRecovery,
+        },
+        {
+          ...base,
+          event_id: 'cp-valid-idx1',
+          harness: 'antigravity',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: 1,
+          last_recovery_at: recentRecovery,
+        },
+      ]), { mode: 0o600 });
+
+      const calls1 = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(init.body);
+        calls1.push(body.event_id);
+        return new Response('{}', { status: body.event_id === 'cp-malformed-idx0' ? 400 : 200 });
+      };
+
+      // Process 1: live 2xx proves harness -> malformed idx0 gets its 1 bonus retry, fails 400, persists recovery_attempts=4 & recovery_exhausted=true.
+      await nudgeLifecycleSpool(scope);
+      assert.deepEqual(calls1, ['cp-live-1', 'cp-malformed-idx0']);
+      const afterProc1 = JSON.parse(readFileSync(path, 'utf8'));
+      const badRow = afterProc1.find((r) => r.event_id === 'cp-malformed-idx0');
+      assert.equal(badRow.recovery_attempts, 4);
+      assert.equal(badRow.recovery_exhausted, true);
+
+      // Simulate a brand-new detached background-nudge process (fresh module load -> empty in-memory sets!).
+      afterProc1.unshift({ ...base, event_id: 'cp-live-2', harness: 'antigravity', delivery_state: 'queued' });
+      writeFileSync(path, JSON.stringify(afterProc1), { mode: 0o600 });
+      const resolvedModule = require.resolve('../dist/lifecycle-spool.js');
+      delete require.cache[resolvedModule];
+      const freshSpool = require('../dist/lifecycle-spool.js');
+
+      const calls2 = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(init.body);
+        calls2.push(body.event_id);
+        return new Response('{}', { status: body.event_id === 'cp-malformed-idx0' ? 400 : 200 });
+      };
+
+      // Process 2: live 2xx proves harness -> skips malformed idx0 (persisted attempts=4 >= ceiling) and drains valid idx1!
+      await freshSpool.nudgeLifecycleSpool(scope);
+      assert.deepEqual(calls2, ['cp-live-2', 'cp-valid-idx1'], 'malformed idx0 is skipped across fresh process and never starves valid idx1');
+      const afterProc2 = JSON.parse(readFileSync(path, 'utf8'));
+      assert.deepEqual(afterProc2.map((r) => r.event_id), ['cp-malformed-idx0']);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    t.mock.timers.reset();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

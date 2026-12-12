@@ -78,6 +78,7 @@ const DELIVERY_DRAIN_BUDGET_MS = 30_000;
 const NUDGE_DRAIN_BUDGET_MS = 20_000;
 const NUDGE_MAX_EVENTS = 40;
 const RECOVERY_MAX_ATTEMPTS = 3;
+const PROVEN_EXHAUSTED_MAX_ATTEMPTS = RECOVERY_MAX_ATTEMPTS + 1;
 const RECOVERY_COOLDOWN_MS = 15 * 60_000;
 const RECOVERY_MAX_EVENTS_PER_NUDGE = 5;
 const PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE = 25;
@@ -1009,7 +1010,6 @@ function tryAdvanceVersionMarker(location, mcpVersion) {
                 return false;
         }
         (0, node_fs_1.renameSync)(temporary, markerPath);
-        (0, node_fs_1.chmodSync)(markerPath, 0o600);
         return true;
     }
     catch {
@@ -1495,11 +1495,13 @@ async function recoverLifecycleDeadLetters(input, deadline) {
                     if (provenAttempted.has(row.event_id))
                         continue;
                     if (row.recovery_exhausted === true) {
+                        if ((row.recovery_attempts ?? 0) >= PROVEN_EXHAUSTED_MAX_ATTEMPTS)
+                            continue;
                         if (hasProvenExhaustedAttempted(location.path, input.apiKey, input.agentId, row.event_id))
                             continue;
                         noteProvenExhaustedAttempted(location.path, input.apiKey, input.agentId, row.event_id);
                         delete row.recovery_exhausted;
-                        row.recovery_attempts = Math.min(MAX_ATTEMPTS, Math.max(RECOVERY_MAX_ATTEMPTS, (row.recovery_attempts ?? 0) + 1));
+                        row.recovery_attempts = PROVEN_EXHAUSTED_MAX_ATTEMPTS;
                     }
                     else {
                         row.recovery_attempts = Math.min(MAX_ATTEMPTS, (row.recovery_attempts ?? 0) + 1);
