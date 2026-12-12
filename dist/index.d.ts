@@ -117,7 +117,7 @@ export declare function marrowCommit(apiKey: string, baseUrl: string, params: {
 }, sessionId?: string, agentId?: string, signal?: AbortSignal, idempotencyKey?: string): Promise<CommitResult & {
     runtime_gate?: MarrowAgentRuntimeResult | null;
 }>;
-export declare function marrowModelUsage(apiKey: string, baseUrl: string, input: MarrowModelUsageInput, sessionId?: string, agentId?: string): Promise<MarrowModelUsageResult>;
+export declare function marrowModelUsage(apiKey: string, baseUrl: string, input: MarrowModelUsageInput, sessionId?: string, agentId?: string, signal?: AbortSignal): Promise<MarrowModelUsageResult>;
 export declare const MARROW_AUTO_RESPONSE_BUDGET_MAX_MS = 8000;
 export type MarrowAutoResult = {
     operation_id: string;

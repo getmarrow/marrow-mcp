@@ -96,6 +96,15 @@ export declare function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, pr
  */
 export declare function isReadOnlyResearchSubagent(event: ToolPolicyEvent): boolean;
 /**
+ * True only for Antigravity's built-in strictly read-only UI and coordination
+ * tools (`update_steps`, `ask_question`, `manage_subagents` with exact
+ * `{ Action: "list" }`, and `manage_task` with exact `{ Action: "list" }` or
+ * `{ Action: "status", TaskId?: string }`) carrying no shell text fields.
+ * Mutating actions (`kill`, `kill_all`, `send_input`), extra keys, MCP/case/padding
+ * spoofs, or injected `command`/`script` fields stay governed.
+ */
+export declare function isReadOnlyAntigravityCoordinationTool(event: ToolPolicyEvent): boolean;
+/**
  * The text whose words decide a tool's action type, surfaces and keyword
  * protection. Read-only shell segments, task bookkeeping and the content an
  * editing tool writes are excluded: naming a word is not performing it.

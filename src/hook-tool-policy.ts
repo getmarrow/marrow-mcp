@@ -916,6 +916,36 @@ export function isReadOnlyResearchSubagent(event: ToolPolicyEvent): boolean {
 }
 
 /**
+ * True only for Antigravity's built-in strictly read-only UI and coordination
+ * tools (`update_steps`, `ask_question`, `manage_subagents` with exact
+ * `{ Action: "list" }`, and `manage_task` with exact `{ Action: "list" }` or
+ * `{ Action: "status", TaskId?: string }`) carrying no shell text fields.
+ * Mutating actions (`kill`, `kill_all`, `send_input`), extra keys, MCP/case/padding
+ * spoofs, or injected `command`/`script` fields stay governed.
+ */
+export function isReadOnlyAntigravityCoordinationTool(event: ToolPolicyEvent): boolean {
+  if (isMcpHookTool(event.tool_name) || shellTexts(event).length > 0) return false;
+  const name = event.tool_name;
+  if (name === 'update_steps' || name === 'ask_question') return true;
+  const input = asRecord(event.tool_input);
+  if (!input) return false;
+  if (name === 'manage_subagents') {
+    return input.Action === 'list' && Object.keys(input).every((k) => k === 'Action');
+  }
+  if (name === 'manage_task') {
+    if (input.Action === 'list') {
+      return Object.keys(input).every((k) => k === 'Action');
+    }
+    if (input.Action === 'status') {
+      return Object.keys(input).every((k) => k === 'Action' || k === 'TaskId')
+        && (input.TaskId === undefined || typeof input.TaskId === 'string');
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
  * The text whose words decide a tool's action type, surfaces and keyword
  * protection. Read-only shell segments, task bookkeeping and the content an
  * editing tool writes are excluded: naming a word is not performing it.
@@ -924,6 +954,7 @@ export function toolClassificationText(event: ToolPolicyEvent): string {
   const tool = normalizeHookToolName(event.tool_name);
   if (LOCAL_TASK_TOOLS.has(tool)) return tool;
   if (isReadOnlyResearchSubagent(event)) return tool;
+  if (isReadOnlyAntigravityCoordinationTool(event)) return tool;
   if (FILE_EDIT_TOOLS.has(tool)) return [tool, ...toolTargetPaths(event)].join(' ');
   const command = hookToolCommand(event);
   if (SHELL_TOOLS.has(tool)) {
@@ -953,7 +984,7 @@ export function isShellTextTool(event: ToolPolicyEvent): boolean {
 /** Editing and task tools are judged by their target, not by shell-like text in their input. */
 export function isShellGovernedTool(event: ToolPolicyEvent): boolean {
   const tool = normalizeHookToolName(event.tool_name);
-  return !FILE_EDIT_TOOLS.has(tool) && !LOCAL_TASK_TOOLS.has(tool);
+  return !FILE_EDIT_TOOLS.has(tool) && !LOCAL_TASK_TOOLS.has(tool) && !isReadOnlyAntigravityCoordinationTool(event);
 }
 
 function pathOnlyInput(value: unknown): boolean {
@@ -991,6 +1022,7 @@ export function isReadOnlyToolEventAsNamed(event: ToolPolicyEvent, printsEnviron
   if (event[SHELL_DIALECT] === 'powershell') return false;
   if (LOCAL_TASK_TOOLS.has(tool)) return true;
   if (isReadOnlyResearchSubagent(event)) return true;
+  if (isReadOnlyAntigravityCoordinationTool(event)) return true;
   if (READ_ONLY_TOOLS.has(tool)) return !isSecretMaterialAccess(event, printsEnvironment);
   if (['edit', 'write', 'multiedit', 'search_replace', 'run_terminal_command', 'spawn_subagent', 'invoke_subagent'].includes(tool)) return false;
   if (MUTATION_TOOL_VERB.test(tool)) return false;
@@ -1053,7 +1085,7 @@ const NATIVE_SHELL_EQUIVALENTS: ReadonlyMap<string, string> = new Map([
 // Tools a released matcher already hooked keep their reading (BashOutput, NotebookRead,
 // ReadMcpResourceTool, Task*, TodoWrite, ToolSearch); RemoteTrigger and DesignSync act on remote
 // services and stay as named.
-const NON_ACTING_NATIVE_TOOLS = new Set(['Agent', 'SendMessage', 'WebFetch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode',
+const NON_ACTING_NATIVE_TOOLS = new Set(['Agent', 'SendMessage', 'send_message', 'WebFetch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode',
   'SlashCommand', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'KillShell', 'Monitor',
   'Artifact', 'ArtifactCheck', 'ArtifactComments', 'ArtifactData', 'ListAgents', 'PushNotification', 'ReportFindings',
   'StructuredOutput', 'SubagentHandback', 'Workflow']);

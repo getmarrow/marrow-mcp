@@ -20,6 +20,7 @@ exports.toolTargetPaths = toolTargetPaths;
 exports.isSecretMaterialAccess = isSecretMaterialAccess;
 exports.isSecretMaterialAccessAsNamed = isSecretMaterialAccessAsNamed;
 exports.isReadOnlyResearchSubagent = isReadOnlyResearchSubagent;
+exports.isReadOnlyAntigravityCoordinationTool = isReadOnlyAntigravityCoordinationTool;
 exports.toolClassificationText = toolClassificationText;
 exports.isShellTextTool = isShellTextTool;
 exports.isShellGovernedTool = isShellGovernedTool;
@@ -1103,6 +1104,38 @@ function isReadOnlyResearchSubagent(event) {
     return true;
 }
 /**
+ * True only for Antigravity's built-in strictly read-only UI and coordination
+ * tools (`update_steps`, `ask_question`, `manage_subagents` with exact
+ * `{ Action: "list" }`, and `manage_task` with exact `{ Action: "list" }` or
+ * `{ Action: "status", TaskId?: string }`) carrying no shell text fields.
+ * Mutating actions (`kill`, `kill_all`, `send_input`), extra keys, MCP/case/padding
+ * spoofs, or injected `command`/`script` fields stay governed.
+ */
+function isReadOnlyAntigravityCoordinationTool(event) {
+    if (isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
+        return false;
+    const name = event.tool_name;
+    if (name === 'update_steps' || name === 'ask_question')
+        return true;
+    const input = asRecord(event.tool_input);
+    if (!input)
+        return false;
+    if (name === 'manage_subagents') {
+        return input.Action === 'list' && Object.keys(input).every((k) => k === 'Action');
+    }
+    if (name === 'manage_task') {
+        if (input.Action === 'list') {
+            return Object.keys(input).every((k) => k === 'Action');
+        }
+        if (input.Action === 'status') {
+            return Object.keys(input).every((k) => k === 'Action' || k === 'TaskId')
+                && (input.TaskId === undefined || typeof input.TaskId === 'string');
+        }
+        return false;
+    }
+    return false;
+}
+/**
  * The text whose words decide a tool's action type, surfaces and keyword
  * protection. Read-only shell segments, task bookkeeping and the content an
  * editing tool writes are excluded: naming a word is not performing it.
@@ -1112,6 +1145,8 @@ function toolClassificationText(event) {
     if (LOCAL_TASK_TOOLS.has(tool))
         return tool;
     if (isReadOnlyResearchSubagent(event))
+        return tool;
+    if (isReadOnlyAntigravityCoordinationTool(event))
         return tool;
     if (FILE_EDIT_TOOLS.has(tool))
         return [tool, ...toolTargetPaths(event)].join(' ');
@@ -1147,7 +1182,7 @@ function isShellTextTool(event) {
 /** Editing and task tools are judged by their target, not by shell-like text in their input. */
 function isShellGovernedTool(event) {
     const tool = normalizeHookToolName(event.tool_name);
-    return !FILE_EDIT_TOOLS.has(tool) && !LOCAL_TASK_TOOLS.has(tool);
+    return !FILE_EDIT_TOOLS.has(tool) && !LOCAL_TASK_TOOLS.has(tool) && !isReadOnlyAntigravityCoordinationTool(event);
 }
 function pathOnlyInput(value) {
     const input = asRecord(value);
@@ -1188,6 +1223,8 @@ function isReadOnlyToolEventAsNamed(event, printsEnvironment) {
     if (LOCAL_TASK_TOOLS.has(tool))
         return true;
     if (isReadOnlyResearchSubagent(event))
+        return true;
+    if (isReadOnlyAntigravityCoordinationTool(event))
         return true;
     if (READ_ONLY_TOOLS.has(tool))
         return !isSecretMaterialAccess(event, printsEnvironment);
@@ -1252,7 +1289,7 @@ const NATIVE_SHELL_EQUIVALENTS = new Map([
 // Tools a released matcher already hooked keep their reading (BashOutput, NotebookRead,
 // ReadMcpResourceTool, Task*, TodoWrite, ToolSearch); RemoteTrigger and DesignSync act on remote
 // services and stay as named.
-const NON_ACTING_NATIVE_TOOLS = new Set(['Agent', 'SendMessage', 'WebFetch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode',
+const NON_ACTING_NATIVE_TOOLS = new Set(['Agent', 'SendMessage', 'send_message', 'WebFetch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode',
     'SlashCommand', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'KillShell', 'Monitor',
     'Artifact', 'ArtifactCheck', 'ArtifactComments', 'ArtifactData', 'ListAgents', 'PushNotification', 'ReportFindings',
     'StructuredOutput', 'SubagentHandback', 'Workflow']);

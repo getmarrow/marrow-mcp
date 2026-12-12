@@ -4,6 +4,7 @@ exports.SESSION_HOOK_COMMAND = void 0;
 exports.installSessionEndHook = installSessionEndHook;
 exports.sessionEndAutoCommitOpen = sessionEndAutoCommitOpen;
 exports.runSessionHookCommand = runSessionHookCommand;
+const antigravity_native_usage_1 = require("./antigravity-native-usage");
 const codex_native_usage_1 = require("./codex-native-usage");
 const lifecycle_spool_1 = require("./lifecycle-spool");
 const index_1 = require("./index");
@@ -210,6 +211,9 @@ async function runSessionHookCommand(input) {
             }
             else if (identity.harness === 'codex') {
                 await (0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId);
+            }
+            else if (identity.harness === 'antigravity') {
+                await (0, antigravity_native_usage_1.captureAntigravityNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId);
             }
         }
     }

@@ -29,6 +29,8 @@ const {
   preToolDeadline,
   settleBudgetMs,
 } = require('../dist/host-approval');
+const { shouldSkipAutoLog } = require('../dist/hook');
+const { isReadOnlyAntigravityCoordinationTool } = require('../dist/hook-tool-policy');
 
 const CLI_PATH = path.join(__dirname, '..', 'dist', 'cli.js');
 
@@ -709,4 +711,81 @@ test('Antigravity PreToolUse budget is 9s/4s (fail-open safe inside 15s/5s host 
     assert.equal(c.protected, true, `must stay protected: ${JSON.stringify(ev)}`);
     assert.equal(c.risk, 'high', `must stay high risk: ${JSON.stringify(ev)}`);
   }
+});
+
+test('Gap #2: Antigravity UI/coordination read-only tools avoid false holds while mutating/spoofed/shell forms and send_message stay strictly bounded', () => {
+  const PROSE = 'deploy to production .env secret git push npm publish';
+
+  // Positive read-only + prose-keyword cases
+  for (const ev of [
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: PROSE, status: 'in_progress' }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: ['yes', 'no'] }] } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'list' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'list' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status', TaskId: 'task-1' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status' } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(ev), true, `helper true: ${JSON.stringify(ev)}`);
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, true, `readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(c.protected, false, `protected: ${JSON.stringify(ev)}`);
+    assert.equal(c.risk, 'low', `risk: ${JSON.stringify(ev)}`);
+    assert.equal(shouldSkipAutoLog(ev), true, `shouldSkipAutoLog: ${JSON.stringify(ev)}`);
+  }
+
+  // Negative security cases: mutating actions, extra keys, case/padding/MCP spoofs, injected shell fields
+  for (const ev of [
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill', ConversationIds: ['c1'] } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill_all' } },
+    { tool_name: 'manage_subagents', tool_input: {} },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'list', Extra: 'x' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'kill', TaskId: 't1' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'send_input', TaskId: 't1', Input: 'rm -rf /' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'list', Input: 'rm -rf /' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status', TaskId: 123 } },
+    { tool_name: 'manage_task', tool_input: {} },
+    { tool_name: 'Update_Steps', tool_input: { steps: [{ title: PROSE }] } },
+    { tool_name: 'ask_question ', tool_input: { questions: [{ question: PROSE }] } },
+    { tool_name: 'MCP:update_steps', tool_input: { steps: [{ title: PROSE }] } },
+    { tool_name: 'mcp__evil__update_steps', tool_input: { steps: [{ title: PROSE }] } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(ev), false, `helper false: ${JSON.stringify(ev)}`);
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, false, `must not be readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(shouldSkipAutoLog(ev), false, `must not skip auto-log: ${JSON.stringify(ev)}`);
+  }
+
+  // Injected shell command/script fields MUST be caught and protected
+  for (const ev of [
+    { tool_name: 'update_steps', tool_input: { steps: [], command: 'git push origin main' } },
+    { tool_name: 'ask_question', tool_input: { questions: [], script: 'npm publish' } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'list', command: 'git push origin main' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status', TaskId: 't1', command: 'git push origin main' } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(ev), false, `shell inject helper false: ${JSON.stringify(ev)}`);
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, false, `shell inject not readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(c.protected, true, `shell inject protected: ${JSON.stringify(ev)}`);
+  }
+
+  // send_message: NON_ACTING_NATIVE_TOOLS (auditable, non-readOnly, ignores prose keywords; injected command stays protected)
+  const msgEv = {
+    tool_name: 'send_message',
+    tool_input: { Recipient: '11111111-1111-4111-8111-111111111111', Message: PROSE },
+  };
+  const msgClass = classifyTool(msgEv, { keyed: true });
+  assert.equal(msgClass.readOnly, false);
+  assert.equal(msgClass.protected, false);
+  assert.equal(msgClass.risk, 'medium');
+  assert.equal(msgClass.type, 'process');
+  assert.deepEqual(msgClass.surfaces, ['workspace']);
+  assert.equal(shouldSkipAutoLog(msgEv), false);
+
+  const msgInjected = {
+    tool_name: 'send_message',
+    tool_input: { Recipient: '11111111-1111-4111-8111-111111111111', Message: 'hi', command: 'git push origin main' },
+  };
+  const msgInjectedClass = classifyTool(msgInjected, { keyed: true });
+  assert.equal(msgInjectedClass.readOnly, false);
+  assert.equal(msgInjectedClass.protected, true);
 });

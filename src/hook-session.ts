@@ -1,3 +1,4 @@
+import { captureAntigravityNativeUsage } from './antigravity-native-usage';
 import { captureCodexNativeUsage } from './codex-native-usage';
 import { payloadBoundEvent, recordLifecycleEvent } from './lifecycle-spool';
 import { marrowModelUsage, marrowSessionEnd, validateBaseUrl } from './index';
@@ -219,6 +220,8 @@ export async function runSessionHookCommand(input?: unknown): Promise<void> {
         }, sessionId, agentId).catch(() => undefined);
       } else if (identity.harness === 'codex') {
         await captureCodexNativeUsage(payload, resolved.apiKey, baseUrl, agentId);
+      } else if (identity.harness === 'antigravity') {
+        await captureAntigravityNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId);
       }
     }
   } catch (error) {

@@ -1106,7 +1106,7 @@ async function marrowCommit(apiKey, baseUrl, params, sessionId, agentId, signal,
     }
     return markAutoResponseStatus({ ...data, committed: data.committed, runtime_gate: runtimeGate }, response.status);
 }
-async function marrowModelUsage(apiKey, baseUrl, input, sessionId, agentId) {
+async function marrowModelUsage(apiKey, baseUrl, input, sessionId, agentId, signal) {
     const body = (0, model_usage_1.normalizeModelUsage)({
         ...input,
         agent_id: input.agent_id || agentId,
@@ -1117,6 +1117,7 @@ async function marrowModelUsage(apiKey, baseUrl, input, sessionId, agentId) {
         method: 'POST',
         headers: buildHeaders(apiKey, sessionId, 'application/json', agentId),
         body: JSON.stringify(body),
+        ...(signal ? { signal } : {}),
     }, true);
     return json.data;
 }

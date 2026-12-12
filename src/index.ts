@@ -1323,7 +1323,8 @@ export async function marrowModelUsage(
   baseUrl: string,
   input: MarrowModelUsageInput,
   sessionId?: string,
-  agentId?: string
+  agentId?: string,
+  signal?: AbortSignal,
 ): Promise<MarrowModelUsageResult> {
   const body = normalizeModelUsage({
     ...input,
@@ -1335,6 +1336,7 @@ export async function marrowModelUsage(
     method: 'POST',
     headers: buildHeaders(apiKey, sessionId, 'application/json', agentId),
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   }, true);
   return json.data;
 }
