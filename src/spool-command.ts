@@ -1,4 +1,4 @@
-import type { LifecycleSpoolStatus } from './lifecycle-spool';
+import type { DeadLetterQuarantineSummary, LifecycleSpoolStatus } from './lifecycle-spool';
 
 export type LifecycleSpoolCommandOutcome = {
   output: {
@@ -6,6 +6,10 @@ export type LifecycleSpoolCommandOutcome = {
     scope: 'current_credential_namespace';
     legacy_namespace_debt: boolean;
     lifecycle_spool: LifecycleSpoolStatus;
+    quarantined_files?: number;
+    quarantined_events?: number;
+    quarantine_dir?: string | null;
+    skipped_files?: number;
   };
   exitCode: 0 | 1 | 2;
 };
@@ -18,6 +22,7 @@ export type LifecycleSpoolCommandOutcome = {
 export function lifecycleSpoolCommandOutcome(
   status: LifecycleSpoolStatus,
   drain: boolean,
+  quarantine?: DeadLetterQuarantineSummary,
 ): LifecycleSpoolCommandOutcome {
   const currentNamespaceOk = drain ? status.state === 'clear' : status.state !== 'attention_required';
   const exitCode = status.state === 'attention_required'
@@ -31,6 +36,12 @@ export function lifecycleSpoolCommandOutcome(
       scope: 'current_credential_namespace',
       legacy_namespace_debt: status.other_namespaces.state === 'attention_required',
       lifecycle_spool: status,
+      ...(quarantine ? {
+        quarantined_files: quarantine.quarantined_files,
+        quarantined_events: quarantine.quarantined_events,
+        quarantine_dir: quarantine.quarantine_dir,
+        skipped_files: quarantine.skipped_files,
+      } : {}),
     },
     exitCode,
   };

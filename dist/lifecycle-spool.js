@@ -3,6 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.EMPTY_LEGACY_SPOOL_GRACE_MS = exports.BACKGROUND_NUDGE_MAX_LIFETIME_MS = exports.LIFECYCLE_EVENT_TYPES = void 0;
 exports.lifecycleSpoolStatus = lifecycleSpoolStatus;
 exports.shouldNudgeLifecycleSpool = shouldNudgeLifecycleSpool;
+exports.needsVersionUpgradeRecovery = needsVersionUpgradeRecovery;
+exports.quarantineDeadLetterSpools = quarantineDeadLetterSpools;
 exports.quarantineLegacyNamespaces = quarantineLegacyNamespaces;
 exports.nudgeLifecycleSpool = nudgeLifecycleSpool;
 exports.drainLifecycleSpool = drainLifecycleSpool;
@@ -76,10 +78,15 @@ const DELIVERY_DRAIN_BUDGET_MS = 30_000;
 const NUDGE_DRAIN_BUDGET_MS = 20_000;
 const NUDGE_MAX_EVENTS = 40;
 const RECOVERY_MAX_ATTEMPTS = 3;
+const PROVEN_EXHAUSTED_MAX_ATTEMPTS = RECOVERY_MAX_ATTEMPTS + 1;
 const RECOVERY_COOLDOWN_MS = 15 * 60_000;
 const RECOVERY_MAX_EVENTS_PER_NUDGE = 5;
+const PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE = 25;
 const NAMESPACE_JSON_RE = /^mcp-[a-f0-9]{20}\.json$/;
 const NAMESPACE_LOCK_RE = /^mcp-[a-f0-9]{20}\.json\.lock$/;
+const SDK_NAMESPACE_JSON_RE = /^sdk-[A-Za-z0-9_-]{1,64}\.json$/;
+const VERSION_MARKER_FILENAME = '.mcp-spool-version';
+const SAFE_MCP_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 exports.EMPTY_LEGACY_SPOOL_GRACE_MS = 60_000;
 const LOCK_WAIT_MS = 20;
 // Wall-clock wait budget for one acquisition. An attempt count stretched or shrank with
@@ -448,6 +455,39 @@ function deadLetterClass(event) {
         return 'auth';
     return 'recoverable';
 }
+function isTerminalMcpDeadLetter(event) {
+    if (event.delivery_state !== 'dead_letter')
+        return false;
+    const classification = deadLetterClass(event);
+    return classification === 'auth' || classification === 'server_owned' || event.recovery_exhausted === true;
+}
+function isTerminalSdkDeadLetter(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return false;
+    const row = value;
+    const state = row.delivery_state;
+    if (state === 'pending' || state === 'queued')
+        return false;
+    if (state === 'failed') {
+        if (row.server_owned === true || row.last_status === 409)
+            return true;
+        if (row.last_status === 401 || row.last_status === 403)
+            return true;
+        if (row.recovery_exhausted === true)
+            return true;
+        if (row.failure_code === 'terminal_rejection' || row.failure_code === 'retry_exhausted')
+            return true;
+        return false;
+    }
+    if (state === 'dead_letter') {
+        return row.server_owned === true
+            || row.last_status === 409
+            || row.last_status === 401
+            || row.last_status === 403
+            || row.recovery_exhausted === true;
+    }
+    return false;
+}
 function retryAfter(response) {
     const value = response.headers.get('retry-after');
     if (value == null)
@@ -696,6 +736,7 @@ function otherNamespaceStatus(currentPath, ownsParent) {
     const now = Date.now();
     let pending = 0;
     let failed = 0;
+    let authFailed = 0;
     let unreadable = 0;
     let nonEmptyCount = 0;
     let prunedEmpty = 0;
@@ -713,10 +754,14 @@ function otherNamespaceStatus(currentPath, ownsParent) {
             }
             nonEmptyCount += 1;
             for (const event of inspected.events) {
-                if (event.delivery_state === 'dead_letter')
+                if (event.delivery_state === 'dead_letter') {
                     failed += 1;
-                else
+                    if (deadLetterClass(event) === 'auth')
+                        authFailed += 1;
+                }
+                else {
                     pending += 1;
+                }
             }
         }
         catch {
@@ -742,13 +787,17 @@ function otherNamespaceStatus(currentPath, ownsParent) {
         exact_fix: attention
             ? truncated
                 ? 'The older spool inventory exceeded a bounded scan limit: at most 128 legacy namespace files and 1024 directory entries are inspected per check. Review the owner-only inventory in bounded batches. Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay unverified namespaces under the current key.'
-                : 'Older credential or agent spool namespaces exist. Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay it under the current key because same-tenant ownership cannot be proven.'
+                : authFailed > 0
+                    ? 'Older credential or agent spool namespaces exist (including authentication-rejected dead letters from retired or rotated agents). Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay it under the current key because same-tenant ownership cannot be proven. For retired agents, run npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool --quarantine-dead to quarantine terminal dead-letter files.'
+                    : 'Older credential or agent spool namespaces exist. Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay it under the current key because same-tenant ownership cannot be proven.'
             : null,
         safe_recovery_action: attention
             ? 'For each selected legacy file, restore its original credential from trusted secret storage and its exact original agent identity, then run npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool. Never put the credential on the command line and never drain the file under another key or agent identity.'
             : null,
         safe_quarantine_action: attention
-            ? 'If the original identity cannot be restored, move only the selected legacy mcp-<20-hex>.json file from the active owner-only spool directory into a separate owner-only quarantine directory. Preserve it unchanged for later authenticated recovery; do not copy, merge, replay, edit, or delete it, and do not move the active namespace file.'
+            ? authFailed > 0
+                ? 'For retired agents whose dead-letter files cannot be re-authenticated, run npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool --quarantine-dead to move terminal dead-letter spool files into an owner-only quarantine directory (leaving queued and recoverable files untouched). Otherwise, if the original identity cannot be restored, move only the selected legacy mcp-<20-hex>.json file from the active owner-only spool directory into a separate owner-only quarantine directory. Preserve it unchanged for later authenticated recovery; do not copy, merge, replay, edit, or delete it, and do not move the active namespace file.'
+                : 'If the original identity cannot be restored, move only the selected legacy mcp-<20-hex>.json file from the active owner-only spool directory into a separate owner-only quarantine directory. Preserve it unchanged for later authenticated recovery; do not copy, merge, replay, edit, or delete it, and do not move the active namespace file.'
             : null,
     };
 }
@@ -815,9 +864,16 @@ function shouldNudgeLifecycleSpool(spool) {
 }
 const MAX_AUTH_PROVEN_NAMESPACES = 128;
 const authProvenNamespaces = new Set();
+const MAX_HARNESS_PROVEN_KEYS = 256;
+const harnessProvenNamespaces = new Set();
+const MAX_PROVEN_EXHAUSTED_ATTEMPTS = 1024;
+const provenExhaustedAttempted = new Set();
 function authNamespaceKey(path, apiKey, agentId) {
     const credentialHash = (0, node_crypto_1.createHash)('sha256').update(`${apiKey}:${agentId || 'account'}`).digest('hex');
     return `${path}\0${credentialHash}`;
+}
+function harnessNamespaceKey(path, apiKey, agentId, harness) {
+    return `${authNamespaceKey(path, apiKey, agentId)}\0${harness}`;
 }
 function noteAuthProven(path, apiKey, agentId) {
     const key = authNamespaceKey(path, apiKey, agentId);
@@ -834,15 +890,182 @@ function clearAuthProven(path, apiKey, agentId) {
 function isAuthProven(path, apiKey, agentId) {
     return authProvenNamespaces.has(authNamespaceKey(path, apiKey, agentId));
 }
+function markHarnessProven(path, apiKey, agentId, harness) {
+    if (!harness)
+        return;
+    const key = harnessNamespaceKey(path, apiKey, agentId, harness);
+    if (!harnessProvenNamespaces.has(key) && harnessProvenNamespaces.size >= MAX_HARNESS_PROVEN_KEYS) {
+        const oldest = harnessProvenNamespaces.values().next().value;
+        if (oldest !== undefined)
+            harnessProvenNamespaces.delete(oldest);
+    }
+    harnessProvenNamespaces.add(key);
+}
+function clearHarnessProven(path, apiKey, agentId, harness) {
+    if (!harness)
+        return;
+    harnessProvenNamespaces.delete(harnessNamespaceKey(path, apiKey, agentId, harness));
+}
+function isHarnessProven(path, apiKey, agentId, harness) {
+    if (!harness)
+        return false;
+    return harnessProvenNamespaces.has(harnessNamespaceKey(path, apiKey, agentId, harness));
+}
+function provenExhaustedKey(path, apiKey, agentId, eventId) {
+    return `${authNamespaceKey(path, apiKey, agentId)}\0${eventId}`;
+}
+function noteProvenExhaustedAttempted(path, apiKey, agentId, eventId) {
+    const key = provenExhaustedKey(path, apiKey, agentId, eventId);
+    if (!provenExhaustedAttempted.has(key) && provenExhaustedAttempted.size >= MAX_PROVEN_EXHAUSTED_ATTEMPTS) {
+        const oldest = provenExhaustedAttempted.values().next().value;
+        if (oldest !== undefined)
+            provenExhaustedAttempted.delete(oldest);
+    }
+    provenExhaustedAttempted.add(key);
+}
+function hasProvenExhaustedAttempted(path, apiKey, agentId, eventId) {
+    return provenExhaustedAttempted.has(provenExhaustedKey(path, apiKey, agentId, eventId));
+}
+function normalizeMcpVersion(value) {
+    if (typeof value !== 'string')
+        return null;
+    const trimmed = value.trim();
+    return SAFE_MCP_VERSION_RE.test(trimmed) ? trimmed : null;
+}
+function readSafeVersionMarker(spoolDir) {
+    const markerPath = (0, node_path_1.join)(spoolDir, VERSION_MARKER_FILENAME);
+    const uid = currentUid();
+    let before;
+    try {
+        before = (0, node_fs_1.lstatSync)(markerPath);
+    }
+    catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+        if (code === 'ENOENT')
+            return { ok: true, version: null };
+        return { ok: false, version: null };
+    }
+    if (before.isSymbolicLink() || !before.isFile())
+        return { ok: false, version: null };
+    if (uid !== null && before.uid !== uid)
+        return { ok: false, version: null };
+    if ((before.mode & 0o077) !== 0)
+        return { ok: false, version: null };
+    if (before.size > 128)
+        return { ok: false, version: null };
+    let fd = null;
+    try {
+        fd = (0, node_fs_1.openSync)(markerPath, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW | node_fs_1.constants.O_NONBLOCK);
+        const opened = (0, node_fs_1.fstatSync)(fd);
+        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino)
+            return { ok: false, version: null };
+        if (uid !== null && opened.uid !== uid)
+            return { ok: false, version: null };
+        if ((opened.mode & 0o077) !== 0)
+            return { ok: false, version: null };
+        if (opened.size > 128)
+            return { ok: false, version: null };
+        const stored = (0, node_fs_1.readFileSync)(fd, 'utf8').trim();
+        return { ok: true, version: stored || null };
+    }
+    catch {
+        return { ok: false, version: null };
+    }
+    finally {
+        if (fd !== null)
+            (0, node_fs_1.closeSync)(fd);
+    }
+}
+function tryAdvanceVersionMarker(location, mcpVersion) {
+    if (!location.ownsParent)
+        return false;
+    const spoolDir = (0, node_path_1.resolve)((0, node_path_1.dirname)(location.path));
+    try {
+        ensureParent(location.path, true);
+    }
+    catch {
+        return false;
+    }
+    const current = readSafeVersionMarker(spoolDir);
+    if (!current.ok || current.version === mcpVersion)
+        return false;
+    const markerPath = (0, node_path_1.join)(spoolDir, VERSION_MARKER_FILENAME);
+    const temporary = `${markerPath}.${process.pid}.${(0, node_crypto_1.randomUUID)()}.tmp`;
+    const uid = currentUid();
+    try {
+        (0, node_fs_1.writeFileSync)(temporary, `${mcpVersion}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        (0, node_fs_1.chmodSync)(temporary, 0o600);
+        try {
+            const targetStat = (0, node_fs_1.lstatSync)(markerPath);
+            if (targetStat.isSymbolicLink() || !targetStat.isFile())
+                return false;
+            if (uid !== null && targetStat.uid !== uid)
+                return false;
+            if ((targetStat.mode & 0o077) !== 0)
+                return false;
+        }
+        catch (error) {
+            const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+            if (code !== 'ENOENT')
+                return false;
+        }
+        (0, node_fs_1.renameSync)(temporary, markerPath);
+        return true;
+    }
+    catch {
+        return false;
+    }
+    finally {
+        try {
+            (0, node_fs_1.rmSync)(temporary, { force: true });
+        }
+        catch { }
+    }
+}
+/**
+ * Read-only check for whether an MCP version upgrade should trigger a single
+ * bounded recovery nudge for dead-lettered recoverable rows in the active
+ * namespace. Performs no disk writes and fails closed on unsafe/symlinked state.
+ */
+function needsVersionUpgradeRecovery(input) {
+    const version = normalizeMcpVersion(input.mcpVersion);
+    if (!version)
+        return false;
+    const location = spoolPath(input.apiKey, input.agentId);
+    if (!location.ownsParent)
+        return false;
+    try {
+        if (!(0, node_fs_1.existsSync)(location.path))
+            return false;
+        const spoolDir = (0, node_path_1.resolve)((0, node_path_1.dirname)(location.path));
+        if (!isPrivateOwnedDirectory(spoolDir))
+            return false;
+        const marker = readSafeVersionMarker(spoolDir);
+        if (!marker.ok || marker.version === version)
+            return false;
+        const inspected = readInventoryFile(location.path);
+        return inspected.events.some((row) => row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'recoverable');
+    }
+    catch {
+        return false;
+    }
+}
 async function attemptQueuedDelivery(input) {
     if (reservedSpoolBytes(input.rows ?? snapshot(input.path, input.ownsParent).events) > MAX_SPOOL_BYTES)
         return { status: -1 };
     const result = await deliver(input.baseUrl, input.apiKey, input.event, input.timeoutMs);
     const { status } = result;
-    if (status >= 200 && status < 300)
+    if (status >= 200 && status < 300) {
         noteAuthProven(input.path, input.apiKey, input.agentId);
-    else if (status === 401 || status === 403)
+        markHarnessProven(input.path, input.apiKey, input.agentId, input.event.harness);
+    }
+    else if (status === 401 || status === 403) {
         clearAuthProven(input.path, input.apiKey, input.agentId);
+        clearHarnessProven(input.path, input.apiKey, input.agentId, input.event.harness);
+    }
+    else if (status === 400 || status === 422) {
+        clearHarnessProven(input.path, input.apiKey, input.agentId, input.event.harness);
+    }
     let rows = [];
     const written = mutate(input.path, input.ownsParent, (events) => {
         // The persisted rows after this write, returned so callers need not lock again to read them.
@@ -879,6 +1102,231 @@ async function attemptQueuedDelivery(input) {
         }
     });
     return { status, rows, recoveredCorruption: written.recoveredCorruption };
+}
+function acquireNonBlockingSpoolLock(lockPath) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            const fd = (0, node_fs_1.openSync)(lockPath, 'wx', 0o600);
+            return { fd, ino: (0, node_fs_1.fstatSync)(fd).ino };
+        }
+        catch (error) {
+            const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+            if (code !== 'EEXIST')
+                return null;
+            if (attempt > 0)
+                return null;
+            try {
+                const lockStat = (0, node_fs_1.lstatSync)(lockPath);
+                const uid = currentUid();
+                if (lockStat.isSymbolicLink() || !lockStat.isFile())
+                    return null;
+                if (uid !== null && lockStat.uid !== uid)
+                    return null;
+                if ((lockStat.mode & 0o077) !== 0)
+                    return null;
+                if (Date.now() - lockStat.mtimeMs <= LOCK_STALE_MS)
+                    return null;
+                (0, node_fs_1.unlinkSync)(lockPath);
+            }
+            catch {
+                return null;
+            }
+        }
+    }
+    return null;
+}
+function createPrunedQuarantineDir(parent, now) {
+    const quarantineRoot = (0, node_path_1.join)(parent, 'quarantine');
+    ensureParent((0, node_path_1.join)(quarantineRoot, 'placeholder.json'), true);
+    const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+        const leaf = attempt === 0 ? `pruned-${stamp}` : `pruned-${stamp}-${(0, node_crypto_1.randomUUID)().slice(0, 8)}`;
+        const candidate = (0, node_path_1.join)(quarantineRoot, leaf);
+        try {
+            (0, node_fs_1.mkdirSync)(candidate, { mode: 0o700 });
+            ensureParent((0, node_path_1.join)(candidate, 'placeholder.json'), true);
+            return candidate;
+        }
+        catch (error) {
+            const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+            if (code === 'EEXIST')
+                continue;
+            throw error;
+        }
+    }
+    throw new Error('could not create lifecycle dead-letter quarantine directory');
+}
+/**
+ * Moves only non-active spool files (other `mcp-<20-hex>.json` namespaces and
+ * legacy `sdk-*.json` spools) whose records are ALL terminal dead letters into
+ * `<spoolDir>/quarantine/pruned-<timestamp>/`. Active namespace files, files
+ * containing any queued/pending or active recoverable events, empty files,
+ * symlinks, FIFOs, and unreadable/unsafe files are never moved.
+ */
+function quarantineDeadLetterSpools(input) {
+    const location = spoolPath(input.apiKey, input.agentId);
+    if (!location.ownsParent) {
+        return { quarantined_files: 0, quarantined_events: 0, quarantine_dir: null, skipped_files: 0 };
+    }
+    const parent = (0, node_path_1.resolve)((0, node_path_1.dirname)(location.path));
+    let parentStat;
+    try {
+        parentStat = (0, node_fs_1.lstatSync)(parent);
+    }
+    catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+        if (code === 'ENOENT') {
+            return { quarantined_files: 0, quarantined_events: 0, quarantine_dir: null, skipped_files: 0 };
+        }
+        throw error;
+    }
+    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+        throw new Error('lifecycle spool path cannot contain symlinked components');
+    }
+    ensureParent(location.path, true);
+    const currentName = (0, node_path_1.basename)(location.path);
+    const candidates = [];
+    let directoryEntriesScanned = 0;
+    const directory = (0, node_fs_1.opendirSync)(parent);
+    try {
+        let entry = directory.readSync();
+        while (entry) {
+            if (directoryEntriesScanned >= MAX_NAMESPACE_DIRECTORY_ENTRIES)
+                break;
+            directoryEntriesScanned += 1;
+            if (entry.name !== currentName && (NAMESPACE_JSON_RE.test(entry.name) || SDK_NAMESPACE_JSON_RE.test(entry.name))) {
+                candidates.push(entry.name);
+                if (candidates.length >= MAX_NAMESPACE_FILES)
+                    break;
+            }
+            entry = directory.readSync();
+        }
+    }
+    finally {
+        directory.closeSync();
+    }
+    candidates.sort();
+    if (candidates.length === 0) {
+        return { quarantined_files: 0, quarantined_events: 0, quarantine_dir: null, skipped_files: 0 };
+    }
+    const uid = currentUid();
+    const now = typeof input.now === 'number' && Number.isFinite(input.now) ? input.now : Date.now();
+    let quarantineDir = null;
+    let quarantinedFiles = 0;
+    let quarantinedEvents = 0;
+    let skippedFiles = 0;
+    for (const name of candidates) {
+        const source = (0, node_path_1.join)(parent, name);
+        if ((0, node_path_1.dirname)(source) !== parent || (0, node_path_1.basename)(source) !== name) {
+            skippedFiles += 1;
+            continue;
+        }
+        // Pre-lock safety gate: never create a lock next to a symlink, FIFO, directory, or foreign/world-readable file.
+        try {
+            const pre = (0, node_fs_1.lstatSync)(source);
+            if (pre.isSymbolicLink() || !pre.isFile() || (uid !== null && pre.uid !== uid)
+                || (pre.mode & 0o077) !== 0 || pre.size > MAX_SPOOL_BYTES) {
+                skippedFiles += 1;
+                continue;
+            }
+        }
+        catch {
+            skippedFiles += 1;
+            continue;
+        }
+        const lockPath = `${source}.lock`;
+        const lock = acquireNonBlockingSpoolLock(lockPath);
+        if (!lock) {
+            skippedFiles += 1;
+            continue;
+        }
+        let eventCount = 0;
+        let expectedDev = -1;
+        let expectedIno = -1;
+        let eligible = false;
+        try {
+            const before = (0, node_fs_1.lstatSync)(source);
+            if (!before.isSymbolicLink() && before.isFile() && (uid === null || before.uid === uid)
+                && (before.mode & 0o077) === 0 && before.size <= MAX_SPOOL_BYTES) {
+                const fd = (0, node_fs_1.openSync)(source, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW | node_fs_1.constants.O_NONBLOCK);
+                try {
+                    const opened = (0, node_fs_1.fstatSync)(fd);
+                    if (opened.isFile() && opened.dev === before.dev && opened.ino === before.ino
+                        && (uid === null || opened.uid === uid) && (opened.mode & 0o077) === 0
+                        && opened.size <= MAX_SPOOL_BYTES) {
+                        const parsed = JSON.parse((0, node_fs_1.readFileSync)(fd, 'utf8'));
+                        if (Array.isArray(parsed) && parsed.length > 0 && parsed.length <= MAX_EVENTS) {
+                            if (NAMESPACE_JSON_RE.test(name)) {
+                                const validated = parsed.map(validateStoredEvent);
+                                eligible = validated.every(isTerminalMcpDeadLetter);
+                            }
+                            else {
+                                eligible = parsed.every(isTerminalSdkDeadLetter);
+                            }
+                            if (eligible) {
+                                eventCount = parsed.length;
+                                expectedDev = opened.dev;
+                                expectedIno = opened.ino;
+                            }
+                        }
+                    }
+                }
+                finally {
+                    (0, node_fs_1.closeSync)(fd);
+                }
+            }
+        }
+        catch {
+            eligible = false;
+        }
+        if (!eligible) {
+            (0, node_fs_1.closeSync)(lock.fd);
+            try {
+                if ((0, node_fs_1.lstatSync)(lockPath).ino === lock.ino)
+                    (0, node_fs_1.unlinkSync)(lockPath);
+            }
+            catch { /* lock already removed */ }
+            skippedFiles += 1;
+            continue;
+        }
+        try {
+            // Destination directory validation fails closed (throws) if <spoolDir>/quarantine is unsafe/symlinked.
+            if (quarantineDir === null) {
+                quarantineDir = createPrunedQuarantineDir(parent, now);
+            }
+            const destination = (0, node_path_1.join)(quarantineDir, name);
+            if ((0, node_path_1.dirname)(destination) !== quarantineDir || (0, node_path_1.basename)(destination) !== name || (0, node_fs_1.existsSync)(destination)) {
+                skippedFiles += 1;
+            }
+            else {
+                const preRename = (0, node_fs_1.lstatSync)(source);
+                if (preRename.isSymbolicLink() || !preRename.isFile()
+                    || preRename.dev !== expectedDev || preRename.ino !== expectedIno) {
+                    skippedFiles += 1;
+                }
+                else {
+                    (0, node_fs_1.renameSync)(source, destination);
+                    (0, node_fs_1.chmodSync)(destination, 0o600);
+                    quarantinedFiles += 1;
+                    quarantinedEvents += eventCount;
+                }
+            }
+        }
+        finally {
+            (0, node_fs_1.closeSync)(lock.fd);
+            try {
+                if ((0, node_fs_1.lstatSync)(lockPath).ino === lock.ino)
+                    (0, node_fs_1.unlinkSync)(lockPath);
+            }
+            catch { /* lock already removed */ }
+        }
+    }
+    return {
+        quarantined_files: quarantinedFiles,
+        quarantined_events: quarantinedEvents,
+        quarantine_dir: quarantinedFiles > 0 ? quarantineDir : null,
+        skipped_files: skippedFiles,
+    };
 }
 function quarantineLegacyNamespaces(input) {
     const location = spoolPath(input.apiKey, input.agentId);
@@ -946,66 +1394,216 @@ function quarantineLegacyNamespaces(input) {
 let nudgeInFlight = false;
 async function recoverLifecycleDeadLetters(input, deadline) {
     const location = spoolPath(input.apiKey, input.agentId);
-    if (reservedSpoolBytes(snapshot(location.path, location.ownsParent).events) > MAX_SPOOL_BYTES)
+    const initialEvents = snapshot(location.path, location.ownsParent).events;
+    if (reservedSpoolBytes(initialEvents) > MAX_SPOOL_BYTES)
         return;
-    const now = Date.now();
-    const recovered = mutate(location.path, location.ownsParent, (events) => {
-        const selected = [];
-        for (let index = events.length - 1; index >= 0; index -= 1) {
-            const row = events[index];
-            if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned') {
-                // The server already holds durable evidence for 409 rows; prune them so
-                // they never leak slots toward MAX_EVENTS.
-                events.splice(index, 1);
+    // Trigger 2: MCP version upgrade grants one bounded recovery pass per version
+    // for recoverable dead letters in the active namespace (aborting on first failure).
+    const normalizedVersion = normalizeMcpVersion(input.mcpVersion);
+    const hasRecoverableDeadLetters = initialEvents.some((row) => row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'recoverable');
+    let ranVersionUpgrade = false;
+    if (normalizedVersion && location.ownsParent && hasRecoverableDeadLetters
+        && tryAdvanceVersionMarker(location, normalizedVersion)) {
+        ranVersionUpgrade = true;
+        mutate(location.path, location.ownsParent, (events) => {
+            for (let index = events.length - 1; index >= 0; index -= 1) {
+                const row = events[index];
+                if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned') {
+                    events.splice(index, 1);
+                    continue;
+                }
+                if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'recoverable') {
+                    delete row.recovery_exhausted;
+                    row.recovery_attempts = 0;
+                    delete row.last_recovery_at;
+                }
             }
-        }
-        for (const row of events) {
-            if (row.delivery_state !== 'dead_letter')
-                continue;
-            const classification = deadLetterClass(row);
-            if (classification === 'server_owned')
-                continue;
-            if (classification === 'auth')
-                continue;
-            if (row.recovery_exhausted === true)
-                continue;
-            const attempts = row.recovery_attempts ?? 0;
-            if (attempts >= RECOVERY_MAX_ATTEMPTS) {
-                row.recovery_exhausted = true;
-                continue;
-            }
-            if (row.last_recovery_at && now - Date.parse(row.last_recovery_at) < RECOVERY_COOLDOWN_MS)
-                continue;
-            if (selected.length >= RECOVERY_MAX_EVENTS_PER_NUDGE)
-                continue;
-            row.delivery_state = 'queued';
-            row.attempts = 0;
-            delete row.last_status;
-            delete row.last_attempt_at;
-            delete row.next_attempt_at;
-            delete row.retry_reason;
-            delete row.retry_blocked;
-            row.recovery_attempts = attempts + 1;
-            row.last_recovery_at = new Date(now).toISOString();
-            selected.push({ ...row });
-        }
-        return selected;
-    }).result;
-    const remainingMs = deadline - Date.now();
-    if (recovered.length > 0 && remainingMs > 0) {
-        await drainLifecycleSpool({
-            ...input,
-            maxEvents: recovered.length,
-            budgetMs: remainingMs,
-            requestTimeoutMs: PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS,
-            retryDeadLetters: false,
-            retryWithinBudget: false,
         });
+        const upgradeAttempted = new Set();
+        for (let slot = 0; slot < PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE; slot += 1) {
+            const leftMs = deadline - Date.now();
+            if (leftMs <= 0)
+                break;
+            const attemptNow = Date.now();
+            const candidate = mutate(location.path, location.ownsParent, (events) => {
+                if (spoolHoldUntil(events, attemptNow) > attemptNow)
+                    return undefined;
+                for (const row of events) {
+                    if (row.delivery_state !== 'dead_letter' || deadLetterClass(row) !== 'recoverable')
+                        continue;
+                    if (upgradeAttempted.has(row.event_id))
+                        continue;
+                    row.delivery_state = 'queued';
+                    row.attempts = 0;
+                    delete row.last_status;
+                    delete row.last_attempt_at;
+                    delete row.next_attempt_at;
+                    delete row.retry_reason;
+                    delete row.retry_blocked;
+                    row.recovery_attempts = 1;
+                    row.last_recovery_at = new Date(attemptNow).toISOString();
+                    return { ...row };
+                }
+                return undefined;
+            }).result;
+            if (!candidate)
+                break;
+            upgradeAttempted.add(candidate.event_id);
+            const attemptTimeoutMs = Math.min(PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS, deadline - Date.now());
+            if (attemptTimeoutMs <= 0)
+                break;
+            const { status } = await attemptQueuedDelivery({
+                path: location.path,
+                ownsParent: location.ownsParent,
+                apiKey: input.apiKey,
+                baseUrl: input.baseUrl,
+                agentId: input.agentId,
+                event: candidate,
+                timeoutMs: attemptTimeoutMs,
+            });
+            if (status < 200 || (status >= 300 && status !== 409))
+                break;
+        }
+        return;
+    }
+    // Trigger 1: Same-harness 2xx proof bypasses the 15-min cooldown and drains up
+    // to PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE recoverable (including one retry for
+    // recovery_exhausted) rows sequentially, aborting and revoking proof on the
+    // first non-2xx/non-409 failure.
+    let provenDrained = 0;
+    let provenAborted = false;
+    if (!ranVersionUpgrade && deadline - Date.now() > 0) {
+        const provenAttempted = new Set();
+        for (let slot = 0; slot < PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE; slot += 1) {
+            const leftMs = deadline - Date.now();
+            if (leftMs <= 0)
+                break;
+            const attemptNow = Date.now();
+            const candidate = mutate(location.path, location.ownsParent, (events) => {
+                for (let index = events.length - 1; index >= 0; index -= 1) {
+                    if (events[index].delivery_state === 'dead_letter' && deadLetterClass(events[index]) === 'server_owned') {
+                        events.splice(index, 1);
+                    }
+                }
+                if (spoolHoldUntil(events, attemptNow) > attemptNow)
+                    return undefined;
+                for (const row of events) {
+                    if (row.delivery_state !== 'dead_letter' || deadLetterClass(row) !== 'recoverable')
+                        continue;
+                    if (!isHarnessProven(location.path, input.apiKey, input.agentId, row.harness))
+                        continue;
+                    if (provenAttempted.has(row.event_id))
+                        continue;
+                    if (row.recovery_exhausted === true) {
+                        if ((row.recovery_attempts ?? 0) >= PROVEN_EXHAUSTED_MAX_ATTEMPTS)
+                            continue;
+                        if (hasProvenExhaustedAttempted(location.path, input.apiKey, input.agentId, row.event_id))
+                            continue;
+                        noteProvenExhaustedAttempted(location.path, input.apiKey, input.agentId, row.event_id);
+                        delete row.recovery_exhausted;
+                        row.recovery_attempts = PROVEN_EXHAUSTED_MAX_ATTEMPTS;
+                    }
+                    else {
+                        row.recovery_attempts = Math.min(MAX_ATTEMPTS, (row.recovery_attempts ?? 0) + 1);
+                    }
+                    row.delivery_state = 'queued';
+                    row.attempts = 0;
+                    delete row.last_status;
+                    delete row.last_attempt_at;
+                    delete row.next_attempt_at;
+                    delete row.retry_reason;
+                    delete row.retry_blocked;
+                    row.last_recovery_at = new Date(attemptNow).toISOString();
+                    return { ...row };
+                }
+                return undefined;
+            }).result;
+            if (!candidate)
+                break;
+            provenAttempted.add(candidate.event_id);
+            const attemptTimeoutMs = Math.min(PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS, deadline - Date.now());
+            if (attemptTimeoutMs <= 0)
+                break;
+            const { status } = await attemptQueuedDelivery({
+                path: location.path,
+                ownsParent: location.ownsParent,
+                apiKey: input.apiKey,
+                baseUrl: input.baseUrl,
+                agentId: input.agentId,
+                event: candidate,
+                timeoutMs: attemptTimeoutMs,
+            });
+            provenDrained += 1;
+            if (status < 200 || (status >= 300 && status !== 409)) {
+                clearHarnessProven(location.path, input.apiKey, input.agentId, candidate.harness);
+                provenAborted = true;
+                break;
+            }
+        }
+    }
+    let recoveredCount = 0;
+    if (!ranVersionUpgrade && !provenAborted && provenDrained < RECOVERY_MAX_EVENTS_PER_NUDGE) {
+        const standardCap = RECOVERY_MAX_EVENTS_PER_NUDGE - provenDrained;
+        const now = Date.now();
+        const recovered = mutate(location.path, location.ownsParent, (events) => {
+            const selected = [];
+            for (let index = events.length - 1; index >= 0; index -= 1) {
+                const row = events[index];
+                if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned') {
+                    // The server already holds durable evidence for 409 rows; prune them so
+                    // they never leak slots toward MAX_EVENTS.
+                    events.splice(index, 1);
+                }
+            }
+            for (const row of events) {
+                if (row.delivery_state !== 'dead_letter')
+                    continue;
+                const classification = deadLetterClass(row);
+                if (classification === 'server_owned')
+                    continue;
+                if (classification === 'auth')
+                    continue;
+                if (row.recovery_exhausted === true)
+                    continue;
+                const attempts = row.recovery_attempts ?? 0;
+                if (attempts >= RECOVERY_MAX_ATTEMPTS) {
+                    row.recovery_exhausted = true;
+                    continue;
+                }
+                if (row.last_recovery_at && now - Date.parse(row.last_recovery_at) < RECOVERY_COOLDOWN_MS)
+                    continue;
+                if (selected.length >= standardCap)
+                    continue;
+                row.delivery_state = 'queued';
+                row.attempts = 0;
+                delete row.last_status;
+                delete row.last_attempt_at;
+                delete row.next_attempt_at;
+                delete row.retry_reason;
+                delete row.retry_blocked;
+                row.recovery_attempts = attempts + 1;
+                row.last_recovery_at = new Date(now).toISOString();
+                selected.push({ ...row });
+            }
+            return selected;
+        }).result;
+        recoveredCount = recovered.length;
+        const remainingMs = deadline - Date.now();
+        if (recovered.length > 0 && remainingMs > 0) {
+            await drainLifecycleSpool({
+                ...input,
+                maxEvents: recovered.length,
+                budgetMs: remainingMs,
+                requestTimeoutMs: PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS,
+                retryDeadLetters: false,
+                retryWithinBudget: false,
+            });
+        }
     }
     // When a delivery on this exact (spool file, apiKey, agentId) namespace has
     // succeeded with 2xx, allow bounded passive recovery of same-namespace auth
     // dead letters one at a time, aborting immediately if 401/403 recurs.
-    const remainingSlots = RECOVERY_MAX_EVENTS_PER_NUDGE - recovered.length;
+    const remainingSlots = RECOVERY_MAX_EVENTS_PER_NUDGE - (provenDrained + recoveredCount);
     if (remainingSlots <= 0 || !isAuthProven(location.path, input.apiKey, input.agentId))
         return;
     for (let slot = 0; slot < remainingSlots; slot += 1) {
@@ -1080,10 +1678,14 @@ function nudgeLifecycleSpool(input) {
     });
 }
 async function drainLifecycleSpool(input) {
+    const quarantine = input.quarantineDead === true
+        ? quarantineDeadLetterSpools({ apiKey: input.apiKey, agentId: input.agentId })
+        : undefined;
     const location = spoolPath(input.apiKey, input.agentId);
     const initialEvents = snapshot(location.path, location.ownsParent).events;
     if (reservedSpoolBytes(initialEvents) > MAX_SPOOL_BYTES) {
-        return lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+        const status = lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+        return quarantine ? { ...status, dead_letter_quarantine: quarantine } : status;
     }
     if (initialEvents.some((row) => row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned')) {
         mutate(location.path, location.ownsParent, (events) => {
@@ -1168,7 +1770,8 @@ async function drainLifecycleSpool(input) {
         if (deliveredStatus === -1)
             break;
     }
-    return lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+    const finalStatus = lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+    return quarantine ? { ...finalStatus, dead_letter_quarantine: quarantine } : finalStatus;
 }
 /** The stored fields a lifecycle event id is bound to. */
 const PAYLOAD_FIELDS = [

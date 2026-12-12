@@ -241,7 +241,7 @@ export declare const DENIED_DECISION_CLOSE_TIMEOUT_MS = 2500;
  * outcome data instead of being swept to a NULL outcome later. Never called for
  * an "ask": an approved prompt runs the action and its outcome is still open.
  */
-export declare function closeDeniedDecision(apiKey: string, baseUrl: string, held: HeldDecision, reason: string, sessionId: string, agentId?: string): Promise<boolean>;
+export declare function closeDeniedDecision(apiKey: string, baseUrl: string, held: HeldDecision, reason: string, sessionId: string, agentId?: string, timeoutMs?: number): Promise<boolean>;
 export declare function localApprovalCategories(action: {
     action: string;
     type: string;

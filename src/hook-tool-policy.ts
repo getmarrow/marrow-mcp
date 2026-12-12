@@ -16,6 +16,8 @@ export const SHELL_DIALECT = Symbol('marrow.shellDialect');
 export type ToolPolicyEvent = {
   tool_name?: string;
   tool_input?: unknown;
+  input_truncated?: boolean;
+  mcp_context?: unknown;
   [SHELL_DIALECT]?: ShellDialect;
 };
 
@@ -899,20 +901,141 @@ export function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, printsEnvi
   return command.split(/[\s'"`;&|<>(){}]+/).some((token) => isProtectedWriteTarget(token));
 }
 
+const ACTION_ONLY_KEYS: ReadonlySet<string> = new Set(['Action']);
+const MANAGE_TASK_STATUS_KEYS: ReadonlySet<string> = new Set(['Action', 'TaskId']);
+const UPDATE_STEPS_KEYS: ReadonlySet<string> = new Set(['steps']);
+const UPDATE_STEP_ITEM_KEYS: ReadonlySet<string> = new Set(['title', 'status']);
+const ASK_QUESTION_KEYS: ReadonlySet<string> = new Set(['questions']);
+const ASK_QUESTION_ITEM_KEYS: ReadonlySet<string> = new Set(['question', 'options', 'is_multi_select']);
+const SEND_MESSAGE_KEYS: ReadonlySet<string> = new Set(['Recipient', 'Message']);
+const MANAGE_SUBAGENTS_KILL_KEYS: ReadonlySet<string> = new Set(['Action', 'ConversationIds']);
+const INVOKE_RESEARCH_SUBAGENT_KEYS: ReadonlySet<string> = new Set(['TypeName', 'Role', 'Prompt', 'Model', 'Workspace']);
+
+function ownField(rec: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(rec, key) ? rec[key] : undefined;
+}
+
+export function asStrictPlainRecord(value: unknown, allowedKeys: ReadonlySet<string>): Record<string, unknown> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return null;
+  if (Object.getOwnPropertySymbols(value).length !== 0) return null;
+  const names = Object.getOwnPropertyNames(value);
+  for (const k of names) {
+    const desc = Object.getOwnPropertyDescriptor(value, k);
+    if (!desc || !Object.prototype.propertyIsEnumerable.call(value, k) || !Object.hasOwn(desc, 'value') || !allowedKeys.has(k)) {
+      return null;
+    }
+  }
+  return value as Record<string, unknown>;
+}
+
 /**
  * True only for Antigravity's built-in strictly read-only research subagent
- * (`invoke_subagent` with exact `TypeName: "research"` and no shell text fields).
- * That subagent has no write, shell, or network tools, so prompt prose mentioning
- * words like `.env` or `deploy` is non-acting delegation. Write-capable subagents
- * (`self`, custom agents, or missing/unknown `TypeName`) stay fully protected.
+ * (`invoke_subagent` with closed schema `{ TypeName: "research", Role: string,
+ * Prompt: string, Model?: string, Workspace?: "inherit" }`, plain object only,
+ * no `mcp_context`, and no adapter truncation). Non-inherit workspaces (`branch`,
+ * `share`), extra keys (`cmd`, `Path`), or write-capable subagents (`self`, custom,
+ * missing/unknown `TypeName`) stay fully protected.
  */
 export function isReadOnlyResearchSubagent(event: ToolPolicyEvent): boolean {
-  if (isMcpHookTool(event.tool_name)) return false;
+  if (event.input_truncated === true || event.mcp_context != null || isMcpHookTool(event.tool_name)) return false;
   if (event.tool_name !== 'invoke_subagent') return false;
-  const input = asRecord(event.tool_input);
-  if (!input || input.TypeName !== 'research') return false;
   if (shellTexts(event).length > 0) return false;
-  return true;
+  const input = asStrictPlainRecord(event.tool_input, INVOKE_RESEARCH_SUBAGENT_KEYS);
+  if (!input) return false;
+  const typeName = ownField(input, 'TypeName');
+  const role = ownField(input, 'Role');
+  const prompt = ownField(input, 'Prompt');
+  const model = ownField(input, 'Model');
+  const workspace = ownField(input, 'Workspace');
+  return typeName === 'research'
+    && typeof role === 'string'
+    && typeof prompt === 'string'
+    && (model === undefined || typeof model === 'string')
+    && (workspace === undefined || workspace === 'inherit');
+}
+
+/**
+ * True only for Antigravity's built-in strictly read-only UI and coordination
+ * tools with closed plain-object top-level and element schemas (`update_steps`,
+ * `ask_question`, `manage_subagents` `{ Action: "list" }`, and `manage_task`
+ * `{ Action: "list" }` or `{ Action: "status", TaskId?: string }`), no
+ * `mcp_context`, no shell text fields, and no `input_truncated`.
+ */
+export function isReadOnlyAntigravityCoordinationTool(event: ToolPolicyEvent): boolean {
+  if (event.input_truncated === true || event.mcp_context != null || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0) return false;
+  const name = event.tool_name;
+  if (name === 'update_steps') {
+    const input = asStrictPlainRecord(event.tool_input, UPDATE_STEPS_KEYS);
+    if (!input) return false;
+    const steps = ownField(input, 'steps');
+    if (!Array.isArray(steps) || steps.length > 64) return false;
+    return steps.every((item) => {
+      const step = asStrictPlainRecord(item, UPDATE_STEP_ITEM_KEYS);
+      return step !== null
+        && typeof ownField(step, 'title') === 'string'
+        && typeof ownField(step, 'status') === 'string';
+    });
+  }
+  if (name === 'ask_question') {
+    const input = asStrictPlainRecord(event.tool_input, ASK_QUESTION_KEYS);
+    if (!input) return false;
+    const questions = ownField(input, 'questions');
+    if (!Array.isArray(questions) || questions.length > 32) return false;
+    return questions.every((item) => {
+      const q = asStrictPlainRecord(item, ASK_QUESTION_ITEM_KEYS);
+      if (!q) return false;
+      const question = ownField(q, 'question');
+      const options = ownField(q, 'options');
+      const multi = ownField(q, 'is_multi_select');
+      return typeof question === 'string'
+        && Array.isArray(options)
+        && options.length <= 64
+        && options.every((o) => typeof o === 'string')
+        && (multi === undefined || typeof multi === 'boolean');
+    });
+  }
+  if (name === 'manage_subagents') {
+    const input = asStrictPlainRecord(event.tool_input, ACTION_ONLY_KEYS);
+    return input !== null && ownField(input, 'Action') === 'list';
+  }
+  if (name === 'manage_task') {
+    const listInput = asStrictPlainRecord(event.tool_input, ACTION_ONLY_KEYS);
+    if (listInput && ownField(listInput, 'Action') === 'list') return true;
+    const statusInput = asStrictPlainRecord(event.tool_input, MANAGE_TASK_STATUS_KEYS);
+    if (!statusInput || ownField(statusInput, 'Action') !== 'status') return false;
+    const taskId = ownField(statusInput, 'TaskId');
+    return taskId === undefined || typeof taskId === 'string';
+  }
+  return false;
+}
+
+/**
+ * True only for Antigravity's built-in auditable non-acting coordination calls:
+ * `send_message` with exact plain-object `{ Recipient: string, Message: string }`,
+ * and `manage_subagents` termination (`{ Action: "kill", ConversationIds: string[] }`
+ * with `<= 64` string IDs, or `{ Action: "kill_all" }`), with no `mcp_context`,
+ * no adapter truncation, and no extra fields.
+ */
+export function isNonActingAntigravityCoordinationTool(event: ToolPolicyEvent): boolean {
+  if (event.input_truncated === true || event.mcp_context != null || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0) return false;
+  const name = event.tool_name;
+  if (name === 'send_message') {
+    const input = asStrictPlainRecord(event.tool_input, SEND_MESSAGE_KEYS);
+    return input !== null
+      && typeof ownField(input, 'Recipient') === 'string'
+      && typeof ownField(input, 'Message') === 'string';
+  }
+  if (name === 'manage_subagents') {
+    const killAll = asStrictPlainRecord(event.tool_input, ACTION_ONLY_KEYS);
+    if (killAll && ownField(killAll, 'Action') === 'kill_all') return true;
+    const kill = asStrictPlainRecord(event.tool_input, MANAGE_SUBAGENTS_KILL_KEYS);
+    if (!kill || ownField(kill, 'Action') !== 'kill') return false;
+    const ids = ownField(kill, 'ConversationIds');
+    return Array.isArray(ids) && ids.length <= 64 && ids.every((id) => typeof id === 'string');
+  }
+  return false;
 }
 
 /**
@@ -924,6 +1047,7 @@ export function toolClassificationText(event: ToolPolicyEvent): string {
   const tool = normalizeHookToolName(event.tool_name);
   if (LOCAL_TASK_TOOLS.has(tool)) return tool;
   if (isReadOnlyResearchSubagent(event)) return tool;
+  if (isReadOnlyAntigravityCoordinationTool(event)) return tool;
   if (FILE_EDIT_TOOLS.has(tool)) return [tool, ...toolTargetPaths(event)].join(' ');
   const command = hookToolCommand(event);
   if (SHELL_TOOLS.has(tool)) {
@@ -953,7 +1077,7 @@ export function isShellTextTool(event: ToolPolicyEvent): boolean {
 /** Editing and task tools are judged by their target, not by shell-like text in their input. */
 export function isShellGovernedTool(event: ToolPolicyEvent): boolean {
   const tool = normalizeHookToolName(event.tool_name);
-  return !FILE_EDIT_TOOLS.has(tool) && !LOCAL_TASK_TOOLS.has(tool);
+  return !FILE_EDIT_TOOLS.has(tool) && !LOCAL_TASK_TOOLS.has(tool) && !isReadOnlyAntigravityCoordinationTool(event);
 }
 
 function pathOnlyInput(value: unknown): boolean {
@@ -991,6 +1115,7 @@ export function isReadOnlyToolEventAsNamed(event: ToolPolicyEvent, printsEnviron
   if (event[SHELL_DIALECT] === 'powershell') return false;
   if (LOCAL_TASK_TOOLS.has(tool)) return true;
   if (isReadOnlyResearchSubagent(event)) return true;
+  if (isReadOnlyAntigravityCoordinationTool(event)) return true;
   if (READ_ONLY_TOOLS.has(tool)) return !isSecretMaterialAccess(event, printsEnvironment);
   if (['edit', 'write', 'multiedit', 'search_replace', 'run_terminal_command', 'spawn_subagent', 'invoke_subagent'].includes(tool)) return false;
   if (MUTATION_TOOL_VERB.test(tool)) return false;
@@ -1124,9 +1249,9 @@ export function toolPolicyReading(event: ToolPolicyEvent): ToolPolicyReading {
   if (tool === 'powershell' && texts.length && !isMcpHookTool(event.tool_name)) {
     return { base: 'named', shell: texts.map(powerShellTwin), exact: false, bashLabel: false, dialect: 'powershell' };
   }
-  const base: ToolPolicyReading['base'] = isMcpHookTool(event.tool_name) ? 'named'
+  const base: ToolPolicyReading['base'] = event.input_truncated === true || isMcpHookTool(event.tool_name) ? 'named'
     : READ_EQUIVALENT_NATIVE_TOOLS.has(label) ? 'read'
-    : NON_ACTING_NATIVE_TOOLS.has(label) ? 'non_acting'
+    : NON_ACTING_NATIVE_TOOLS.has(label) || isNonActingAntigravityCoordinationTool(event) ? 'non_acting'
     : 'named';
   return { base, shell: texts.map(bashTwin), exact: false, bashLabel: false };
 }

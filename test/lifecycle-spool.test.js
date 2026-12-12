@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const {
   chmodSync,
   existsSync,
@@ -20,7 +20,9 @@ const test = require('node:test');
 const {
   drainLifecycleSpool,
   lifecycleSpoolStatus,
+  needsVersionUpgradeRecovery,
   nudgeLifecycleSpool,
+  quarantineDeadLetterSpools,
   quarantineLegacyNamespaces,
   recordLifecycleEvent,
   shouldNudgeLifecycleSpool,
@@ -2165,4 +2167,640 @@ test('3.9.100 event ids: an id names its payload, so one id never carries two pa
   assert.notEqual(a.event_id, other.event_id, 'another payload: another id');
   const fresh = payloadBoundEvent('pretool-x', { ...base });
   assert.match(fresh.occurred_at, /^\d{4}-\d{2}-\d{2}T/, 'the time is fixed when the id is made');
+});
+
+test('quarantineDeadLetterSpools moves only terminal dead-letter files, preserves active/queued/recoverable files, skips unsafe entries, and updates operator hints', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-quarantine-dead-'));
+  const home = join(directory, 'home');
+  const originalHome = process.env.HOME;
+  const originalPath = process.env.MARROW_EVENT_SPOOL_PATH;
+  const originalFetch = globalThis.fetch;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  process.env.HOME = home;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  try {
+    const activeKey = 'active-quarantine-dead-key';
+    const activeAgent = 'agent-active';
+    const spoolDir = join(home, '.marrow', 'spool');
+
+    // 1. Active namespace has 1 queued event (must NEVER be moved; drained normally).
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'active-queued-1', agent_id: activeAgent }),
+      apiKey: activeKey,
+      deferDelivery: true,
+    });
+
+    // 2. Retired agent (401 auth dead letters): 2 events, all terminal -> MUST quarantine.
+    globalThis.fetch = async () => new Response('{}', { status: 401 });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'retired-401-a', agent_id: 'codex-bob' }),
+      apiKey: 'retired-bob-key',
+    });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'retired-401-b', agent_id: 'codex-bob' }),
+      apiKey: 'retired-bob-key',
+    });
+
+    // Check operator hints on lifecycleSpoolStatus BEFORE quarantining: must mention --quarantine-dead!
+    const beforeStatus = lifecycleSpoolStatus({ apiKey: activeKey, agentId: activeAgent });
+    assert.equal(beforeStatus.other_namespaces.state, 'attention_required');
+    assert.equal(beforeStatus.other_namespaces.failed, 2);
+    assert.match(beforeStatus.other_namespaces.exact_fix, /drain-spool --quarantine-dead/);
+    assert.match(beforeStatus.other_namespaces.safe_quarantine_action, /drain-spool --quarantine-dead/);
+
+    // 3. Another namespace with 1 queued + 1 dead_letter (mixed) -> MUST skip (never drop queued).
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'mixed-401', agent_id: 'agent-mixed' }),
+      apiKey: 'mixed-key',
+    });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'mixed-queued', agent_id: 'agent-mixed' }),
+      apiKey: 'mixed-key',
+      deferDelivery: true,
+    });
+
+    // 4. Another namespace with active recoverable 400 dead letter (recovery_exhausted not set) -> MUST skip.
+    globalThis.fetch = async () => new Response('{}', { status: 400 });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'recoverable-400', agent_id: 'agent-rec' }),
+      apiKey: 'recoverable-key',
+    });
+
+    // 5. Legacy MCP file with recovery_exhausted:true and 409 server_owned -> MUST quarantine.
+    const exhaustedFile = 'mcp-11111111111111111111.json';
+    writeFileSync(join(spoolDir, exhaustedFile), JSON.stringify([
+      {
+        event_id: 'exhausted-1',
+        event_type: 'tool_completed',
+        harness: 'codex',
+        agent_id: 'retired-codex',
+        action: 'done',
+        source: 'client_self_reported',
+        occurred_at: '2026-10-08T10:00:00.000Z',
+        attempts: 3,
+        delivery_state: 'dead_letter',
+        last_status: 400,
+        recovery_attempts: 3,
+        recovery_exhausted: true,
+      },
+      {
+        event_id: 'server-owned-409',
+        event_type: 'tool_completed',
+        harness: 'codex',
+        agent_id: 'retired-codex',
+        action: 'done',
+        source: 'client_self_reported',
+        occurred_at: '2026-10-08T10:01:00.000Z',
+        attempts: 1,
+        delivery_state: 'dead_letter',
+        last_status: 409,
+        server_owned: true,
+      },
+    ]), { mode: 0o600 });
+
+    // 6. Legacy sdk-*.json with all failed/terminal_rejection/retry_exhausted -> MUST quarantine.
+    const deadSdkFile = 'sdk-aaaaaaaaaaaaaaaaaaaa.json';
+    writeFileSync(join(spoolDir, deadSdkFile), JSON.stringify([
+      {
+        event_id: 'sdk-dead-1',
+        event_type: 'tool_completed',
+        harness: 'custom',
+        agent_id: 'old-sdk-agent',
+        action: 'legacy',
+        occurred_at: '2026-10-01T00:00:00.000Z',
+        attempts: 5,
+        delivery_state: 'failed',
+        failure_code: 'terminal_rejection',
+        last_status: 401,
+      },
+      {
+        event_id: 'sdk-dead-2',
+        event_type: 'tool_completed',
+        harness: 'custom',
+        agent_id: 'old-sdk-agent',
+        action: 'legacy',
+        occurred_at: '2026-10-01T00:01:00.000Z',
+        attempts: 5,
+        delivery_state: 'failed',
+        failure_code: 'retry_exhausted',
+      },
+    ]), { mode: 0o600 });
+
+    // 7. Legacy sdk-*.json with a pending event -> MUST skip.
+    const pendingSdkFile = 'sdk-bbbbbbbbbbbbbbbbbbbb.json';
+    writeFileSync(join(spoolDir, pendingSdkFile), JSON.stringify([
+      {
+        event_id: 'sdk-pending-1',
+        event_type: 'tool_completed',
+        harness: 'custom',
+        agent_id: 'active-sdk-agent',
+        action: 'live',
+        occurred_at: '2026-10-08T10:00:00.000Z',
+        attempts: 0,
+        delivery_state: 'pending',
+      },
+    ]), { mode: 0o600 });
+
+    // 8. Empty spool file -> MUST skip.
+    const emptyFile = 'mcp-22222222222222222222.json';
+    writeFileSync(join(spoolDir, emptyFile), '[]', { mode: 0o600 });
+
+    // 9. Unsafe entries: symlink pointing outside, weak mode (0644), corrupt JSON -> MUST skip, never follow/move.
+    const outsideTarget = join(directory, 'outside-secret.json');
+    writeFileSync(outsideTarget, JSON.stringify([{ delivery_state: 'failed', failure_code: 'terminal_rejection' }]), { mode: 0o600 });
+    const symlinkName = 'mcp-33333333333333333333.json';
+    symlinkSync(outsideTarget, join(spoolDir, symlinkName));
+
+    const weakName = 'mcp-44444444444444444444.json';
+    writeFileSync(join(spoolDir, weakName), readFileSync(join(spoolDir, exhaustedFile), 'utf8'), { mode: 0o644 });
+    chmodSync(join(spoolDir, weakName), 0o644);
+
+    const corruptName = 'sdk-cccccccccccccccccccc.json';
+    writeFileSync(join(spoolDir, corruptName), '{broken-json', { mode: 0o600 });
+
+    // Drain active namespace with quarantineDead: true.
+    let delivered = 0;
+    globalThis.fetch = async () => {
+      delivered += 1;
+      return new Response('{}', { status: 200 });
+    };
+    const drained = await drainLifecycleSpool({
+      apiKey: activeKey,
+      baseUrl: 'https://api.example.com',
+      agentId: activeAgent,
+      quarantineDead: true,
+    });
+
+    assert.equal(delivered, 1, 'active namespace queued event was delivered');
+    assert.equal(drained.pending, 0);
+    assert.ok(drained.dead_letter_quarantine);
+    assert.equal(drained.dead_letter_quarantine.quarantined_files, 3);
+    assert.equal(drained.dead_letter_quarantine.quarantined_events, 6);
+    assert.equal(drained.dead_letter_quarantine.skipped_files, 7);
+    assert.match(String(drained.dead_letter_quarantine.quarantine_dir), /quarantine[/\\]pruned-/);
+
+    const prunedDir = drained.dead_letter_quarantine.quarantine_dir;
+    const quarantinedNames = readdirSync(prunedDir).sort();
+    assert.equal(quarantinedNames.length, 3);
+    assert.ok(quarantinedNames.includes(exhaustedFile));
+    assert.ok(quarantinedNames.includes(deadSdkFile));
+    for (const qName of quarantinedNames) {
+      assert.equal(statSync(join(prunedDir, qName)).mode & 0o777, 0o600);
+    }
+
+    // Skipped files remain intact in spoolDir.
+    assert.equal(existsSync(join(spoolDir, pendingSdkFile)), true);
+    assert.equal(existsSync(join(spoolDir, emptyFile)), true);
+    assert.equal(lstatSync(join(spoolDir, symlinkName)).isSymbolicLink(), true);
+    assert.equal(existsSync(outsideTarget), true);
+    assert.equal(existsSync(join(spoolDir, weakName)), true);
+    assert.equal(existsSync(join(spoolDir, corruptName)), true);
+
+    // Running again when 0 terminal dead-letter files remain creates no new pruned-* directory.
+    const secondRun = quarantineDeadLetterSpools({ apiKey: activeKey, agentId: activeAgent });
+    assert.equal(secondRun.quarantined_files, 0);
+    assert.equal(secondRun.quarantined_events, 0);
+    assert.equal(secondRun.quarantine_dir, null);
+    assert.equal(secondRun.skipped_files, 7);
+    assert.deepEqual(readdirSync(join(spoolDir, 'quarantine')), [readdirSync(join(spoolDir, 'quarantine'))[0]]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalPath === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = originalPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('quarantineDeadLetterSpools fails closed when quarantine directory is a symlink', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-quarantine-symlink-dir-'));
+  const home = join(directory, 'home');
+  const outside = join(directory, 'outside-dir');
+  const originalHome = process.env.HOME;
+  const originalPath = process.env.MARROW_EVENT_SPOOL_PATH;
+  mkdirSync(join(home, '.marrow', 'spool'), { recursive: true, mode: 0o700 });
+  mkdirSync(outside, { recursive: true, mode: 0o700 });
+  process.env.HOME = home;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  try {
+    const spoolDir = join(home, '.marrow', 'spool');
+    const deadFile = join(spoolDir, 'sdk-dddddddddddddddddddd.json');
+    writeFileSync(deadFile, JSON.stringify([{
+      event_id: 'sdk-dead',
+      delivery_state: 'failed',
+      failure_code: 'terminal_rejection',
+    }]), { mode: 0o600 });
+    symlinkSync(outside, join(spoolDir, 'quarantine'));
+
+    assert.throws(
+      () => quarantineDeadLetterSpools({ apiKey: 'test-key', agentId: 'agent-one' }),
+      /symlinked components/,
+    );
+    assert.equal(existsSync(deadFile), true, 'dead file must not be moved through a symlinked quarantine directory');
+    assert.deepEqual(readdirSync(outside), []);
+  } finally {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalPath === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = originalPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('CLI drain-spool --quarantine-dead returns structured JSON summary, preserves queued namespaces, and rejects spool-status --quarantine-dead', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-cli-quarantine-dead-'));
+  const home = join(directory, 'home');
+  const originalHome = process.env.HOME;
+  const originalPath = process.env.MARROW_EVENT_SPOOL_PATH;
+  const originalFetch = globalThis.fetch;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  process.env.HOME = home;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  const cliPath = join(__dirname, '..', 'dist', 'cli.js');
+  try {
+    const activeKey = 'cli-active-key-12345';
+    const activeAgent = 'agent-cli';
+
+    // Retired agent with 401 dead letter
+    globalThis.fetch = async () => new Response('{}', { status: 401 });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'cli-retired-401', agent_id: 'codex-bob' }),
+      apiKey: 'cli-retired-bob-key',
+    });
+
+    // Other namespace with queued event (must stay untouched!)
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'cli-other-queued', agent_id: 'agent-other' }),
+      apiKey: 'cli-other-live-key',
+      deferDelivery: true,
+    });
+
+    const env = {
+      ...process.env,
+      HOME: home,
+      MARROW_API_KEY: activeKey,
+      MARROW_AGENT_ID: activeAgent,
+    };
+    delete env.MARROW_EVENT_SPOOL_PATH;
+    delete env.MARROW_FLEET_AGENT_ID;
+
+    // 1. --help documents --quarantine-dead
+    const help = spawnSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8', env });
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /drain-spool \[--quarantine-dead\]/);
+
+    // 2. spool-status --quarantine-dead is rejected with exit 2 and moves nothing
+    const badStatus = spawnSync(process.execPath, [cliPath, 'spool-status', '--quarantine-dead'], { encoding: 'utf8', env });
+    assert.equal(badStatus.status, 2);
+    assert.match(badStatus.stderr, /--quarantine-dead is only supported with drain-spool/);
+    assert.equal(existsSync(join(home, '.marrow', 'spool', 'quarantine')), false);
+
+    // 3. drain-spool --quarantine-dead quarantines only the retired 401 file and preserves the queued other namespace
+    const run = spawnSync(process.execPath, [cliPath, 'drain-spool', '--quarantine-dead'], { encoding: 'utf8', env });
+    assert.equal(run.status, 0, run.stderr);
+    const parsed = JSON.parse(run.stdout);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.quarantined_files, 1);
+    assert.equal(parsed.quarantined_events, 1);
+    assert.equal(parsed.skipped_files, 1);
+    assert.match(String(parsed.quarantine_dir), /quarantine[/\\]pruned-/);
+    assert.equal(parsed.lifecycle_spool.other_namespaces.pending, 1, 'other namespace queued event must remain untouched');
+    assert.equal(parsed.lifecycle_spool.other_namespaces.failed, 0, 'retired 401 dead-letter file was moved to quarantine');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalPath === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = originalPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('same-harness 2xx proof bypasses cooldown, drains up to 25 schema_rejected/exhausted rows, isolates harnesses, and aborts without looping on 400', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-harness-proven-'));
+  const path = join(directory, 'spool.json');
+  const originalFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-12T00:00:00.000Z') });
+  try {
+    await withSpoolPath(path, async () => {
+      const apiKey = 'harness-proven-key-1';
+      const agentId = 'agent-agy';
+      const scope = { apiKey, baseUrl: 'https://api.example.com', agentId };
+      const recentRecovery = new Date(Date.now() - 60_000).toISOString();
+
+      await recordLifecycleEvent({
+        ...lifecycleInput({ event_id: 'agy-seed', agent_id: agentId, harness: 'antigravity' }),
+        apiKey,
+        deferDelivery: true,
+      });
+      const [base] = JSON.parse(readFileSync(path, 'utf8'));
+
+      // 1 live queued antigravity event + 27 antigravity dead letters (some cooling down, some recovery_exhausted)
+      // + 2 codex cooling-down dead letters (different harness must NOT be proven by antigravity 2xx).
+      const rows = [
+        { ...base, event_id: 'agy-live-ok', harness: 'antigravity', delivery_state: 'queued' },
+      ];
+      for (let i = 1; i <= 27; i += 1) {
+        rows.push({
+          ...base,
+          event_id: `agy-dead-${i}`,
+          harness: 'antigravity',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: i <= 10 ? 3 : 1,
+          ...(i <= 10 ? { recovery_exhausted: true } : {}),
+          last_recovery_at: recentRecovery,
+        });
+      }
+      for (let i = 1; i <= 2; i += 1) {
+        rows.push({
+          ...base,
+          event_id: `codex-dead-${i}`,
+          harness: 'codex',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: 1,
+          last_recovery_at: recentRecovery,
+        });
+      }
+      writeFileSync(path, JSON.stringify(rows), { mode: 0o600 });
+
+      const deliveredIds = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(init.body);
+        deliveredIds.push(body.event_id);
+        return new Response('{}', { status: 200 });
+      };
+
+      await nudgeLifecycleSpool(scope);
+      assert.equal(deliveredIds[0], 'agy-live-ok');
+      // 1 queued + 25 proven-harness dead letters = 26 deliveries in one nudge
+      assert.equal(deliveredIds.length, 26);
+      const afterFirst = JSON.parse(readFileSync(path, 'utf8'));
+      assert.deepEqual(
+        afterFirst.map((row) => row.event_id),
+        ['agy-dead-26', 'agy-dead-27', 'codex-dead-1', 'codex-dead-2'],
+        '25 proven antigravity dead letters drained; 2 remaining + 2 codex untouched',
+      );
+
+      // Next nudge drains the remaining 2 antigravity dead letters; codex stays cooling down.
+      await nudgeLifecycleSpool(scope);
+      assert.equal(deliveredIds.length, 28);
+      const afterSecond = JSON.parse(readFileSync(path, 'utf8'));
+      assert.deepEqual(afterSecond.map((row) => row.event_id), ['codex-dead-1', 'codex-dead-2']);
+
+      // Abort immediately + revoke proof + never loop on a genuinely malformed recovery_exhausted event.
+      const abortRows = [
+        { ...base, event_id: 'agy-live-2', harness: 'antigravity', delivery_state: 'queued' },
+        {
+          ...base,
+          event_id: 'agy-malformed-exhausted',
+          harness: 'antigravity',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: 3,
+          recovery_exhausted: true,
+          last_recovery_at: recentRecovery,
+        },
+        {
+          ...base,
+          event_id: 'agy-dead-behind-malformed',
+          harness: 'antigravity',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: 1,
+          last_recovery_at: recentRecovery,
+        },
+      ];
+      writeFileSync(path, JSON.stringify(abortRows), { mode: 0o600 });
+
+      const abortCalls = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(init.body);
+        abortCalls.push(body.event_id);
+        return new Response('{}', { status: body.event_id.startsWith('agy-live-') ? 200 : 400 });
+      };
+
+      await nudgeLifecycleSpool(scope);
+      assert.deepEqual(
+        abortCalls,
+        ['agy-live-2', 'agy-malformed-exhausted'],
+        'aborts immediately on first 400 without trying subsequent rows',
+      );
+      const persistedAfterAbort = JSON.parse(readFileSync(path, 'utf8'));
+      const malformedRow = persistedAfterAbort.find((row) => row.event_id === 'agy-malformed-exhausted');
+      assert.equal(malformedRow.delivery_state, 'dead_letter');
+      assert.equal(malformedRow.recovery_exhausted, true);
+
+      // Even if another live 2xx arrives for the same harness, the malformed exhausted row is NOT retried again.
+      persistedAfterAbort.unshift({ ...base, event_id: 'agy-live-3', harness: 'antigravity', delivery_state: 'queued' });
+      writeFileSync(path, JSON.stringify(persistedAfterAbort), { mode: 0o600 });
+      abortCalls.length = 0;
+      await nudgeLifecycleSpool(scope);
+      assert.deepEqual(
+        abortCalls,
+        ['agy-live-3', 'agy-dead-behind-malformed'],
+        'previously failed recovery_exhausted row is skipped (zero infinite loop)',
+      );
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    t.mock.timers.reset();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('MCP version upgrade triggers one bounded recovery pass on exhausted schema_rejected rows, writes 0600 marker, and fails closed on symlinked marker', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-version-upgrade-'));
+  const home = join(directory, 'home');
+  const originalHome = process.env.HOME;
+  const originalPath = process.env.MARROW_EVENT_SPOOL_PATH;
+  const originalFetch = globalThis.fetch;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  process.env.HOME = home;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  try {
+    const apiKey = 'version-upgrade-key-1';
+    const agentId = 'agent-upgrade';
+    const scope = { apiKey, baseUrl: 'https://api.example.com', agentId };
+    const spoolDir = join(home, '.marrow', 'spool');
+    const markerPath = join(spoolDir, '.mcp-spool-version');
+
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'upg-seed', agent_id: agentId, harness: 'antigravity' }),
+      apiKey,
+      deferDelivery: true,
+    });
+    const spoolFile = readdirSync(spoolDir).find((name) => /^mcp-[a-f0-9]{20}\.json$/.test(name));
+    assert.ok(spoolFile);
+    const fullSpoolPath = join(spoolDir, spoolFile);
+    const [base] = JSON.parse(readFileSync(fullSpoolPath, 'utf8'));
+
+    // Seed 3 exhausted schema_rejected rows + 1 auth 401 row + 1 server_owned 409 row.
+    const seedRows = [
+      { ...base, event_id: 'upg-ex-1', delivery_state: 'dead_letter', last_status: 400, retry_reason: 'schema_rejected', recovery_attempts: 3, recovery_exhausted: true },
+      { ...base, event_id: 'upg-ex-2', delivery_state: 'dead_letter', last_status: 422, retry_reason: 'schema_rejected', recovery_attempts: 3, recovery_exhausted: true },
+      { ...base, event_id: 'upg-ex-3', delivery_state: 'dead_letter', last_status: 400, retry_reason: 'schema_rejected', recovery_attempts: 3, recovery_exhausted: true },
+      { ...base, event_id: 'upg-auth-401', delivery_state: 'dead_letter', last_status: 401, retry_reason: 'authentication_rejected' },
+      { ...base, event_id: 'upg-owned-409', delivery_state: 'dead_letter', last_status: 409, retry_reason: 'permanent_http', server_owned: true },
+    ];
+    writeFileSync(fullSpoolPath, JSON.stringify(seedRows), { mode: 0o600 });
+    writeFileSync(markerPath, '3.9.124\n', { mode: 0o600 });
+
+    const calls = [];
+    globalThis.fetch = async (_url, init) => {
+      calls.push(JSON.parse(init.body).event_id);
+      return new Response('{}', { status: 200 });
+    };
+
+    // Same version 3.9.124 does NOT trigger upgrade recovery.
+    assert.equal(needsVersionUpgradeRecovery({ apiKey, agentId, mcpVersion: '3.9.124' }), false);
+    await nudgeLifecycleSpool({ ...scope, mcpVersion: '3.9.124' });
+    assert.deepEqual(calls, [], 'same version does not re-attempt exhausted dead letters');
+
+    // Upgrade 3.9.124 -> 3.9.125 triggers one automatic recovery pass.
+    assert.equal(needsVersionUpgradeRecovery({ apiKey, agentId, mcpVersion: '3.9.125' }), true);
+    await nudgeLifecycleSpool({ ...scope, mcpVersion: '3.9.125' });
+    assert.deepEqual(calls, ['upg-ex-1', 'upg-ex-2', 'upg-ex-3'], 'all 3 exhausted recoverable rows drained; 401 and 409 not replayed');
+    assert.equal(readFileSync(markerPath, 'utf8').trim(), '3.9.125');
+    assert.equal(statSync(markerPath).mode & 0o777, 0o600);
+    const remaining = JSON.parse(readFileSync(fullSpoolPath, 'utf8'));
+    assert.deepEqual(remaining.map((row) => row.event_id), ['upg-auth-401'], '409 pruned and 401 auth dead letter untouched');
+
+    // Upgrade 3.9.125 -> 3.9.126 when backend still returns 400: aborts on first failure and does not re-trigger on same version.
+    writeFileSync(fullSpoolPath, JSON.stringify([
+      { ...base, event_id: 'upg-fail-1', delivery_state: 'dead_letter', last_status: 400, retry_reason: 'schema_rejected', recovery_attempts: 3, recovery_exhausted: true },
+      { ...base, event_id: 'upg-fail-2', delivery_state: 'dead_letter', last_status: 400, retry_reason: 'schema_rejected', recovery_attempts: 3, recovery_exhausted: true },
+    ]), { mode: 0o600 });
+    calls.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      calls.push(JSON.parse(init.body).event_id);
+      return new Response('{}', { status: 400 });
+    };
+    await nudgeLifecycleSpool({ ...scope, mcpVersion: '3.9.126' });
+    assert.deepEqual(calls, ['upg-fail-1'], 'aborts immediately on first non-2xx/409 failure');
+    assert.equal(readFileSync(markerPath, 'utf8').trim(), '3.9.126');
+
+    // Second nudge on 3.9.126 must NOT re-trigger version upgrade pass.
+    calls.length = 0;
+    assert.equal(needsVersionUpgradeRecovery({ apiKey, agentId, mcpVersion: '3.9.126' }), false);
+    // Mark remaining row exhausted again to confirm no re-trigger
+    writeFileSync(fullSpoolPath, JSON.stringify([
+      { ...base, event_id: 'upg-fail-1', delivery_state: 'dead_letter', last_status: 400, retry_reason: 'schema_rejected', recovery_attempts: 3, recovery_exhausted: true },
+    ]), { mode: 0o600 });
+    await nudgeLifecycleSpool({ ...scope, mcpVersion: '3.9.126' });
+    assert.deepEqual(calls, [], 'does not re-trigger on same version');
+
+    // Symlinked version marker fails closed and skips cleanly without touching target.
+    const outsideTarget = join(directory, 'outside-marker.txt');
+    writeFileSync(outsideTarget, 'keep-me\n', { mode: 0o600 });
+    rmSync(markerPath, { force: true });
+    symlinkSync(outsideTarget, markerPath);
+    calls.length = 0;
+    assert.equal(needsVersionUpgradeRecovery({ apiKey, agentId, mcpVersion: '3.9.127' }), false);
+    await nudgeLifecycleSpool({ ...scope, mcpVersion: '3.9.127' });
+    assert.deepEqual(calls, [], 'symlinked version marker skips upgrade recovery');
+    assert.equal(lstatSync(markerPath).isSymbolicLink(), true);
+    assert.equal(readFileSync(outsideTarget, 'utf8'), 'keep-me\n');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalPath === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = originalPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('persisted ceiling stops permanently malformed recovery_exhausted row across fresh processes without starving valid rows behind it', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-cross-proc-ceiling-'));
+  const path = join(directory, 'spool.json');
+  const originalFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-12T00:00:00.000Z') });
+  try {
+    await withSpoolPath(path, async () => {
+      const apiKey = 'cross-proc-ceiling-key';
+      const agentId = 'agent-agy';
+      const scope = { apiKey, baseUrl: 'https://api.example.com', agentId };
+      const recentRecovery = new Date(Date.now() - 60_000).toISOString();
+
+      await recordLifecycleEvent({
+        ...lifecycleInput({ event_id: 'cp-seed', agent_id: agentId, harness: 'antigravity' }),
+        apiKey,
+        deferDelivery: true,
+      });
+      const [base] = JSON.parse(readFileSync(path, 'utf8'));
+
+      // Index 0: permanently malformed recovery_exhausted row (attempts=3)
+      // Index 1: valid cooling-down recoverable row behind it
+      writeFileSync(path, JSON.stringify([
+        { ...base, event_id: 'cp-live-1', harness: 'antigravity', delivery_state: 'queued' },
+        {
+          ...base,
+          event_id: 'cp-malformed-idx0',
+          harness: 'antigravity',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: 3,
+          recovery_exhausted: true,
+          last_recovery_at: recentRecovery,
+        },
+        {
+          ...base,
+          event_id: 'cp-valid-idx1',
+          harness: 'antigravity',
+          delivery_state: 'dead_letter',
+          last_status: 400,
+          retry_reason: 'schema_rejected',
+          recovery_attempts: 1,
+          last_recovery_at: recentRecovery,
+        },
+      ]), { mode: 0o600 });
+
+      const calls1 = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(init.body);
+        calls1.push(body.event_id);
+        return new Response('{}', { status: body.event_id === 'cp-malformed-idx0' ? 400 : 200 });
+      };
+
+      // Process 1: live 2xx proves harness -> malformed idx0 gets its 1 bonus retry, fails 400, persists recovery_attempts=4 & recovery_exhausted=true.
+      await nudgeLifecycleSpool(scope);
+      assert.deepEqual(calls1, ['cp-live-1', 'cp-malformed-idx0']);
+      const afterProc1 = JSON.parse(readFileSync(path, 'utf8'));
+      const badRow = afterProc1.find((r) => r.event_id === 'cp-malformed-idx0');
+      assert.equal(badRow.recovery_attempts, 4);
+      assert.equal(badRow.recovery_exhausted, true);
+
+      // Simulate a brand-new detached background-nudge process (fresh module load -> empty in-memory sets!).
+      afterProc1.unshift({ ...base, event_id: 'cp-live-2', harness: 'antigravity', delivery_state: 'queued' });
+      writeFileSync(path, JSON.stringify(afterProc1), { mode: 0o600 });
+      const resolvedModule = require.resolve('../dist/lifecycle-spool.js');
+      delete require.cache[resolvedModule];
+      const freshSpool = require('../dist/lifecycle-spool.js');
+
+      const calls2 = [];
+      globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(init.body);
+        calls2.push(body.event_id);
+        return new Response('{}', { status: body.event_id === 'cp-malformed-idx0' ? 400 : 200 });
+      };
+
+      // Process 2: live 2xx proves harness -> skips malformed idx0 (persisted attempts=4 >= ceiling) and drains valid idx1!
+      await freshSpool.nudgeLifecycleSpool(scope);
+      assert.deepEqual(calls2, ['cp-live-2', 'cp-valid-idx1'], 'malformed idx0 is skipped across fresh process and never starves valid idx1');
+      const afterProc2 = JSON.parse(readFileSync(path, 'utf8'));
+      assert.deepEqual(afterProc2.map((r) => r.event_id), ['cp-malformed-idx0']);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    t.mock.timers.reset();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

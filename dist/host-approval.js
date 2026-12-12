@@ -111,31 +111,44 @@ function preToolBudgetMs(host) {
     // takes about 0.5-1.3 s and more under load, so the answer comes within 2 s.
     if (host === 'codex')
         return 2_000;
-    // Cursor: a keyed commit needs 3 serial calls (median 3.2 s) and the hook is killed at 15 s; 9 s leaves 6 s.
-    if (host === 'cursor')
+    // Cursor and Antigravity: a keyed commit needs 3 serial calls (median 3.2 s) and the host kills at 15 s
+    // (Antigravity fails open on timeout); 9 s leaves 6 s of headroom while keeping the full 8 s control timeout.
+    if (host === 'cursor' || host === 'antigravity')
         return 9_000;
-    if (host === 'grok' || host === 'gemini' || host === 'antigravity')
+    if (host === 'grok' || host === 'gemini')
         return 4_000;
     return 14_000;
 }
 /**
  * The hook process's deadline for its pre-tool answer and any follow-up work.
- * Codex's kill clock starts when it spawns the hook command, so the time npx
- * (or a shell) took to start this process comes out of the budget: the answer
- * comes about 2.6 s after spawn, with at least 1 s for this process itself.
+ * Codex and Antigravity fail open when their host kill clock fires from spawn,
+ * so the time npx (or a shell) took to start this process comes out of the
+ * budget, with at least 1 s left for this process itself.
  */
 function preToolDeadline(host, headStartMs = host_session_1.hookLauncherHeadStartMs) {
     const start = Date.now() - Math.round(process.uptime() * 1000);
-    if (host !== 'codex')
-        return start + preToolBudgetMs(host);
-    let headStart = 0;
-    try {
-        headStart = headStartMs();
+    if (host === 'codex') {
+        let headStart = 0;
+        try {
+            headStart = headStartMs();
+        }
+        catch {
+            headStart = 0;
+        }
+        return start + Math.max(1_000, Math.min(preToolBudgetMs(host), 2_600 - headStart));
     }
-    catch {
-        headStart = 0;
+    if (host === 'antigravity') {
+        let headStart = 0;
+        try {
+            headStart = headStartMs();
+        }
+        catch {
+            headStart = 0;
+        }
+        const clampedHeadStart = Number.isFinite(headStart) && headStart > 0 ? headStart : 0;
+        return start + Math.max(1_000, preToolBudgetMs(host) - clampedHeadStart);
     }
-    return start + Math.max(1_000, Math.min(preToolBudgetMs(host), 2_600 - headStart));
+    return start + preToolBudgetMs(host);
 }
 /** Time left before the hook must have written its answer (Infinity without a deadline). */
 function remainingMs(ctx) {

@@ -4,6 +4,7 @@ exports.SESSION_HOOK_COMMAND = void 0;
 exports.installSessionEndHook = installSessionEndHook;
 exports.sessionEndAutoCommitOpen = sessionEndAutoCommitOpen;
 exports.runSessionHookCommand = runSessionHookCommand;
+const antigravity_native_usage_1 = require("./antigravity-native-usage");
 const codex_native_usage_1 = require("./codex-native-usage");
 const lifecycle_spool_1 = require("./lifecycle-spool");
 const index_1 = require("./index");
@@ -93,6 +94,7 @@ function sessionEndAutoCommitOpen(value) {
     return Boolean(value);
 }
 async function runSessionHookCommand(input) {
+    const startedAt = Date.now();
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
     try {
         if (process.env.MARROW_AUTO_HOOK === 'false') {
@@ -210,6 +212,14 @@ async function runSessionHookCommand(input) {
             }
             else if (identity.harness === 'codex') {
                 await (0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId);
+            }
+            else if (identity.harness === 'antigravity') {
+                const remainingUsageBudgetMs = 2_500 - (Date.now() - startedAt);
+                if (remainingUsageBudgetMs >= 150) {
+                    await (0, antigravity_native_usage_1.captureAntigravityNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
+                        submitTimeoutMs: Math.max(150, Math.min(1_000, remainingUsageBudgetMs)),
+                    });
+                }
             }
         }
     }

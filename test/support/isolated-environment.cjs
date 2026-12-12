@@ -20,7 +20,7 @@ process.env.USERPROFILE = home;
 const keep = new Set(['MARROW_TEST_CLAUDE_CODE_BUNDLE']);
 for (const key of Object.keys(process.env)) {
   if (keep.has(key)) continue;
-  if (/^(?:MARROW_|CLAUDE_CODE_)/.test(key) || key === 'CLAUDECODE' || key === 'CODEX_HOME') delete process.env[key];
+  if (/^(?:MARROW_|CLAUDE_CODE_|ANTIGRAVITY_|AGY_)/.test(key) || key === 'CLAUDECODE' || key === 'CODEX_HOME') delete process.env[key];
   // `npm test` exports npm_config_* to its children; the own-tool identity check treats those as
   // a possible npx redirect, so a hook under test starts from a shell-like environment.
   if (/^npm_config_/i.test(key)) delete process.env[key];
@@ -41,7 +41,7 @@ require(FAKE);
 // brings its own clock preload (no-hook-clock itself, cut-hook-clock). The cut has its own scripted-clock tests.
 const CLOCK = join(__dirname, 'no-hook-clock.cjs');
 const CLI_PATH = /dist[/\\]cli\.js(?=$|[\s'"])/;
-const HOOK_NAME = /(?:^|[\s'"])(?:--)?(?:(?:claude|cline|codex|cursor|gemini|grok|windsurf)-)?(?:pre-action-|context-|session-|permission-request-)?hook(?=$|[\s'"])/;
+const HOOK_NAME = /(?:^|[\s'"])(?:--)?(?:(?:claude|cline|codex|cursor|gemini|antigravity|grok|windsurf)-)?(?:pre-action-|context-|session-|permission-request-)?hook(?=$|[\s'"])/;
 // The hook CLI followed by a hook subcommand, in an argument list (spawn forms) or in one command line (exec forms).
 function spawnsHook(args) {
   const text = args.flatMap((arg) => (Array.isArray(arg) ? arg : [arg])).filter((arg) => typeof arg === 'string').join(' ');

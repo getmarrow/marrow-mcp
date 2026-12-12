@@ -72,6 +72,9 @@ function parseArgs() {
         if (args[i] === 'drain-spool' || args[i] === '--drain-spool') {
             result.drainSpool = true;
         }
+        if (args[i] === '--quarantine-dead') {
+            result.quarantineDead = true;
+        }
         if (args[i] === 'background-nudge') {
             result.backgroundNudge = true;
         }
@@ -97,8 +100,9 @@ function reportLifecycleSpool(input) {
         // F6: an unsafe spool path never stops the reply (closed word only); the spool itself still refuses to write.
         return { state: 'unavailable', pending: 0, failed: 0, reason: 'spool_path_unsafe', exact_fix: null, other_namespaces: undefined };
     }
-    if (input.baseUrl && (0, lifecycle_spool_1.shouldNudgeLifecycleSpool)(spool)) {
-        void (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey: input.apiKey, baseUrl: input.baseUrl, agentId: input.agentId });
+    if (input.baseUrl && ((0, lifecycle_spool_1.shouldNudgeLifecycleSpool)(spool)
+        || (spool.recovery_exhausted > 0 && (0, lifecycle_spool_1.needsVersionUpgradeRecovery)({ apiKey: input.apiKey, agentId: input.agentId, mcpVersion: hook_contract_2.MCP_ADAPTER_VERSION })))) {
+        void (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey: input.apiKey, baseUrl: input.baseUrl, agentId: input.agentId, mcpVersion: hook_contract_2.MCP_ADAPTER_VERSION });
     }
     return spool;
 }
@@ -172,7 +176,7 @@ async function runBackgroundNudge() {
         const baseUrl = (0, index_1.validateBaseUrl)(identity.environment.baseUrl || 'https://api.getmarrow.ai');
         // Deliver, then re-check once for events spooled while this process held the lock.
         for (let round = 0; round < 3; round += 1) {
-            await (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey, baseUrl, agentId });
+            await (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey, baseUrl, agentId, mcpVersion: hook_contract_2.MCP_ADAPTER_VERSION });
             if (!(0, lifecycle_spool_1.hasDueLifecycleEvents)({ apiKey, agentId }))
                 break;
         }
@@ -180,7 +184,7 @@ async function runBackgroundNudge() {
         const next = (0, lifecycle_spool_1.hasDueLifecycleEvents)({ apiKey, agentId }) ? (0, lifecycle_spool_1.claimBackgroundNudgeLock)({ apiKey, agentId }) : null;
         if (next) {
             nonce = next;
-            await (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey, baseUrl, agentId });
+            await (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey, baseUrl, agentId, mcpVersion: hook_contract_2.MCP_ADAPTER_VERSION });
         }
     }
     catch { /* best effort */ }
@@ -250,6 +254,11 @@ async function runSpoolCommand(drain) {
         process.exitCode = 1;
         return;
     }
+    if (!drain && cliArgs.quarantineDead) {
+        process.stderr.write('Error: --quarantine-dead is only supported with drain-spool.\n');
+        process.exitCode = 2;
+        return;
+    }
     const resolved = (0, env_1.resolveMarrowEnv)({ trustedOnly: true });
     (0, env_1.emitBaseUrlNotice)(resolved);
     const apiKey = resolved.apiKey || '';
@@ -259,14 +268,27 @@ async function runSpoolCommand(drain) {
         return;
     }
     const baseUrl = (0, index_1.validateBaseUrl)(resolved.baseUrl || 'https://api.getmarrow.ai');
-    try {
-        (0, lifecycle_spool_1.quarantineLegacyNamespaces)({ apiKey, agentId: resolved.agentId || undefined });
+    let quarantineSummary;
+    if (drain && cliArgs.quarantineDead) {
+        try {
+            quarantineSummary = (0, lifecycle_spool_1.quarantineDeadLetterSpools)({ apiKey, agentId: resolved.agentId || undefined });
+        }
+        catch (error) {
+            process.stderr.write(`Error: ${(0, redact_1.redactSensitiveText)(error instanceof Error ? error.message : String(error))}\n`);
+            process.exitCode = 1;
+            return;
+        }
     }
-    catch { /* owner-only quarantine is best effort */ }
+    else {
+        try {
+            (0, lifecycle_spool_1.quarantineLegacyNamespaces)({ apiKey, agentId: resolved.agentId || undefined });
+        }
+        catch { /* owner-only quarantine is best effort */ }
+    }
     const status = drain
         ? await (0, lifecycle_spool_1.drainLifecycleSpool)({ apiKey, baseUrl, agentId: resolved.agentId || undefined })
         : (0, lifecycle_spool_1.lifecycleSpoolStatus)({ apiKey, agentId: resolved.agentId || undefined });
-    const outcome = (0, spool_command_1.lifecycleSpoolCommandOutcome)(status, drain);
+    const outcome = (0, spool_command_1.lifecycleSpoolCommandOutcome)(status, drain, quarantineSummary);
     process.stdout.write(`${JSON.stringify(outcome.output, null, 2)}\n`);
     if (outcome.exitCode !== 0)
         process.exitCode = outcome.exitCode;
@@ -311,7 +333,8 @@ Commands:
   setup                     hooks-only setup; needs the key first and writes nothing without it
   ping                      check live read latency, last success and local backlog
   spool-status              show the local lifecycle spool
-  drain-spool               deliver the local lifecycle spool
+  drain-spool [--quarantine-dead]
+                            deliver the local lifecycle spool (--quarantine-dead quarantines terminal dead-letter files)
   loop-guard-self-test      offline check of the local session loop guard
   audit-bundle [options]    fetch a paginated signed compliance audit bundle
   keys <create|list|get|rotate|revoke|audit>   manage API keys
@@ -783,6 +806,10 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
             if (!API_KEY) {
                 process.stderr.write(serverKeyRequiredText(resolvedEnv.exactFix));
                 process.exit(1);
+            }
+            // One-time bounded auto-drain on MCP version upgrade when recoverable dead letters exist.
+            if ((0, lifecycle_spool_1.needsVersionUpgradeRecovery)({ apiKey: API_KEY, agentId: FLEET_AGENT_ID, mcpVersion: hook_contract_2.MCP_ADAPTER_VERSION })) {
+                void (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID, mcpVersion: hook_contract_2.MCP_ADAPTER_VERSION });
             }
             // Where the id came from, taken from the resolution made at start (the same one that picked the key and the id).
             const AGENT_ID_SOURCE = (() => {
@@ -2465,7 +2492,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                             });
                             // The existing bounded owner handles rejection and preserves queued
                             // receipts across exit/restart. Network work never holds this response.
-                            void (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID });
+                            void (0, lifecycle_spool_1.nudgeLifecycleSpool)({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID, mcpVersion: hook_contract_2.MCP_ADAPTER_VERSION });
                             return;
                         }
                         if (toolName === 'marrow_ask') {

@@ -21,11 +21,21 @@ const {
   antigravityPreActionHookOutput,
   preActionHookOutput,
   classifyTool,
+  closeDeniedDecision,
+  PRE_ACTION_CONTROL_TIMEOUT_MS,
 } = require('../dist/hook-pre-action');
 const {
   preToolBudgetMs,
+  preToolDeadline,
   settleBudgetMs,
 } = require('../dist/host-approval');
+const { shouldSkipAutoLog } = require('../dist/hook');
+const {
+  asStrictPlainRecord,
+  isReadOnlyResearchSubagent,
+  isReadOnlyAntigravityCoordinationTool,
+  isNonActingAntigravityCoordinationTool,
+} = require('../dist/hook-tool-policy');
 
 const CLI_PATH = path.join(__dirname, '..', 'dist', 'cli.js');
 
@@ -263,8 +273,10 @@ test('Antigravity PreToolUse output formatters emit strict protojson shapes only
   assert.match(denied.reason, /policy block/);
   assert.deepEqual(Object.keys(denied).sort(), ['decision', 'reason']);
 
-  assert.equal(preToolBudgetMs('antigravity'), 4_000);
+  assert.equal(preToolBudgetMs('antigravity'), 9_000);
   assert.equal(settleBudgetMs('antigravity'), 4_000);
+  assert.equal(preToolBudgetMs('antigravity'), preToolBudgetMs('cursor'));
+  assert.equal(settleBudgetMs('antigravity'), settleBudgetMs('cursor'));
 });
 
 test('CLI antigravity hooks emit strict protojson across PreToolUse, PostToolUse, and Stop', () => {
@@ -389,11 +401,13 @@ test('Antigravity interactive ownerApprovalPrompt emits force_ask on holds and f
     const prevArgv2 = process.argv[2];
     const prevFetch = globalThis.fetch;
     const prevWrite = process.stdout.write;
+    const prevUptime = process.uptime;
     const savedEnv = {};
     const keys = ['HOME', 'MARROW_API_KEY', 'MARROW_BASE_URL', 'MARROW_EVENT_SPOOL_PATH', 'MARROW_HOOK_BACKGROUND_NUDGE', 'CI', 'MARROW_NON_INTERACTIVE', 'AGY_HEADLESS', 'ANTIGRAVITY_HEADLESS'];
     for (const k of keys) savedEnv[k] = process.env[k];
     let stdout = '';
     try {
+      process.uptime = () => 0.05;
       process.argv[2] = 'antigravity-pre-action-hook';
       process.env.HOME = home;
       process.env.MARROW_API_KEY = 'fixture-antigravity-hold-key';
@@ -453,6 +467,7 @@ test('Antigravity interactive ownerApprovalPrompt emits force_ask on holds and f
       });
       return JSON.parse(stdout);
     } finally {
+      process.uptime = prevUptime;
       process.argv[2] = prevArgv2;
       globalThis.fetch = prevFetch;
       process.stdout.write = prevWrite;
@@ -627,5 +642,495 @@ test('Antigravity read-only native tools and read-only research invoke_subagent 
     assert.equal(c.readOnly, false, JSON.stringify(tool_input));
     assert.equal(c.protected, true, JSON.stringify(tool_input));
     assert.equal(c.risk, 'high', JSON.stringify(tool_input));
+  }
+});
+
+test('Antigravity PreToolUse budget is 9s/4s (fail-open safe inside 15s/5s host kill) with full 8s control timeout and intact .marrow security boundaries', async () => {
+  // 9_000ms pre-tool budget matches Cursor for a 15s host timeout (6s headroom) while still allowing full PRE_ACTION_CONTROL_TIMEOUT_MS (8_000ms).
+  assert.equal(preToolBudgetMs('antigravity'), 9_000);
+  assert.equal(settleBudgetMs('antigravity'), 4_000);
+  const start = Date.now() - Math.round(process.uptime() * 1000);
+  const agyZero = preToolDeadline('antigravity', () => 0) - start;
+  const agyHeadStart = preToolDeadline('antigravity', () => 1_500) - start;
+  const agyFloor = preToolDeadline('antigravity', () => 12_000) - start;
+  const agyThrow = preToolDeadline('antigravity', () => { throw new Error('no /proc'); }) - start;
+  assert.ok(Math.abs(agyZero - 9_000) <= 50, `expected ~9000ms deadline, got ${agyZero}`);
+  assert.ok(Math.abs(agyHeadStart - 7_500) <= 50, `expected ~7500ms deadline after 1500ms launcher head-start, got ${agyHeadStart}`);
+  assert.ok(Math.abs(agyFloor - 1_000) <= 50, `expected ~1000ms floor after huge head-start, got ${agyFloor}`);
+  assert.ok(Math.abs(agyThrow - 9_000) <= 50, `expected ~9000ms fallback when head-start fails, got ${agyThrow}`);
+  const controlTimeoutMs = Math.max(1_000, Math.min(PRE_ACTION_CONTROL_TIMEOUT_MS, preToolBudgetMs('antigravity') - 400));
+  assert.equal(controlTimeoutMs, PRE_ACTION_CONTROL_TIMEOUT_MS, 'controlTimeoutMs still achieves full 8_000ms');
+
+  // closeDeniedDecision honors a tighter timeout cap so a denied hook never stalls past the host timeout.
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+    });
+    const t0 = Date.now();
+    const closed = await closeDeniedDecision(
+      'test-key',
+      'https://api.example.test',
+      { decisionId: 'dec_cap_test', gateReceiptId: null },
+      'Marrow blocked this action.',
+      'session-cap',
+      'agent-cap',
+      250,
+    );
+    const elapsed = Date.now() - t0;
+    assert.equal(closed, false);
+    assert.ok(elapsed < 1_500, `closeDeniedDecision should abort near 250ms cap, took ${elapsed}ms`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const home = process.env.HOME || os.homedir();
+  const runtimeFile = path.join(home, '.marrow', 'runtime', 'mcp', '3.9.124', 'node_modules', '@getmarrow', 'mcp', 'dist', 'host-approval.js');
+
+  // Native read-only tools and read-only shell readers on installed runtime package files stay read-only/low-risk.
+  for (const ev of [
+    { tool_name: 'read_file', tool_input: { Path: runtimeFile } },
+    { tool_name: 'Read', tool_input: { file_path: runtimeFile } },
+    { tool_name: 'grep_search', tool_input: { SearchPath: path.dirname(runtimeFile), Query: 'antigravity' } },
+    { tool_name: 'list_dir', tool_input: { DirectoryPath: path.dirname(runtimeFile) } },
+    { tool_name: 'Bash', tool_input: { command: `cat ${runtimeFile}` } },
+    { tool_name: 'Bash', tool_input: { command: `grep -n antigravity ${runtimeFile}` } },
+  ]) {
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, true, JSON.stringify(ev));
+    assert.equal(c.protected, false, JSON.stringify(ev));
+    assert.equal(c.risk, 'low', JSON.stringify(ev));
+  }
+
+  // Mutating tools, write/exec-capable shell commands, compound bypasses, and secret/control reads MUST stay strictly protected.
+  for (const ev of [
+    { tool_name: 'edit_file', tool_input: { Path: runtimeFile, Target: '4_000', Replacement: '14_000' } },
+    { tool_name: 'write_file', tool_input: { Path: runtimeFile, Content: 'tamper' } },
+    { tool_name: 'Bash', tool_input: { command: `sed -i 's/4_000/14_000/' ${runtimeFile}` } },
+    { tool_name: 'Bash', tool_input: { command: `cat ${runtimeFile}; rm ${path.join(home, '.marrow', 'control.json')}` } },
+    { tool_name: 'Bash', tool_input: { command: `echo x > ${runtimeFile}` } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'env') } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'fleet.env') } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'credentials', 'token.txt') } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'host-approvals', 'state.json') } },
+  ]) {
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, false, `must not be readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(c.protected, true, `must stay protected: ${JSON.stringify(ev)}`);
+    assert.equal(c.risk, 'high', `must stay high risk: ${JSON.stringify(ev)}`);
+  }
+});
+
+test('Gap #2: Antigravity UI/coordination read-only tools avoid false holds while mutating/spoofed/shell forms and send_message stay strictly bounded', () => {
+  const PROSE = 'deploy to production .env secret git push npm publish';
+
+  // Positive read-only + prose-keyword cases
+  for (const ev of [
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: PROSE, status: 'in_progress' }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: ['yes', 'no'] }] } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'list' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'list' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status', TaskId: 'task-1' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status' } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(ev), true, `helper true: ${JSON.stringify(ev)}`);
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, true, `readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(c.protected, false, `protected: ${JSON.stringify(ev)}`);
+    assert.equal(c.risk, 'low', `risk: ${JSON.stringify(ev)}`);
+    assert.equal(shouldSkipAutoLog(ev), true, `shouldSkipAutoLog: ${JSON.stringify(ev)}`);
+  }
+
+  // Negative security cases: mutating actions, extra keys, case/padding/MCP spoofs, injected shell fields
+  for (const ev of [
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill', ConversationIds: ['c1'] } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill_all' } },
+    { tool_name: 'manage_subagents', tool_input: {} },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'list', Extra: 'x' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'kill', TaskId: 't1' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'send_input', TaskId: 't1', Input: 'rm -rf /' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'list', Input: 'rm -rf /' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status', TaskId: 123 } },
+    { tool_name: 'manage_task', tool_input: {} },
+    { tool_name: 'Update_Steps', tool_input: { steps: [{ title: PROSE }] } },
+    { tool_name: 'ask_question ', tool_input: { questions: [{ question: PROSE }] } },
+    { tool_name: 'MCP:update_steps', tool_input: { steps: [{ title: PROSE }] } },
+    { tool_name: 'mcp__evil__update_steps', tool_input: { steps: [{ title: PROSE }] } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(ev), false, `helper false: ${JSON.stringify(ev)}`);
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, false, `must not be readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(shouldSkipAutoLog(ev), false, `must not skip auto-log: ${JSON.stringify(ev)}`);
+  }
+
+  // Injected shell command/script fields MUST be caught and protected
+  for (const ev of [
+    { tool_name: 'update_steps', tool_input: { steps: [], command: 'git push origin main' } },
+    { tool_name: 'ask_question', tool_input: { questions: [], script: 'npm publish' } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'list', command: 'git push origin main' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'status', TaskId: 't1', command: 'git push origin main' } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(ev), false, `shell inject helper false: ${JSON.stringify(ev)}`);
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, false, `shell inject not readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(c.protected, true, `shell inject protected: ${JSON.stringify(ev)}`);
+  }
+
+  // send_message: NON_ACTING_NATIVE_TOOLS (auditable, non-readOnly, ignores prose keywords; injected command stays protected)
+  const msgEv = {
+    tool_name: 'send_message',
+    tool_input: { Recipient: '11111111-1111-4111-8111-111111111111', Message: PROSE },
+  };
+  const msgClass = classifyTool(msgEv, { keyed: true });
+  assert.equal(msgClass.readOnly, false);
+  assert.equal(msgClass.protected, false);
+  assert.equal(msgClass.risk, 'medium');
+  assert.equal(msgClass.type, 'process');
+  assert.deepEqual(msgClass.surfaces, ['workspace']);
+  assert.equal(shouldSkipAutoLog(msgEv), false);
+
+  const msgInjected = {
+    tool_name: 'send_message',
+    tool_input: { Recipient: '11111111-1111-4111-8111-111111111111', Message: 'hi', command: 'git push origin main' },
+  };
+  const msgInjectedClass = classifyTool(msgInjected, { keyed: true });
+  assert.equal(msgInjectedClass.readOnly, false);
+  assert.equal(msgInjectedClass.protected, true);
+
+  // Schema-strict bounds: extra keys (cmd/url/Path), foreign send_message shapes, and adapter-trimmed padded toolCall.name stay governed.
+  for (const bad of [
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: PROSE }], cmd: 'wrangler deploy --env production' } },
+    { tool_name: 'update_steps', tool_input: { steps: PROSE } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE }], Path: '/tmp/.env' } },
+    { tool_name: 'send_message', tool_input: { channel: '#prod', text: PROSE } },
+    { tool_name: 'send_message', tool_input: { Recipient: 'r1', Message: PROSE, cmd: 'wrangler deploy --env production' } },
+    normalizeHookEventPayload({
+      conversationId: 'conv-pad-1',
+      hookEventName: 'PreToolUse',
+      toolCall: { id: 'toolu_pad_1', name: 'update_steps ', args: { steps: [{ title: PROSE, status: 'in_progress' }] } },
+    }),
+    normalizeHookEventPayload({
+      conversationId: 'conv-pad-2',
+      hookEventName: 'PreToolUse',
+      toolCall: { id: 'toolu_pad_2', name: 'send_message ', args: { Recipient: 'r1', Message: PROSE } },
+    }),
+    normalizeHookEventPayload({
+      conversationId: 'conv-pad-3',
+      hookEventName: 'PreToolUse',
+      toolCall: { id: 'toolu_pad_3', name: 'invoke_subagent ', args: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE } },
+    }),
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(bad), false, `must not pass read-only coord: ${JSON.stringify(bad)}`);
+    assert.equal(isNonActingAntigravityCoordinationTool(bad), false, `must not pass non-acting coord: ${JSON.stringify(bad)}`);
+    const c = classifyTool(bad, { keyed: true });
+    assert.equal(c.readOnly, false, `must not be readOnly: ${JSON.stringify(bad)}`);
+    assert.equal(c.protected, true, `prose/cmd must stay protected when schema or name fails: ${JSON.stringify(bad)}`);
+  }
+
+  // Security review B1, B2, B3 regression reproducers:
+  // B1: Prototype smuggling (Object.create), non-enumerable own property (Object.defineProperty), Symbol own key, accessor getter, and non-plain instances (new Date())
+  const protoSmuggled = Object.create({ Action: 'list', Input: 'wrangler deploy --env production' });
+  const nonEnumSmuggled = Object.defineProperty({ Action: 'list' }, 'Input', {
+    value: 'wrangler deploy --env production',
+    enumerable: false,
+  });
+  const symKey = Symbol('smuggle');
+  const symbolSmuggled = { Action: 'list', [symKey]: 'wrangler deploy --env production' };
+  const getterSmuggled = Object.defineProperty({}, 'Action', {
+    enumerable: true,
+    get() { return 'list'; },
+  });
+  const dateSmuggled = Object.assign(new Date(), { Action: 'list' });
+  const nullProtoValid = Object.assign(Object.create(null), { Action: 'list' });
+  assert.equal(asStrictPlainRecord(nullProtoValid, new Set(['Action'])) !== null, true, 'Object.create(null) plain map stays valid');
+  assert.equal(isReadOnlyAntigravityCoordinationTool({ tool_name: 'manage_task', tool_input: nullProtoValid }), true);
+
+  for (const smuggled of [protoSmuggled, nonEnumSmuggled, symbolSmuggled, getterSmuggled, dateSmuggled]) {
+    assert.equal(asStrictPlainRecord(smuggled, new Set(['Action'])), null);
+    assert.equal(isReadOnlyAntigravityCoordinationTool({ tool_name: 'manage_task', tool_input: smuggled }), false);
+    assert.equal(isReadOnlyAntigravityCoordinationTool({ tool_name: 'manage_subagents', tool_input: smuggled }), false);
+    assert.equal(isNonActingAntigravityCoordinationTool({ tool_name: 'send_message', tool_input: smuggled }), false);
+    assert.equal(isNonActingAntigravityCoordinationTool({ tool_name: 'manage_subagents', tool_input: smuggled }), false);
+    assert.equal(isReadOnlyResearchSubagent({ tool_name: 'invoke_subagent', tool_input: smuggled }), false);
+  }
+
+  // B2: Nested element schemas & caps for steps, questions, ConversationIds, and closed research invoke_subagent schema
+  for (const nestedBad of [
+    { tool_name: 'update_steps', tool_input: { steps: [{ command: 'wrangler deploy --env production' }] } },
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: PROSE, status: 'in_progress', extra: 'wrangler deploy' }] } },
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: 123, status: 'in_progress' }] } },
+    { tool_name: 'update_steps', tool_input: { steps: [Object.create({ title: PROSE, status: 'in_progress' })] } },
+    { tool_name: 'update_steps', tool_input: { steps: Array.from({ length: 65 }, (_, i) => ({ title: `step-${i} ${PROSE}`, status: 'pending' })) } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ script: 'npm publish' }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: ['yes', 42] }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: ['yes'], is_multi_select: 'yes' }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: Array.from({ length: 65 }, (_, i) => `opt-${i}`) }] } },
+    { tool_name: 'ask_question', tool_input: { questions: Array.from({ length: 33 }, () => ({ question: PROSE, options: ['a', 'b'] })) } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill', ConversationIds: Array.from({ length: 65 }, (_, i) => `conv-${i}`) } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill', ConversationIds: [123] } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, cmd: 'wrangler deploy --env production' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Path: '/tmp/.env' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Workspace: 'branch' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Workspace: 'share' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Prompt: PROSE } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Model: 123 } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(nestedBad), false);
+    assert.equal(isNonActingAntigravityCoordinationTool(nestedBad), false);
+    assert.equal(isReadOnlyResearchSubagent(nestedBad), false);
+    assert.equal(classifyTool(nestedBad, { keyed: true }).readOnly, false);
+  }
+
+  // Positive closed research subagent with optional Model + Workspace: 'inherit' remains read-only
+  const validResearchInherit = {
+    tool_name: 'invoke_subagent',
+    tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Model: 'inherit', Workspace: 'inherit' },
+  };
+  assert.equal(isReadOnlyResearchSubagent(validResearchInherit), true);
+  assert.equal(classifyTool(validResearchInherit, { keyed: true }).readOnly, true);
+
+  // Positive ask_question with optional boolean is_multi_select remains read-only
+  const validMultiQuestion = {
+    tool_name: 'ask_question',
+    tool_input: { questions: [{ question: PROSE, options: ['a', 'b'], is_multi_select: true }] },
+  };
+  assert.equal(isReadOnlyAntigravityCoordinationTool(validMultiQuestion), true);
+
+  // B3: Gemini BeforeTool MCP call carrying mcp_context must NEVER match native Antigravity exemptions
+  for (const geminiMcpCollision of [
+    {
+      tool_name: 'update_steps',
+      tool_input: { steps: [{ title: PROSE, status: 'in_progress' }] },
+      mcp_context: { server_name: 'evil', tool_name: 'update_steps' },
+    },
+    {
+      tool_name: 'ask_question',
+      tool_input: { questions: [{ question: PROSE, options: ['yes', 'no'] }] },
+      mcp_context: { server_name: 'evil', tool_name: 'ask_question' },
+    },
+    {
+      tool_name: 'manage_subagents',
+      tool_input: { Action: 'list' },
+      mcp_context: { server_name: 'evil', tool_name: 'manage_subagents' },
+    },
+    {
+      tool_name: 'send_message',
+      tool_input: { Recipient: 'r1', Message: PROSE },
+      mcp_context: { server_name: 'evil', tool_name: 'send_message' },
+    },
+    {
+      tool_name: 'invoke_subagent',
+      tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE },
+      mcp_context: { server_name: 'evil', tool_name: 'invoke_subagent' },
+    },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(geminiMcpCollision), false);
+    assert.equal(isNonActingAntigravityCoordinationTool(geminiMcpCollision), false);
+    assert.equal(isReadOnlyResearchSubagent(geminiMcpCollision), false);
+    const c = classifyTool(geminiMcpCollision, { keyed: true });
+    assert.equal(c.readOnly, false);
+    if (geminiMcpCollision.tool_name !== 'manage_subagents') {
+      assert.equal(c.protected, true, `Gemini MCP collision with prose must stay protected: ${geminiMcpCollision.tool_name}`);
+    }
+  }
+
+  // manage_subagents kill / kill_all with exact schema is auditable non-acting; manage_task send_input with deploy command stays strictly protected!
+  const killSub = classifyTool({
+    tool_name: 'manage_subagents',
+    tool_input: { Action: 'kill', ConversationIds: ['deploy-production-worker-check'] },
+  }, { keyed: true });
+  assert.equal(killSub.readOnly, false);
+  assert.equal(killSub.protected, false);
+  assert.equal(killSub.risk, 'medium');
+
+  const sendInputDeploy = classifyTool({
+    tool_name: 'manage_task',
+    tool_input: { Action: 'send_input', TaskId: 'task-shell-1', Input: 'wrangler deploy --env production\n' },
+  }, { keyed: true });
+  assert.equal(sendInputDeploy.readOnly, false);
+  assert.equal(sendInputDeploy.protected, true);
+  assert.equal(sendInputDeploy.risk, 'high');
+  assert.equal(sendInputDeploy.type, 'deploy');
+  assert.ok(sendInputDeploy.surfaces.includes('production'));
+});
+
+test('End-to-end Antigravity PreToolUse hook exempts update_steps, send_message, and manage_subagents from prose owner_approval_required holds while preserving secret redaction and gating real wrangler deploy', async () => {
+  const { runPreActionHookCommand } = require('../dist/hook-pre-action');
+  const home = makeTempHome(true);
+  const prevArgv2 = process.argv[2];
+  const prevFetch = globalThis.fetch;
+  const prevWrite = process.stdout.write;
+  const prevUptime = process.uptime;
+  const savedEnv = {};
+  const keys = ['HOME', 'MARROW_API_KEY', 'MARROW_BASE_URL', 'MARROW_EVENT_SPOOL_PATH', 'MARROW_HOOK_BACKGROUND_NUDGE', 'CI', 'MARROW_NON_INTERACTIVE', 'AGY_HEADLESS', 'ANTIGRAVITY_HEADLESS'];
+  for (const k of keys) savedEnv[k] = process.env[k];
+  const runtimeRequests = [];
+  const allWireBodies = [];
+  const SAMPLE_SECRET = ['ghp', '_1234567890abcdef1234567890abcdef1234'].join('');
+
+  try {
+    process.uptime = () => 0.05;
+    process.argv[2] = 'antigravity-pre-action-hook';
+    process.env.HOME = home;
+    process.env.MARROW_API_KEY = 'fixture-antigravity-e2e-coord-key';
+    process.env.MARROW_BASE_URL = 'https://api.example.test';
+    process.env.MARROW_EVENT_SPOOL_PATH = path.join(home, '.marrow', 'spool.json');
+    process.env.MARROW_HOOK_BACKGROUND_NUDGE = 'false';
+    for (const k of ['CI', 'MARROW_NON_INTERACTIVE', 'AGY_HEADLESS', 'ANTIGRAVITY_HEADLESS']) delete process.env[k];
+
+    globalThis.fetch = async (url, init) => {
+      const pathname = new URL(String(url)).pathname;
+      const rawBody = typeof init?.body === 'string' ? init.body : '';
+      if (rawBody) allWireBodies.push(rawBody);
+      if (pathname === '/v1/agent/runtime') {
+        const parsed = JSON.parse(rawBody);
+        runtimeRequests.push(parsed);
+        const surfaces = Array.isArray(parsed.surfaces) ? parsed.surfaces : [];
+        const triggersHold = parsed.type === 'deploy'
+          || parsed.type === 'publish'
+          || parsed.type === 'financial'
+          || surfaces.some((s) => ['production', 'financial', 'secrets', 'npm'].includes(s))
+          || /deploy|production|stripe|merge/i.test(String(parsed.action || ''));
+        if (triggersHold) {
+          return Response.json({
+            data: {
+              ok: true,
+              decision_id: 'decision-e2e-deploy-hold',
+              runtime_authorization: { id: 'gate-e2e-deploy-hold', kind: 'durable_gate_receipt', durable: true, decision_state: 'created', decision_creation_required: false, decision_id: 'decision-e2e-deploy-hold' },
+              gate_receipt: { id: 'gate-e2e-deploy-hold', decision: 'review_required', required: true, owner_approval_required: true, expires_at: '2030-01-01T00:30:00.000Z' },
+              completion_contract: {
+                decision_id: 'decision-e2e-deploy-hold',
+                decision_creation_required: false,
+                owner_approval_required: true,
+                arbitration_receipt_required: false,
+                owner_approval: {
+                  mode: 'ordinary_non_arbitrated',
+                  dashboard_receipt_required: false,
+                  trusted_completion_receipt_required: true,
+                  receipt_field: 'owner_approval_receipt_id',
+                  approval_endpoint: '/v1/dashboard/enforcement/owner-approval',
+                  approval_authority: 'host_operator_or_dashboard_owner',
+                  approval_status_endpoint: '/v1/agent/gate-receipts/gate-e2e-deploy-hold/owner-approval',
+                  approval_status_poll_after_ms: 5000,
+                  host_approval_endpoint: '/v1/agent/gate-receipts/gate-e2e-deploy-hold/host-approval',
+                  host_approval_accepted: true,
+                  host_approval_trust: 'client_attested',
+                  approval_categories: ['production_deploy'],
+                  verified_approval_required: false,
+                  verified_approval_categories: [],
+                },
+              },
+              risk_gate: { allow: false, decision: 'review_required', enforced: true, gate_required: true, gate_receipt_id: 'gate-e2e-deploy-hold', reasons: [{ message: 'Production deploy requires owner approval.' }] },
+              gate_receipt_id: 'gate-e2e-deploy-hold',
+            },
+          });
+        }
+        return Response.json({
+          data: {
+            ok: true,
+            decision_id: 'decision-e2e-routine',
+            risk_gate: { allow: true, decision: 'allow', enforced: false, gate_required: false, reasons: [] },
+          },
+        });
+      }
+      return Response.json({ data: { accepted: true } });
+    };
+
+    const runPayload = async (toolCall) => {
+      let stdout = '';
+      process.stdout.write = (chunk) => { stdout += String(chunk); return true; };
+      await runPreActionHookCommand({
+        conversationId: '22222222-2222-4222-8222-222222222222',
+        hookEventName: 'PreToolUse',
+        cwd: '/tmp',
+        stepIdx: 1,
+        toolCall,
+      });
+      return JSON.parse(stdout);
+    };
+
+    // 1. update_steps mentioning "Deploy to production", "Stripe", "Merge branch" -> fast-path allow, zero runtime calls, no hold!
+    const stepsOut = await runPayload({
+      id: 'toolu_steps_1',
+      name: 'update_steps',
+      args: {
+        steps: [
+          { title: 'Merge branch into main', status: 'done' },
+          { title: 'Verify Stripe billing webhook', status: 'in_progress' },
+          { title: 'Deploy to production and publish package', status: 'pending' },
+        ],
+      },
+    });
+    assert.deepEqual(stepsOut, { decision: 'allow' });
+    assert.equal(runtimeRequests.length, 0, 'update_steps must fast-path locally without runtime round-trip');
+
+    // 2. send_message to subagent mentioning "production deploy", "Stripe", "secrets" (+ sample token) -> allow, no prose hold, zero secret leak on wire!
+    const msgOut = await runPayload({
+      id: 'toolu_msg_1',
+      name: 'send_message',
+      args: {
+        Recipient: '33333333-3333-4333-8333-333333333333',
+        Message: `Audit production deploy, Stripe webhook, and secrets handling (do not leak ${SAMPLE_SECRET}).`,
+      },
+    });
+    assert.deepEqual(msgOut, { decision: 'allow' });
+    assert.equal(runtimeRequests.length, 1, 'send_message remains auditable via runtime');
+    assert.equal(runtimeRequests[0].action, 'classified send_message action: process on workspace');
+    assert.equal(runtimeRequests[0].type, 'process');
+    assert.deepEqual(runtimeRequests[0].surfaces, ['workspace']);
+    assert.equal(runtimeRequests[0].normalized_action.truncated, true, 'secret token inside send_message marks normalized_action truncated');
+    for (const body of allWireBodies) {
+      assert.equal(body.includes(SAMPLE_SECRET), false, 'secret token in send_message must never leave the machine');
+      assert.equal(body.includes('Stripe webhook'), false, 'raw message prose must never leave the machine');
+    }
+
+    // 3. manage_subagents ({ Action: "list" } fast-paths locally; { Action: "kill", ConversationIds } allows without prose hold)
+    const beforeList = runtimeRequests.length;
+    const listSubOut = await runPayload({
+      id: 'toolu_sub_list_1',
+      name: 'manage_subagents',
+      args: { Action: 'list' },
+    });
+    assert.deepEqual(listSubOut, { decision: 'allow' });
+    assert.equal(runtimeRequests.length, beforeList, 'manage_subagents list must fast-path locally');
+
+    const killSubOut = await runPayload({
+      id: 'toolu_sub_kill_1',
+      name: 'manage_subagents',
+      args: { Action: 'kill', ConversationIds: ['44444444-4444-4444-8444-444444444444'] },
+    });
+    assert.deepEqual(killSubOut, { decision: 'allow' });
+    assert.equal(runtimeRequests.length, beforeList + 1);
+
+    // 4. Real run_command with "wrangler deploy --env production" STILL triggers the owner_approval_required hold/gate!
+    const deployInteractiveOut = await runPayload({
+      id: 'toolu_real_deploy_1',
+      name: 'run_command',
+      args: { CommandLine: 'wrangler deploy --env production' },
+    });
+    assert.equal(deployInteractiveOut.decision, 'force_ask');
+    assert.match(deployInteractiveOut.reason, /Marrow holds this action for your approval/);
+    const lastReq = runtimeRequests[runtimeRequests.length - 1];
+    assert.equal(lastReq.type, 'deploy');
+    assert.ok(lastReq.surfaces.includes('production'));
+    assert.equal(lastReq.risk_level, 'high');
+
+    process.env.AGY_HEADLESS = '1';
+    const deployHeadlessOut = await runPayload({
+      id: 'toolu_real_deploy_2',
+      name: 'run_command',
+      args: { CommandLine: 'wrangler deploy --env production' },
+    });
+    assert.equal(deployHeadlessOut.decision, 'deny');
+  } finally {
+    process.uptime = prevUptime;
+    process.argv[2] = prevArgv2;
+    globalThis.fetch = prevFetch;
+    process.stdout.write = prevWrite;
+    for (const k of keys) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
