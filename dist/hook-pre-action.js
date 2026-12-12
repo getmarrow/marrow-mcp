@@ -1510,9 +1510,12 @@ exports.DENIED_DECISION_CLOSE_TIMEOUT_MS = 2_500;
  * outcome data instead of being swept to a NULL outcome later. Never called for
  * an "ask": an approved prompt runs the action and its outcome is still open.
  */
-async function closeDeniedDecision(apiKey, baseUrl, held, reason, sessionId, agentId) {
+async function closeDeniedDecision(apiKey, baseUrl, held, reason, sessionId, agentId, timeoutMs = exports.DENIED_DECISION_CLOSE_TIMEOUT_MS) {
     if (!held.decisionId)
         return false;
+    const boundedTimeoutMs = Number.isFinite(timeoutMs)
+        ? Math.max(250, Math.min(exports.DENIED_DECISION_CLOSE_TIMEOUT_MS, Math.round(timeoutMs)))
+        : exports.DENIED_DECISION_CLOSE_TIMEOUT_MS;
     const outcome = boundedText(`denied by Marrow pre-action gate: ${reason || 'no reason was returned'}`, 500);
     const controller = new AbortController();
     let timer;
@@ -1529,7 +1532,7 @@ async function closeDeniedDecision(apiKey, baseUrl, held, reason, sessionId, age
                 timer = setTimeout(() => {
                     controller.abort();
                     resolve(null);
-                }, exports.DENIED_DECISION_CLOSE_TIMEOUT_MS);
+                }, boundedTimeoutMs);
             }),
         ]);
         return committed?.committed === true;
@@ -2270,8 +2273,9 @@ async function runPreActionHook(input, watch) {
         // An older service without host approvals: exactly as released 3.9.98 —
         // ask in Claude Code's dialog (the close stays unverified), never wait.
         const emitted = emitDecision(result, identity.harness, claudePrompt, true);
-        if (emitted.denied)
-            await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId);
+        if (emitted.denied) {
+            await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId, Math.max(250, Math.min(exports.DENIED_DECISION_CLOSE_TIMEOUT_MS, (0, host_approval_1.remainingMs)(holdContext))));
+        }
         return;
     }
     if (verdict && (guidance || arbitration)) {
@@ -2356,6 +2360,6 @@ async function runPreActionHook(input, watch) {
     }
     const emitted = emitDecision(result, identity.harness, claudePrompt);
     if (emitted.denied && !result.outage) {
-        await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId);
+        await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId, Math.max(250, Math.min(exports.DENIED_DECISION_CLOSE_TIMEOUT_MS, (0, host_approval_1.remainingMs)(holdContext))));
     }
 }

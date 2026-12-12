@@ -1563,8 +1563,12 @@ export async function closeDeniedDecision(
   reason: string,
   sessionId: string,
   agentId?: string,
+  timeoutMs = DENIED_DECISION_CLOSE_TIMEOUT_MS,
 ): Promise<boolean> {
   if (!held.decisionId) return false;
+  const boundedTimeoutMs = Number.isFinite(timeoutMs)
+    ? Math.max(250, Math.min(DENIED_DECISION_CLOSE_TIMEOUT_MS, Math.round(timeoutMs)))
+    : DENIED_DECISION_CLOSE_TIMEOUT_MS;
   const outcome = boundedText(`denied by Marrow pre-action gate: ${reason || 'no reason was returned'}`, 500);
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1582,7 +1586,7 @@ export async function closeDeniedDecision(
         timer = setTimeout(() => {
           controller.abort();
           resolve(null);
-        }, DENIED_DECISION_CLOSE_TIMEOUT_MS);
+        }, boundedTimeoutMs);
       }),
     ]);
     return committed?.committed === true;
@@ -2297,7 +2301,17 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
     // An older service without host approvals: exactly as released 3.9.98 —
     // ask in Claude Code's dialog (the close stays unverified), never wait.
     const emitted = emitDecision(result, identity.harness, claudePrompt, true);
-    if (emitted.denied) await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId);
+    if (emitted.denied) {
+      await closeDeniedDecision(
+        resolved.apiKey,
+        baseUrl,
+        held,
+        emitted.reason,
+        sessionId,
+        agentId,
+        Math.max(250, Math.min(DENIED_DECISION_CLOSE_TIMEOUT_MS, remainingMs(holdContext))),
+      );
+    }
     return;
   }
   if (verdict && (guidance || arbitration)) {
@@ -2379,6 +2393,14 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
   }
   const emitted = emitDecision(result, identity.harness, claudePrompt);
   if (emitted.denied && !result.outage) {
-    await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId);
+    await closeDeniedDecision(
+      resolved.apiKey,
+      baseUrl,
+      held,
+      emitted.reason,
+      sessionId,
+      agentId,
+      Math.max(250, Math.min(DENIED_DECISION_CLOSE_TIMEOUT_MS, remainingMs(holdContext))),
+    );
   }
 }

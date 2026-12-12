@@ -21,6 +21,7 @@ const {
   antigravityPreActionHookOutput,
   preActionHookOutput,
   classifyTool,
+  closeDeniedDecision,
   PRE_ACTION_CONTROL_TIMEOUT_MS,
 } = require('../dist/hook-pre-action');
 const {
@@ -265,10 +266,10 @@ test('Antigravity PreToolUse output formatters emit strict protojson shapes only
   assert.match(denied.reason, /policy block/);
   assert.deepEqual(Object.keys(denied).sort(), ['decision', 'reason']);
 
-  assert.equal(preToolBudgetMs('antigravity'), 14_000);
-  assert.equal(settleBudgetMs('antigravity'), 9_000);
-  assert.equal(preToolBudgetMs('antigravity'), preToolBudgetMs('claude-code'));
-  assert.equal(settleBudgetMs('antigravity'), settleBudgetMs('claude-code'));
+  assert.equal(preToolBudgetMs('antigravity'), 9_000);
+  assert.equal(settleBudgetMs('antigravity'), 4_000);
+  assert.equal(preToolBudgetMs('antigravity'), preToolBudgetMs('cursor'));
+  assert.equal(settleBudgetMs('antigravity'), settleBudgetMs('cursor'));
 });
 
 test('CLI antigravity hooks emit strict protojson across PreToolUse, PostToolUse, and Stop', () => {
@@ -634,16 +635,44 @@ test('Antigravity read-only native tools and read-only research invoke_subagent 
   }
 });
 
-test('Antigravity PreToolUse budget matches Claude Code (14s/9s) and keeps .marrow security boundaries strictly intact', () => {
-  // Deadline gives Antigravity the full 14_000ms budget (matching claude-code) so controlTimeoutMs reaches PRE_ACTION_CONTROL_TIMEOUT_MS (8_000ms).
-  assert.equal(preToolBudgetMs('antigravity'), 14_000);
-  assert.equal(settleBudgetMs('antigravity'), 9_000);
+test('Antigravity PreToolUse budget is 9s/4s (fail-open safe inside 15s/5s host kill) with full 8s control timeout and intact .marrow security boundaries', async () => {
+  // 9_000ms pre-tool budget matches Cursor for a 15s host timeout (6s headroom) while still allowing full PRE_ACTION_CONTROL_TIMEOUT_MS (8_000ms).
+  assert.equal(preToolBudgetMs('antigravity'), 9_000);
+  assert.equal(settleBudgetMs('antigravity'), 4_000);
   const start = Date.now() - Math.round(process.uptime() * 1000);
-  const agyDeadline = preToolDeadline('antigravity') - start;
-  const claudeDeadline = preToolDeadline('claude-code') - start;
-  assert.ok(Math.abs(agyDeadline - 14_000) <= 50, `expected ~14000ms deadline, got ${agyDeadline}`);
-  assert.ok(Math.abs(agyDeadline - claudeDeadline) <= 50, `expected parity with claude-code (${claudeDeadline}ms), got ${agyDeadline}ms`);
-  assert.ok(preToolBudgetMs('antigravity') - 400 >= PRE_ACTION_CONTROL_TIMEOUT_MS, 'leaves room for full PRE_ACTION_CONTROL_TIMEOUT_MS');
+  const agyZero = preToolDeadline('antigravity', () => 0) - start;
+  const agyHeadStart = preToolDeadline('antigravity', () => 1_500) - start;
+  const agyFloor = preToolDeadline('antigravity', () => 12_000) - start;
+  const agyThrow = preToolDeadline('antigravity', () => { throw new Error('no /proc'); }) - start;
+  assert.ok(Math.abs(agyZero - 9_000) <= 50, `expected ~9000ms deadline, got ${agyZero}`);
+  assert.ok(Math.abs(agyHeadStart - 7_500) <= 50, `expected ~7500ms deadline after 1500ms launcher head-start, got ${agyHeadStart}`);
+  assert.ok(Math.abs(agyFloor - 1_000) <= 50, `expected ~1000ms floor after huge head-start, got ${agyFloor}`);
+  assert.ok(Math.abs(agyThrow - 9_000) <= 50, `expected ~9000ms fallback when head-start fails, got ${agyThrow}`);
+  const controlTimeoutMs = Math.max(1_000, Math.min(PRE_ACTION_CONTROL_TIMEOUT_MS, preToolBudgetMs('antigravity') - 400));
+  assert.equal(controlTimeoutMs, PRE_ACTION_CONTROL_TIMEOUT_MS, 'controlTimeoutMs still achieves full 8_000ms');
+
+  // closeDeniedDecision honors a tighter timeout cap so a denied hook never stalls past the host timeout.
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+    });
+    const t0 = Date.now();
+    const closed = await closeDeniedDecision(
+      'test-key',
+      'https://api.example.test',
+      { decisionId: 'dec_cap_test', gateReceiptId: null },
+      'Marrow blocked this action.',
+      'session-cap',
+      'agent-cap',
+      250,
+    );
+    const elapsed = Date.now() - t0;
+    assert.equal(closed, false);
+    assert.ok(elapsed < 1_500, `closeDeniedDecision should abort near 250ms cap, took ${elapsed}ms`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 
   const home = process.env.HOME || os.homedir();
   const runtimeFile = path.join(home, '.marrow', 'runtime', 'mcp', '3.9.124', 'node_modules', '@getmarrow', 'mcp', 'dist', 'host-approval.js');

@@ -937,8 +937,15 @@ function acquireNonBlockingSpoolLock(lockPath) {
             if (attempt > 0)
                 return null;
             try {
-                assertSafeFile(lockPath, 'spool lock');
-                if (Date.now() - (0, node_fs_1.statSync)(lockPath).mtimeMs <= LOCK_STALE_MS)
+                const lockStat = (0, node_fs_1.lstatSync)(lockPath);
+                const uid = currentUid();
+                if (lockStat.isSymbolicLink() || !lockStat.isFile())
+                    return null;
+                if (uid !== null && lockStat.uid !== uid)
+                    return null;
+                if ((lockStat.mode & 0o077) !== 0)
+                    return null;
+                if (Date.now() - lockStat.mtimeMs <= LOCK_STALE_MS)
                     return null;
                 (0, node_fs_1.unlinkSync)(lockPath);
             }
