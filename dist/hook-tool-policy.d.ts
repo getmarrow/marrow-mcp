@@ -8,6 +8,7 @@ export declare const SHELL_DIALECT: unique symbol;
 export type ToolPolicyEvent = {
     tool_name?: string;
     tool_input?: unknown;
+    input_truncated?: boolean;
     [SHELL_DIALECT]?: ShellDialect;
 };
 /** The shell a command text is written in, when it is not Bash's own. */
@@ -97,13 +98,25 @@ export declare function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, pr
 export declare function isReadOnlyResearchSubagent(event: ToolPolicyEvent): boolean;
 /**
  * True only for Antigravity's built-in strictly read-only UI and coordination
- * tools (`update_steps`, `ask_question`, `manage_subagents` with exact
+ * tools (`update_steps` with exact `{ steps: unknown[] }`, `ask_question` with
+ * exact `{ questions: unknown[] }`, `manage_subagents` with exact
  * `{ Action: "list" }`, and `manage_task` with exact `{ Action: "list" }` or
- * `{ Action: "status", TaskId?: string }`) carrying no shell text fields.
- * Mutating actions (`kill`, `kill_all`, `send_input`), extra keys, MCP/case/padding
- * spoofs, or injected `command`/`script` fields stay governed.
+ * `{ Action: "status", TaskId?: string }`) carrying no shell text fields and
+ * no adapter truncation/trimming (`input_truncated`). Mutating actions (`kill`,
+ * `kill_all`, `send_input`), extra keys, MCP/case/padding spoofs, or injected
+ * `command`/`script` fields stay governed.
  */
 export declare function isReadOnlyAntigravityCoordinationTool(event: ToolPolicyEvent): boolean;
+/**
+ * True only for Antigravity's built-in auditable non-acting coordination calls:
+ * `send_message` with exact `{ Recipient: string, Message: string }`, and
+ * `manage_subagents` termination (`{ Action: "kill", ConversationIds: string[] }`
+ * or `{ Action: "kill_all" }`), with no adapter truncation or extra fields.
+ * Reported to Marrow (`readOnly: false`), never elevated by prose keywords.
+ * `manage_task` `send_input`/`kill` is intentionally excluded so shell input
+ * delivered to a background task stays subject to full keyword/shell classification.
+ */
+export declare function isNonActingAntigravityCoordinationTool(event: ToolPolicyEvent): boolean;
 /**
  * The text whose words decide a tool's action type, surfaces and keyword
  * protection. Read-only shell segments, task bookkeeping and the content an

@@ -21,6 +21,7 @@ exports.isSecretMaterialAccess = isSecretMaterialAccess;
 exports.isSecretMaterialAccessAsNamed = isSecretMaterialAccessAsNamed;
 exports.isReadOnlyResearchSubagent = isReadOnlyResearchSubagent;
 exports.isReadOnlyAntigravityCoordinationTool = isReadOnlyAntigravityCoordinationTool;
+exports.isNonActingAntigravityCoordinationTool = isNonActingAntigravityCoordinationTool;
 exports.toolClassificationText = toolClassificationText;
 exports.isShellTextTool = isShellTextTool;
 exports.isShellGovernedTool = isShellGovernedTool;
@@ -1092,7 +1093,7 @@ function isSecretMaterialAccessAsNamed(event, printsEnvironment) {
  * (`self`, custom agents, or missing/unknown `TypeName`) stay fully protected.
  */
 function isReadOnlyResearchSubagent(event) {
-    if (isMcpHookTool(event.tool_name))
+    if (event.input_truncated === true || isMcpHookTool(event.tool_name))
         return false;
     if (event.tool_name !== 'invoke_subagent')
         return false;
@@ -1105,21 +1106,27 @@ function isReadOnlyResearchSubagent(event) {
 }
 /**
  * True only for Antigravity's built-in strictly read-only UI and coordination
- * tools (`update_steps`, `ask_question`, `manage_subagents` with exact
+ * tools (`update_steps` with exact `{ steps: unknown[] }`, `ask_question` with
+ * exact `{ questions: unknown[] }`, `manage_subagents` with exact
  * `{ Action: "list" }`, and `manage_task` with exact `{ Action: "list" }` or
- * `{ Action: "status", TaskId?: string }`) carrying no shell text fields.
- * Mutating actions (`kill`, `kill_all`, `send_input`), extra keys, MCP/case/padding
- * spoofs, or injected `command`/`script` fields stay governed.
+ * `{ Action: "status", TaskId?: string }`) carrying no shell text fields and
+ * no adapter truncation/trimming (`input_truncated`). Mutating actions (`kill`,
+ * `kill_all`, `send_input`), extra keys, MCP/case/padding spoofs, or injected
+ * `command`/`script` fields stay governed.
  */
 function isReadOnlyAntigravityCoordinationTool(event) {
-    if (isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
+    if (event.input_truncated === true || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
         return false;
     const name = event.tool_name;
-    if (name === 'update_steps' || name === 'ask_question')
-        return true;
     const input = asRecord(event.tool_input);
     if (!input)
         return false;
+    if (name === 'update_steps') {
+        return Array.isArray(input.steps) && Object.keys(input).every((k) => k === 'steps');
+    }
+    if (name === 'ask_question') {
+        return Array.isArray(input.questions) && Object.keys(input).every((k) => k === 'questions');
+    }
     if (name === 'manage_subagents') {
         return input.Action === 'list' && Object.keys(input).every((k) => k === 'Action');
     }
@@ -1132,6 +1139,39 @@ function isReadOnlyAntigravityCoordinationTool(event) {
                 && (input.TaskId === undefined || typeof input.TaskId === 'string');
         }
         return false;
+    }
+    return false;
+}
+/**
+ * True only for Antigravity's built-in auditable non-acting coordination calls:
+ * `send_message` with exact `{ Recipient: string, Message: string }`, and
+ * `manage_subagents` termination (`{ Action: "kill", ConversationIds: string[] }`
+ * or `{ Action: "kill_all" }`), with no adapter truncation or extra fields.
+ * Reported to Marrow (`readOnly: false`), never elevated by prose keywords.
+ * `manage_task` `send_input`/`kill` is intentionally excluded so shell input
+ * delivered to a background task stays subject to full keyword/shell classification.
+ */
+function isNonActingAntigravityCoordinationTool(event) {
+    if (event.input_truncated === true || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
+        return false;
+    const name = event.tool_name;
+    const input = asRecord(event.tool_input);
+    if (!input)
+        return false;
+    if (name === 'send_message') {
+        return typeof input.Recipient === 'string'
+            && typeof input.Message === 'string'
+            && Object.keys(input).every((k) => k === 'Recipient' || k === 'Message');
+    }
+    if (name === 'manage_subagents') {
+        if (input.Action === 'kill_all') {
+            return Object.keys(input).every((k) => k === 'Action');
+        }
+        if (input.Action === 'kill') {
+            return Array.isArray(input.ConversationIds)
+                && input.ConversationIds.every((id) => typeof id === 'string')
+                && Object.keys(input).every((k) => k === 'Action' || k === 'ConversationIds');
+        }
     }
     return false;
 }
@@ -1289,7 +1329,7 @@ const NATIVE_SHELL_EQUIVALENTS = new Map([
 // Tools a released matcher already hooked keep their reading (BashOutput, NotebookRead,
 // ReadMcpResourceTool, Task*, TodoWrite, ToolSearch); RemoteTrigger and DesignSync act on remote
 // services and stay as named.
-const NON_ACTING_NATIVE_TOOLS = new Set(['Agent', 'SendMessage', 'send_message', 'WebFetch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode',
+const NON_ACTING_NATIVE_TOOLS = new Set(['Agent', 'SendMessage', 'WebFetch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode',
     'SlashCommand', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'KillShell', 'Monitor',
     'Artifact', 'ArtifactCheck', 'ArtifactComments', 'ArtifactData', 'ListAgents', 'PushNotification', 'ReportFindings',
     'StructuredOutput', 'SubagentHandback', 'Workflow']);
@@ -1345,9 +1385,9 @@ function toolPolicyReading(event) {
     if (tool === 'powershell' && texts.length && !isMcpHookTool(event.tool_name)) {
         return { base: 'named', shell: texts.map(powerShellTwin), exact: false, bashLabel: false, dialect: 'powershell' };
     }
-    const base = isMcpHookTool(event.tool_name) ? 'named'
+    const base = event.input_truncated === true || isMcpHookTool(event.tool_name) ? 'named'
         : READ_EQUIVALENT_NATIVE_TOOLS.has(label) ? 'read'
-            : NON_ACTING_NATIVE_TOOLS.has(label) ? 'non_acting'
+            : NON_ACTING_NATIVE_TOOLS.has(label) || isNonActingAntigravityCoordinationTool(event) ? 'non_acting'
                 : 'named';
     return { base, shell: texts.map(bashTwin), exact: false, bashLabel: false };
 }
