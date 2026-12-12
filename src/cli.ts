@@ -95,9 +95,11 @@ import {
   lifecycleSpoolStatus,
   releaseBackgroundNudgeLock,
   nudgeLifecycleSpool,
+  quarantineDeadLetterSpools,
   quarantineLegacyNamespaces,
   recordLifecycleEvent,
   shouldNudgeLifecycleSpool,
+  type DeadLetterQuarantineSummary,
 } from './lifecycle-spool';
 import { lifecycleSpoolCommandOutcome } from './spool-command';
 import { readGuidanceCache, writeGuidanceCache } from './guidance-cache';
@@ -114,7 +116,7 @@ import type { MarrowAutoResult } from './index';
 import type { ThinkResult, MarrowMemory } from './types';
 
 // Parse CLI args
-type CliArgs = { apiKey?: string; help?: boolean; setup?: boolean; hook?: boolean; contextHook?: boolean; preActionHook?: boolean; sessionHook?: boolean; permissionRequestHook?: boolean; spoolStatus?: boolean; drainSpool?: boolean; ping?: boolean; loopGuardSelfTest?: boolean; backgroundNudge?: boolean };
+type CliArgs = { apiKey?: string; help?: boolean; setup?: boolean; hook?: boolean; contextHook?: boolean; preActionHook?: boolean; sessionHook?: boolean; permissionRequestHook?: boolean; spoolStatus?: boolean; drainSpool?: boolean; quarantineDead?: boolean; ping?: boolean; loopGuardSelfTest?: boolean; backgroundNudge?: boolean };
 function parseArgs(): CliArgs {
   const args = process.argv.slice(2);
   const result: CliArgs = {};
@@ -149,6 +151,9 @@ function parseArgs(): CliArgs {
     }
     if (args[i] === 'drain-spool' || args[i] === '--drain-spool') {
       result.drainSpool = true;
+    }
+    if (args[i] === '--quarantine-dead') {
+      result.quarantineDead = true;
     }
     if (args[i] === 'background-nudge') {
       result.backgroundNudge = true;
@@ -314,6 +319,11 @@ async function runSpoolCommand(drain: boolean): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  if (!drain && cliArgs.quarantineDead) {
+    process.stderr.write('Error: --quarantine-dead is only supported with drain-spool.\n');
+    process.exitCode = 2;
+    return;
+  }
   const resolved = resolveMarrowEnv({ trustedOnly: true });
   emitBaseUrlNotice(resolved);
   const apiKey = resolved.apiKey || '';
@@ -323,13 +333,24 @@ async function runSpoolCommand(drain: boolean): Promise<void> {
     return;
   }
   const baseUrl = validateBaseUrl(resolved.baseUrl || 'https://api.getmarrow.ai');
-  try {
-    quarantineLegacyNamespaces({ apiKey, agentId: resolved.agentId || undefined });
-  } catch { /* owner-only quarantine is best effort */ }
+  let quarantineSummary: DeadLetterQuarantineSummary | undefined;
+  if (drain && cliArgs.quarantineDead) {
+    try {
+      quarantineSummary = quarantineDeadLetterSpools({ apiKey, agentId: resolved.agentId || undefined });
+    } catch (error) {
+      process.stderr.write(`Error: ${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`);
+      process.exitCode = 1;
+      return;
+    }
+  } else {
+    try {
+      quarantineLegacyNamespaces({ apiKey, agentId: resolved.agentId || undefined });
+    } catch { /* owner-only quarantine is best effort */ }
+  }
   const status = drain
     ? await drainLifecycleSpool({ apiKey, baseUrl, agentId: resolved.agentId || undefined })
     : lifecycleSpoolStatus({ apiKey, agentId: resolved.agentId || undefined });
-  const outcome = lifecycleSpoolCommandOutcome(status, drain);
+  const outcome = lifecycleSpoolCommandOutcome(status, drain, quarantineSummary);
   process.stdout.write(`${JSON.stringify(outcome.output, null, 2)}\n`);
   if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;
 }
@@ -376,7 +397,8 @@ Commands:
   setup                     hooks-only setup; needs the key first and writes nothing without it
   ping                      check live read latency, last success and local backlog
   spool-status              show the local lifecycle spool
-  drain-spool               deliver the local lifecycle spool
+  drain-spool [--quarantine-dead]
+                            deliver the local lifecycle spool (--quarantine-dead quarantines terminal dead-letter files)
   loop-guard-self-test      offline check of the local session loop guard
   audit-bundle [options]    fetch a paginated signed compliance audit bundle
   keys <create|list|get|rotate|revoke|audit>   manage API keys

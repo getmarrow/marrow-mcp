@@ -69,6 +69,24 @@ export declare function lifecycleSpoolStatus(input: {
     agentId?: string;
 }): LifecycleSpoolStatus;
 export declare function shouldNudgeLifecycleSpool(spool: LifecycleSpoolStatus): boolean;
+export type DeadLetterQuarantineSummary = {
+    quarantined_files: number;
+    quarantined_events: number;
+    quarantine_dir: string | null;
+    skipped_files: number;
+};
+/**
+ * Moves only non-active spool files (other `mcp-<20-hex>.json` namespaces and
+ * legacy `sdk-*.json` spools) whose records are ALL terminal dead letters into
+ * `<spoolDir>/quarantine/pruned-<timestamp>/`. Active namespace files, files
+ * containing any queued/pending or active recoverable events, empty files,
+ * symlinks, FIFOs, and unreadable/unsafe files are never moved.
+ */
+export declare function quarantineDeadLetterSpools(input: {
+    apiKey: string;
+    agentId?: string;
+    now?: number;
+}): DeadLetterQuarantineSummary;
 export declare function quarantineLegacyNamespaces(input: {
     apiKey: string;
     agentId?: string;
@@ -91,7 +109,11 @@ export declare function drainLifecycleSpool(input: {
     retryDeadLetters?: boolean;
     /** Used by the finite background owner; explicit drains attempt each ID once. */
     retryWithinBudget?: boolean;
-}): Promise<LifecycleSpoolStatus>;
+    /** Explicit opt-in: quarantine non-active spool files whose events are all terminal dead letters. */
+    quarantineDead?: boolean;
+}): Promise<LifecycleSpoolStatus & {
+    dead_letter_quarantine?: DeadLetterQuarantineSummary;
+}>;
 /**
  * A lifecycle event whose id names exactly its payload: `${base}-${12 hex}`
  * of the fields the service stores, with its time fixed. A resend of the

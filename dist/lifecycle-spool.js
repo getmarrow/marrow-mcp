@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.EMPTY_LEGACY_SPOOL_GRACE_MS = exports.BACKGROUND_NUDGE_MAX_LIFETIME_MS = exports.LIFECYCLE_EVENT_TYPES = void 0;
 exports.lifecycleSpoolStatus = lifecycleSpoolStatus;
 exports.shouldNudgeLifecycleSpool = shouldNudgeLifecycleSpool;
+exports.quarantineDeadLetterSpools = quarantineDeadLetterSpools;
 exports.quarantineLegacyNamespaces = quarantineLegacyNamespaces;
 exports.nudgeLifecycleSpool = nudgeLifecycleSpool;
 exports.drainLifecycleSpool = drainLifecycleSpool;
@@ -80,6 +81,7 @@ const RECOVERY_COOLDOWN_MS = 15 * 60_000;
 const RECOVERY_MAX_EVENTS_PER_NUDGE = 5;
 const NAMESPACE_JSON_RE = /^mcp-[a-f0-9]{20}\.json$/;
 const NAMESPACE_LOCK_RE = /^mcp-[a-f0-9]{20}\.json\.lock$/;
+const SDK_NAMESPACE_JSON_RE = /^sdk-[A-Za-z0-9_-]{1,64}\.json$/;
 exports.EMPTY_LEGACY_SPOOL_GRACE_MS = 60_000;
 const LOCK_WAIT_MS = 20;
 // Wall-clock wait budget for one acquisition. An attempt count stretched or shrank with
@@ -448,6 +450,39 @@ function deadLetterClass(event) {
         return 'auth';
     return 'recoverable';
 }
+function isTerminalMcpDeadLetter(event) {
+    if (event.delivery_state !== 'dead_letter')
+        return false;
+    const classification = deadLetterClass(event);
+    return classification === 'auth' || classification === 'server_owned' || event.recovery_exhausted === true;
+}
+function isTerminalSdkDeadLetter(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return false;
+    const row = value;
+    const state = row.delivery_state;
+    if (state === 'pending' || state === 'queued')
+        return false;
+    if (state === 'failed') {
+        if (row.server_owned === true || row.last_status === 409)
+            return true;
+        if (row.last_status === 401 || row.last_status === 403)
+            return true;
+        if (row.recovery_exhausted === true)
+            return true;
+        if (row.failure_code === 'terminal_rejection' || row.failure_code === 'retry_exhausted')
+            return true;
+        return false;
+    }
+    if (state === 'dead_letter') {
+        return row.server_owned === true
+            || row.last_status === 409
+            || row.last_status === 401
+            || row.last_status === 403
+            || row.recovery_exhausted === true;
+    }
+    return false;
+}
 function retryAfter(response) {
     const value = response.headers.get('retry-after');
     if (value == null)
@@ -696,6 +731,7 @@ function otherNamespaceStatus(currentPath, ownsParent) {
     const now = Date.now();
     let pending = 0;
     let failed = 0;
+    let authFailed = 0;
     let unreadable = 0;
     let nonEmptyCount = 0;
     let prunedEmpty = 0;
@@ -713,10 +749,14 @@ function otherNamespaceStatus(currentPath, ownsParent) {
             }
             nonEmptyCount += 1;
             for (const event of inspected.events) {
-                if (event.delivery_state === 'dead_letter')
+                if (event.delivery_state === 'dead_letter') {
                     failed += 1;
-                else
+                    if (deadLetterClass(event) === 'auth')
+                        authFailed += 1;
+                }
+                else {
                     pending += 1;
+                }
             }
         }
         catch {
@@ -742,13 +782,17 @@ function otherNamespaceStatus(currentPath, ownsParent) {
         exact_fix: attention
             ? truncated
                 ? 'The older spool inventory exceeded a bounded scan limit: at most 128 legacy namespace files and 1024 directory entries are inspected per check. Review the owner-only inventory in bounded batches. Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay unverified namespaces under the current key.'
-                : 'Older credential or agent spool namespaces exist. Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay it under the current key because same-tenant ownership cannot be proven.'
+                : authFailed > 0
+                    ? 'Older credential or agent spool namespaces exist (including authentication-rejected dead letters from retired or rotated agents). Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay it under the current key because same-tenant ownership cannot be proven. For retired agents, run npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool --quarantine-dead to quarantine terminal dead-letter files.'
+                    : 'Older credential or agent spool namespaces exist. Legacy debt never blocks or changes the active credential namespace, and Marrow will not replay it under the current key because same-tenant ownership cannot be proven.'
             : null,
         safe_recovery_action: attention
             ? 'For each selected legacy file, restore its original credential from trusted secret storage and its exact original agent identity, then run npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool. Never put the credential on the command line and never drain the file under another key or agent identity.'
             : null,
         safe_quarantine_action: attention
-            ? 'If the original identity cannot be restored, move only the selected legacy mcp-<20-hex>.json file from the active owner-only spool directory into a separate owner-only quarantine directory. Preserve it unchanged for later authenticated recovery; do not copy, merge, replay, edit, or delete it, and do not move the active namespace file.'
+            ? authFailed > 0
+                ? 'For retired agents whose dead-letter files cannot be re-authenticated, run npx -y --package=@getmarrow/mcp@latest marrow-mcp drain-spool --quarantine-dead to move terminal dead-letter spool files into an owner-only quarantine directory (leaving queued and recoverable files untouched). Otherwise, if the original identity cannot be restored, move only the selected legacy mcp-<20-hex>.json file from the active owner-only spool directory into a separate owner-only quarantine directory. Preserve it unchanged for later authenticated recovery; do not copy, merge, replay, edit, or delete it, and do not move the active namespace file.'
+                : 'If the original identity cannot be restored, move only the selected legacy mcp-<20-hex>.json file from the active owner-only spool directory into a separate owner-only quarantine directory. Preserve it unchanged for later authenticated recovery; do not copy, merge, replay, edit, or delete it, and do not move the active namespace file.'
             : null,
     };
 }
@@ -879,6 +923,224 @@ async function attemptQueuedDelivery(input) {
         }
     });
     return { status, rows, recoveredCorruption: written.recoveredCorruption };
+}
+function acquireNonBlockingSpoolLock(lockPath) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            const fd = (0, node_fs_1.openSync)(lockPath, 'wx', 0o600);
+            return { fd, ino: (0, node_fs_1.fstatSync)(fd).ino };
+        }
+        catch (error) {
+            const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+            if (code !== 'EEXIST')
+                return null;
+            if (attempt > 0)
+                return null;
+            try {
+                assertSafeFile(lockPath, 'spool lock');
+                if (Date.now() - (0, node_fs_1.statSync)(lockPath).mtimeMs <= LOCK_STALE_MS)
+                    return null;
+                (0, node_fs_1.unlinkSync)(lockPath);
+            }
+            catch {
+                return null;
+            }
+        }
+    }
+    return null;
+}
+function createPrunedQuarantineDir(parent, now) {
+    const quarantineRoot = (0, node_path_1.join)(parent, 'quarantine');
+    ensureParent((0, node_path_1.join)(quarantineRoot, 'placeholder.json'), true);
+    const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+        const leaf = attempt === 0 ? `pruned-${stamp}` : `pruned-${stamp}-${(0, node_crypto_1.randomUUID)().slice(0, 8)}`;
+        const candidate = (0, node_path_1.join)(quarantineRoot, leaf);
+        try {
+            (0, node_fs_1.mkdirSync)(candidate, { mode: 0o700 });
+            ensureParent((0, node_path_1.join)(candidate, 'placeholder.json'), true);
+            return candidate;
+        }
+        catch (error) {
+            const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+            if (code === 'EEXIST')
+                continue;
+            throw error;
+        }
+    }
+    throw new Error('could not create lifecycle dead-letter quarantine directory');
+}
+/**
+ * Moves only non-active spool files (other `mcp-<20-hex>.json` namespaces and
+ * legacy `sdk-*.json` spools) whose records are ALL terminal dead letters into
+ * `<spoolDir>/quarantine/pruned-<timestamp>/`. Active namespace files, files
+ * containing any queued/pending or active recoverable events, empty files,
+ * symlinks, FIFOs, and unreadable/unsafe files are never moved.
+ */
+function quarantineDeadLetterSpools(input) {
+    const location = spoolPath(input.apiKey, input.agentId);
+    if (!location.ownsParent) {
+        return { quarantined_files: 0, quarantined_events: 0, quarantine_dir: null, skipped_files: 0 };
+    }
+    const parent = (0, node_path_1.resolve)((0, node_path_1.dirname)(location.path));
+    let parentStat;
+    try {
+        parentStat = (0, node_fs_1.lstatSync)(parent);
+    }
+    catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+        if (code === 'ENOENT') {
+            return { quarantined_files: 0, quarantined_events: 0, quarantine_dir: null, skipped_files: 0 };
+        }
+        throw error;
+    }
+    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+        throw new Error('lifecycle spool path cannot contain symlinked components');
+    }
+    ensureParent(location.path, true);
+    const currentName = (0, node_path_1.basename)(location.path);
+    const candidates = [];
+    let directoryEntriesScanned = 0;
+    const directory = (0, node_fs_1.opendirSync)(parent);
+    try {
+        let entry = directory.readSync();
+        while (entry) {
+            if (directoryEntriesScanned >= MAX_NAMESPACE_DIRECTORY_ENTRIES)
+                break;
+            directoryEntriesScanned += 1;
+            if (entry.name !== currentName && (NAMESPACE_JSON_RE.test(entry.name) || SDK_NAMESPACE_JSON_RE.test(entry.name))) {
+                candidates.push(entry.name);
+                if (candidates.length >= MAX_NAMESPACE_FILES)
+                    break;
+            }
+            entry = directory.readSync();
+        }
+    }
+    finally {
+        directory.closeSync();
+    }
+    candidates.sort();
+    if (candidates.length === 0) {
+        return { quarantined_files: 0, quarantined_events: 0, quarantine_dir: null, skipped_files: 0 };
+    }
+    const uid = currentUid();
+    const now = typeof input.now === 'number' && Number.isFinite(input.now) ? input.now : Date.now();
+    let quarantineDir = null;
+    let quarantinedFiles = 0;
+    let quarantinedEvents = 0;
+    let skippedFiles = 0;
+    for (const name of candidates) {
+        const source = (0, node_path_1.join)(parent, name);
+        if ((0, node_path_1.dirname)(source) !== parent || (0, node_path_1.basename)(source) !== name) {
+            skippedFiles += 1;
+            continue;
+        }
+        // Pre-lock safety gate: never create a lock next to a symlink, FIFO, directory, or foreign/world-readable file.
+        try {
+            const pre = (0, node_fs_1.lstatSync)(source);
+            if (pre.isSymbolicLink() || !pre.isFile() || (uid !== null && pre.uid !== uid)
+                || (pre.mode & 0o077) !== 0 || pre.size > MAX_SPOOL_BYTES) {
+                skippedFiles += 1;
+                continue;
+            }
+        }
+        catch {
+            skippedFiles += 1;
+            continue;
+        }
+        const lockPath = `${source}.lock`;
+        const lock = acquireNonBlockingSpoolLock(lockPath);
+        if (!lock) {
+            skippedFiles += 1;
+            continue;
+        }
+        let eventCount = 0;
+        let expectedDev = -1;
+        let expectedIno = -1;
+        let eligible = false;
+        try {
+            const before = (0, node_fs_1.lstatSync)(source);
+            if (!before.isSymbolicLink() && before.isFile() && (uid === null || before.uid === uid)
+                && (before.mode & 0o077) === 0 && before.size <= MAX_SPOOL_BYTES) {
+                const fd = (0, node_fs_1.openSync)(source, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW | node_fs_1.constants.O_NONBLOCK);
+                try {
+                    const opened = (0, node_fs_1.fstatSync)(fd);
+                    if (opened.isFile() && opened.dev === before.dev && opened.ino === before.ino
+                        && (uid === null || opened.uid === uid) && (opened.mode & 0o077) === 0
+                        && opened.size <= MAX_SPOOL_BYTES) {
+                        const parsed = JSON.parse((0, node_fs_1.readFileSync)(fd, 'utf8'));
+                        if (Array.isArray(parsed) && parsed.length > 0 && parsed.length <= MAX_EVENTS) {
+                            if (NAMESPACE_JSON_RE.test(name)) {
+                                const validated = parsed.map(validateStoredEvent);
+                                eligible = validated.every(isTerminalMcpDeadLetter);
+                            }
+                            else {
+                                eligible = parsed.every(isTerminalSdkDeadLetter);
+                            }
+                            if (eligible) {
+                                eventCount = parsed.length;
+                                expectedDev = opened.dev;
+                                expectedIno = opened.ino;
+                            }
+                        }
+                    }
+                }
+                finally {
+                    (0, node_fs_1.closeSync)(fd);
+                }
+            }
+        }
+        catch {
+            eligible = false;
+        }
+        if (!eligible) {
+            (0, node_fs_1.closeSync)(lock.fd);
+            try {
+                if ((0, node_fs_1.lstatSync)(lockPath).ino === lock.ino)
+                    (0, node_fs_1.unlinkSync)(lockPath);
+            }
+            catch { /* lock already removed */ }
+            skippedFiles += 1;
+            continue;
+        }
+        try {
+            // Destination directory validation fails closed (throws) if <spoolDir>/quarantine is unsafe/symlinked.
+            if (quarantineDir === null) {
+                quarantineDir = createPrunedQuarantineDir(parent, now);
+            }
+            const destination = (0, node_path_1.join)(quarantineDir, name);
+            if ((0, node_path_1.dirname)(destination) !== quarantineDir || (0, node_path_1.basename)(destination) !== name || (0, node_fs_1.existsSync)(destination)) {
+                skippedFiles += 1;
+            }
+            else {
+                const preRename = (0, node_fs_1.lstatSync)(source);
+                if (preRename.isSymbolicLink() || !preRename.isFile()
+                    || preRename.dev !== expectedDev || preRename.ino !== expectedIno) {
+                    skippedFiles += 1;
+                }
+                else {
+                    (0, node_fs_1.renameSync)(source, destination);
+                    (0, node_fs_1.chmodSync)(destination, 0o600);
+                    quarantinedFiles += 1;
+                    quarantinedEvents += eventCount;
+                }
+            }
+        }
+        finally {
+            (0, node_fs_1.closeSync)(lock.fd);
+            try {
+                if ((0, node_fs_1.lstatSync)(lockPath).ino === lock.ino)
+                    (0, node_fs_1.unlinkSync)(lockPath);
+            }
+            catch { /* lock already removed */ }
+        }
+    }
+    return {
+        quarantined_files: quarantinedFiles,
+        quarantined_events: quarantinedEvents,
+        quarantine_dir: quarantinedFiles > 0 ? quarantineDir : null,
+        skipped_files: skippedFiles,
+    };
 }
 function quarantineLegacyNamespaces(input) {
     const location = spoolPath(input.apiKey, input.agentId);
@@ -1080,10 +1342,14 @@ function nudgeLifecycleSpool(input) {
     });
 }
 async function drainLifecycleSpool(input) {
+    const quarantine = input.quarantineDead === true
+        ? quarantineDeadLetterSpools({ apiKey: input.apiKey, agentId: input.agentId })
+        : undefined;
     const location = spoolPath(input.apiKey, input.agentId);
     const initialEvents = snapshot(location.path, location.ownsParent).events;
     if (reservedSpoolBytes(initialEvents) > MAX_SPOOL_BYTES) {
-        return lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+        const status = lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+        return quarantine ? { ...status, dead_letter_quarantine: quarantine } : status;
     }
     if (initialEvents.some((row) => row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned')) {
         mutate(location.path, location.ownsParent, (events) => {
@@ -1168,7 +1434,8 @@ async function drainLifecycleSpool(input) {
         if (deliveredStatus === -1)
             break;
     }
-    return lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+    const finalStatus = lifecycleSpoolStatus({ apiKey: input.apiKey, agentId: input.agentId });
+    return quarantine ? { ...finalStatus, dead_letter_quarantine: quarantine } : finalStatus;
 }
 /** The stored fields a lifecycle event id is bound to. */
 const PAYLOAD_FIELDS = [

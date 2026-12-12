@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const {
   chmodSync,
   existsSync,
@@ -21,6 +21,7 @@ const {
   drainLifecycleSpool,
   lifecycleSpoolStatus,
   nudgeLifecycleSpool,
+  quarantineDeadLetterSpools,
   quarantineLegacyNamespaces,
   recordLifecycleEvent,
   shouldNudgeLifecycleSpool,
@@ -2165,4 +2166,312 @@ test('3.9.100 event ids: an id names its payload, so one id never carries two pa
   assert.notEqual(a.event_id, other.event_id, 'another payload: another id');
   const fresh = payloadBoundEvent('pretool-x', { ...base });
   assert.match(fresh.occurred_at, /^\d{4}-\d{2}-\d{2}T/, 'the time is fixed when the id is made');
+});
+
+test('quarantineDeadLetterSpools moves only terminal dead-letter files, preserves active/queued/recoverable files, skips unsafe entries, and updates operator hints', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-quarantine-dead-'));
+  const home = join(directory, 'home');
+  const originalHome = process.env.HOME;
+  const originalPath = process.env.MARROW_EVENT_SPOOL_PATH;
+  const originalFetch = globalThis.fetch;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  process.env.HOME = home;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  try {
+    const activeKey = 'active-quarantine-dead-key';
+    const activeAgent = 'agent-active';
+    const spoolDir = join(home, '.marrow', 'spool');
+
+    // 1. Active namespace has 1 queued event (must NEVER be moved; drained normally).
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'active-queued-1', agent_id: activeAgent }),
+      apiKey: activeKey,
+      deferDelivery: true,
+    });
+
+    // 2. Retired agent (401 auth dead letters): 2 events, all terminal -> MUST quarantine.
+    globalThis.fetch = async () => new Response('{}', { status: 401 });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'retired-401-a', agent_id: 'codex-bob' }),
+      apiKey: 'retired-bob-key',
+    });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'retired-401-b', agent_id: 'codex-bob' }),
+      apiKey: 'retired-bob-key',
+    });
+
+    // Check operator hints on lifecycleSpoolStatus BEFORE quarantining: must mention --quarantine-dead!
+    const beforeStatus = lifecycleSpoolStatus({ apiKey: activeKey, agentId: activeAgent });
+    assert.equal(beforeStatus.other_namespaces.state, 'attention_required');
+    assert.equal(beforeStatus.other_namespaces.failed, 2);
+    assert.match(beforeStatus.other_namespaces.exact_fix, /drain-spool --quarantine-dead/);
+    assert.match(beforeStatus.other_namespaces.safe_quarantine_action, /drain-spool --quarantine-dead/);
+
+    // 3. Another namespace with 1 queued + 1 dead_letter (mixed) -> MUST skip (never drop queued).
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'mixed-401', agent_id: 'agent-mixed' }),
+      apiKey: 'mixed-key',
+    });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'mixed-queued', agent_id: 'agent-mixed' }),
+      apiKey: 'mixed-key',
+      deferDelivery: true,
+    });
+
+    // 4. Another namespace with active recoverable 400 dead letter (recovery_exhausted not set) -> MUST skip.
+    globalThis.fetch = async () => new Response('{}', { status: 400 });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'recoverable-400', agent_id: 'agent-rec' }),
+      apiKey: 'recoverable-key',
+    });
+
+    // 5. Legacy MCP file with recovery_exhausted:true and 409 server_owned -> MUST quarantine.
+    const exhaustedFile = 'mcp-11111111111111111111.json';
+    writeFileSync(join(spoolDir, exhaustedFile), JSON.stringify([
+      {
+        event_id: 'exhausted-1',
+        event_type: 'tool_completed',
+        harness: 'codex',
+        agent_id: 'retired-codex',
+        action: 'done',
+        source: 'client_self_reported',
+        occurred_at: '2026-10-08T10:00:00.000Z',
+        attempts: 3,
+        delivery_state: 'dead_letter',
+        last_status: 400,
+        recovery_attempts: 3,
+        recovery_exhausted: true,
+      },
+      {
+        event_id: 'server-owned-409',
+        event_type: 'tool_completed',
+        harness: 'codex',
+        agent_id: 'retired-codex',
+        action: 'done',
+        source: 'client_self_reported',
+        occurred_at: '2026-10-08T10:01:00.000Z',
+        attempts: 1,
+        delivery_state: 'dead_letter',
+        last_status: 409,
+        server_owned: true,
+      },
+    ]), { mode: 0o600 });
+
+    // 6. Legacy sdk-*.json with all failed/terminal_rejection/retry_exhausted -> MUST quarantine.
+    const deadSdkFile = 'sdk-aaaaaaaaaaaaaaaaaaaa.json';
+    writeFileSync(join(spoolDir, deadSdkFile), JSON.stringify([
+      {
+        event_id: 'sdk-dead-1',
+        event_type: 'tool_completed',
+        harness: 'custom',
+        agent_id: 'old-sdk-agent',
+        action: 'legacy',
+        occurred_at: '2026-10-01T00:00:00.000Z',
+        attempts: 5,
+        delivery_state: 'failed',
+        failure_code: 'terminal_rejection',
+        last_status: 401,
+      },
+      {
+        event_id: 'sdk-dead-2',
+        event_type: 'tool_completed',
+        harness: 'custom',
+        agent_id: 'old-sdk-agent',
+        action: 'legacy',
+        occurred_at: '2026-10-01T00:01:00.000Z',
+        attempts: 5,
+        delivery_state: 'failed',
+        failure_code: 'retry_exhausted',
+      },
+    ]), { mode: 0o600 });
+
+    // 7. Legacy sdk-*.json with a pending event -> MUST skip.
+    const pendingSdkFile = 'sdk-bbbbbbbbbbbbbbbbbbbb.json';
+    writeFileSync(join(spoolDir, pendingSdkFile), JSON.stringify([
+      {
+        event_id: 'sdk-pending-1',
+        event_type: 'tool_completed',
+        harness: 'custom',
+        agent_id: 'active-sdk-agent',
+        action: 'live',
+        occurred_at: '2026-10-08T10:00:00.000Z',
+        attempts: 0,
+        delivery_state: 'pending',
+      },
+    ]), { mode: 0o600 });
+
+    // 8. Empty spool file -> MUST skip.
+    const emptyFile = 'mcp-22222222222222222222.json';
+    writeFileSync(join(spoolDir, emptyFile), '[]', { mode: 0o600 });
+
+    // 9. Unsafe entries: symlink pointing outside, weak mode (0644), corrupt JSON -> MUST skip, never follow/move.
+    const outsideTarget = join(directory, 'outside-secret.json');
+    writeFileSync(outsideTarget, JSON.stringify([{ delivery_state: 'failed', failure_code: 'terminal_rejection' }]), { mode: 0o600 });
+    const symlinkName = 'mcp-33333333333333333333.json';
+    symlinkSync(outsideTarget, join(spoolDir, symlinkName));
+
+    const weakName = 'mcp-44444444444444444444.json';
+    writeFileSync(join(spoolDir, weakName), readFileSync(join(spoolDir, exhaustedFile), 'utf8'), { mode: 0o644 });
+    chmodSync(join(spoolDir, weakName), 0o644);
+
+    const corruptName = 'sdk-cccccccccccccccccccc.json';
+    writeFileSync(join(spoolDir, corruptName), '{broken-json', { mode: 0o600 });
+
+    // Drain active namespace with quarantineDead: true.
+    let delivered = 0;
+    globalThis.fetch = async () => {
+      delivered += 1;
+      return new Response('{}', { status: 200 });
+    };
+    const drained = await drainLifecycleSpool({
+      apiKey: activeKey,
+      baseUrl: 'https://api.example.com',
+      agentId: activeAgent,
+      quarantineDead: true,
+    });
+
+    assert.equal(delivered, 1, 'active namespace queued event was delivered');
+    assert.equal(drained.pending, 0);
+    assert.ok(drained.dead_letter_quarantine);
+    assert.equal(drained.dead_letter_quarantine.quarantined_files, 3);
+    assert.equal(drained.dead_letter_quarantine.quarantined_events, 6);
+    assert.equal(drained.dead_letter_quarantine.skipped_files, 7);
+    assert.match(String(drained.dead_letter_quarantine.quarantine_dir), /quarantine[/\\]pruned-/);
+
+    const prunedDir = drained.dead_letter_quarantine.quarantine_dir;
+    const quarantinedNames = readdirSync(prunedDir).sort();
+    assert.equal(quarantinedNames.length, 3);
+    assert.ok(quarantinedNames.includes(exhaustedFile));
+    assert.ok(quarantinedNames.includes(deadSdkFile));
+    for (const qName of quarantinedNames) {
+      assert.equal(statSync(join(prunedDir, qName)).mode & 0o777, 0o600);
+    }
+
+    // Skipped files remain intact in spoolDir.
+    assert.equal(existsSync(join(spoolDir, pendingSdkFile)), true);
+    assert.equal(existsSync(join(spoolDir, emptyFile)), true);
+    assert.equal(lstatSync(join(spoolDir, symlinkName)).isSymbolicLink(), true);
+    assert.equal(existsSync(outsideTarget), true);
+    assert.equal(existsSync(join(spoolDir, weakName)), true);
+    assert.equal(existsSync(join(spoolDir, corruptName)), true);
+
+    // Running again when 0 terminal dead-letter files remain creates no new pruned-* directory.
+    const secondRun = quarantineDeadLetterSpools({ apiKey: activeKey, agentId: activeAgent });
+    assert.equal(secondRun.quarantined_files, 0);
+    assert.equal(secondRun.quarantined_events, 0);
+    assert.equal(secondRun.quarantine_dir, null);
+    assert.equal(secondRun.skipped_files, 7);
+    assert.deepEqual(readdirSync(join(spoolDir, 'quarantine')), [readdirSync(join(spoolDir, 'quarantine'))[0]]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalPath === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = originalPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('quarantineDeadLetterSpools fails closed when quarantine directory is a symlink', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-quarantine-symlink-dir-'));
+  const home = join(directory, 'home');
+  const outside = join(directory, 'outside-dir');
+  const originalHome = process.env.HOME;
+  const originalPath = process.env.MARROW_EVENT_SPOOL_PATH;
+  mkdirSync(join(home, '.marrow', 'spool'), { recursive: true, mode: 0o700 });
+  mkdirSync(outside, { recursive: true, mode: 0o700 });
+  process.env.HOME = home;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  try {
+    const spoolDir = join(home, '.marrow', 'spool');
+    const deadFile = join(spoolDir, 'sdk-dddddddddddddddddddd.json');
+    writeFileSync(deadFile, JSON.stringify([{
+      event_id: 'sdk-dead',
+      delivery_state: 'failed',
+      failure_code: 'terminal_rejection',
+    }]), { mode: 0o600 });
+    symlinkSync(outside, join(spoolDir, 'quarantine'));
+
+    assert.throws(
+      () => quarantineDeadLetterSpools({ apiKey: 'test-key', agentId: 'agent-one' }),
+      /symlinked components/,
+    );
+    assert.equal(existsSync(deadFile), true, 'dead file must not be moved through a symlinked quarantine directory');
+    assert.deepEqual(readdirSync(outside), []);
+  } finally {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalPath === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = originalPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('CLI drain-spool --quarantine-dead returns structured JSON summary, preserves queued namespaces, and rejects spool-status --quarantine-dead', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'marrow-mcp-cli-quarantine-dead-'));
+  const home = join(directory, 'home');
+  const originalHome = process.env.HOME;
+  const originalPath = process.env.MARROW_EVENT_SPOOL_PATH;
+  const originalFetch = globalThis.fetch;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  process.env.HOME = home;
+  delete process.env.MARROW_EVENT_SPOOL_PATH;
+  const cliPath = join(__dirname, '..', 'dist', 'cli.js');
+  try {
+    const activeKey = 'cli-active-key-12345';
+    const activeAgent = 'agent-cli';
+
+    // Retired agent with 401 dead letter
+    globalThis.fetch = async () => new Response('{}', { status: 401 });
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'cli-retired-401', agent_id: 'codex-bob' }),
+      apiKey: 'cli-retired-bob-key',
+    });
+
+    // Other namespace with queued event (must stay untouched!)
+    await recordLifecycleEvent({
+      ...lifecycleInput({ event_id: 'cli-other-queued', agent_id: 'agent-other' }),
+      apiKey: 'cli-other-live-key',
+      deferDelivery: true,
+    });
+
+    const env = {
+      ...process.env,
+      HOME: home,
+      MARROW_API_KEY: activeKey,
+      MARROW_AGENT_ID: activeAgent,
+    };
+    delete env.MARROW_EVENT_SPOOL_PATH;
+    delete env.MARROW_FLEET_AGENT_ID;
+
+    // 1. --help documents --quarantine-dead
+    const help = spawnSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8', env });
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /drain-spool \[--quarantine-dead\]/);
+
+    // 2. spool-status --quarantine-dead is rejected with exit 2 and moves nothing
+    const badStatus = spawnSync(process.execPath, [cliPath, 'spool-status', '--quarantine-dead'], { encoding: 'utf8', env });
+    assert.equal(badStatus.status, 2);
+    assert.match(badStatus.stderr, /--quarantine-dead is only supported with drain-spool/);
+    assert.equal(existsSync(join(home, '.marrow', 'spool', 'quarantine')), false);
+
+    // 3. drain-spool --quarantine-dead quarantines only the retired 401 file and preserves the queued other namespace
+    const run = spawnSync(process.execPath, [cliPath, 'drain-spool', '--quarantine-dead'], { encoding: 'utf8', env });
+    assert.equal(run.status, 0, run.stderr);
+    const parsed = JSON.parse(run.stdout);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.quarantined_files, 1);
+    assert.equal(parsed.quarantined_events, 1);
+    assert.equal(parsed.skipped_files, 1);
+    assert.match(String(parsed.quarantine_dir), /quarantine[/\\]pruned-/);
+    assert.equal(parsed.lifecycle_spool.other_namespaces.pending, 1, 'other namespace queued event must remain untouched');
+    assert.equal(parsed.lifecycle_spool.other_namespaces.failed, 0, 'retired 401 dead-letter file was moved to quarantine');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalPath === undefined) delete process.env.MARROW_EVENT_SPOOL_PATH;
+    else process.env.MARROW_EVENT_SPOOL_PATH = originalPath;
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

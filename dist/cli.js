@@ -72,6 +72,9 @@ function parseArgs() {
         if (args[i] === 'drain-spool' || args[i] === '--drain-spool') {
             result.drainSpool = true;
         }
+        if (args[i] === '--quarantine-dead') {
+            result.quarantineDead = true;
+        }
         if (args[i] === 'background-nudge') {
             result.backgroundNudge = true;
         }
@@ -250,6 +253,11 @@ async function runSpoolCommand(drain) {
         process.exitCode = 1;
         return;
     }
+    if (!drain && cliArgs.quarantineDead) {
+        process.stderr.write('Error: --quarantine-dead is only supported with drain-spool.\n');
+        process.exitCode = 2;
+        return;
+    }
     const resolved = (0, env_1.resolveMarrowEnv)({ trustedOnly: true });
     (0, env_1.emitBaseUrlNotice)(resolved);
     const apiKey = resolved.apiKey || '';
@@ -259,14 +267,27 @@ async function runSpoolCommand(drain) {
         return;
     }
     const baseUrl = (0, index_1.validateBaseUrl)(resolved.baseUrl || 'https://api.getmarrow.ai');
-    try {
-        (0, lifecycle_spool_1.quarantineLegacyNamespaces)({ apiKey, agentId: resolved.agentId || undefined });
+    let quarantineSummary;
+    if (drain && cliArgs.quarantineDead) {
+        try {
+            quarantineSummary = (0, lifecycle_spool_1.quarantineDeadLetterSpools)({ apiKey, agentId: resolved.agentId || undefined });
+        }
+        catch (error) {
+            process.stderr.write(`Error: ${(0, redact_1.redactSensitiveText)(error instanceof Error ? error.message : String(error))}\n`);
+            process.exitCode = 1;
+            return;
+        }
     }
-    catch { /* owner-only quarantine is best effort */ }
+    else {
+        try {
+            (0, lifecycle_spool_1.quarantineLegacyNamespaces)({ apiKey, agentId: resolved.agentId || undefined });
+        }
+        catch { /* owner-only quarantine is best effort */ }
+    }
     const status = drain
         ? await (0, lifecycle_spool_1.drainLifecycleSpool)({ apiKey, baseUrl, agentId: resolved.agentId || undefined })
         : (0, lifecycle_spool_1.lifecycleSpoolStatus)({ apiKey, agentId: resolved.agentId || undefined });
-    const outcome = (0, spool_command_1.lifecycleSpoolCommandOutcome)(status, drain);
+    const outcome = (0, spool_command_1.lifecycleSpoolCommandOutcome)(status, drain, quarantineSummary);
     process.stdout.write(`${JSON.stringify(outcome.output, null, 2)}\n`);
     if (outcome.exitCode !== 0)
         process.exitCode = outcome.exitCode;
@@ -311,7 +332,8 @@ Commands:
   setup                     hooks-only setup; needs the key first and writes nothing without it
   ping                      check live read latency, last success and local backlog
   spool-status              show the local lifecycle spool
-  drain-spool               deliver the local lifecycle spool
+  drain-spool [--quarantine-dead]
+                            deliver the local lifecycle spool (--quarantine-dead quarantines terminal dead-letter files)
   loop-guard-self-test      offline check of the local session loop guard
   audit-bundle [options]    fetch a paginated signed compliance audit bundle
   keys <create|list|get|rotate|revoke|audit>   manage API keys

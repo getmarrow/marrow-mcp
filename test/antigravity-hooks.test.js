@@ -21,9 +21,11 @@ const {
   antigravityPreActionHookOutput,
   preActionHookOutput,
   classifyTool,
+  PRE_ACTION_CONTROL_TIMEOUT_MS,
 } = require('../dist/hook-pre-action');
 const {
   preToolBudgetMs,
+  preToolDeadline,
   settleBudgetMs,
 } = require('../dist/host-approval');
 
@@ -263,8 +265,10 @@ test('Antigravity PreToolUse output formatters emit strict protojson shapes only
   assert.match(denied.reason, /policy block/);
   assert.deepEqual(Object.keys(denied).sort(), ['decision', 'reason']);
 
-  assert.equal(preToolBudgetMs('antigravity'), 4_000);
-  assert.equal(settleBudgetMs('antigravity'), 4_000);
+  assert.equal(preToolBudgetMs('antigravity'), 14_000);
+  assert.equal(settleBudgetMs('antigravity'), 9_000);
+  assert.equal(preToolBudgetMs('antigravity'), preToolBudgetMs('claude-code'));
+  assert.equal(settleBudgetMs('antigravity'), settleBudgetMs('claude-code'));
 });
 
 test('CLI antigravity hooks emit strict protojson across PreToolUse, PostToolUse, and Stop', () => {
@@ -627,5 +631,53 @@ test('Antigravity read-only native tools and read-only research invoke_subagent 
     assert.equal(c.readOnly, false, JSON.stringify(tool_input));
     assert.equal(c.protected, true, JSON.stringify(tool_input));
     assert.equal(c.risk, 'high', JSON.stringify(tool_input));
+  }
+});
+
+test('Antigravity PreToolUse budget matches Claude Code (14s/9s) and keeps .marrow security boundaries strictly intact', () => {
+  // Deadline gives Antigravity the full 14_000ms budget (matching claude-code) so controlTimeoutMs reaches PRE_ACTION_CONTROL_TIMEOUT_MS (8_000ms).
+  assert.equal(preToolBudgetMs('antigravity'), 14_000);
+  assert.equal(settleBudgetMs('antigravity'), 9_000);
+  const start = Date.now() - Math.round(process.uptime() * 1000);
+  const agyDeadline = preToolDeadline('antigravity') - start;
+  const claudeDeadline = preToolDeadline('claude-code') - start;
+  assert.ok(Math.abs(agyDeadline - 14_000) <= 50, `expected ~14000ms deadline, got ${agyDeadline}`);
+  assert.ok(Math.abs(agyDeadline - claudeDeadline) <= 50, `expected parity with claude-code (${claudeDeadline}ms), got ${agyDeadline}ms`);
+  assert.ok(preToolBudgetMs('antigravity') - 400 >= PRE_ACTION_CONTROL_TIMEOUT_MS, 'leaves room for full PRE_ACTION_CONTROL_TIMEOUT_MS');
+
+  const home = process.env.HOME || os.homedir();
+  const runtimeFile = path.join(home, '.marrow', 'runtime', 'mcp', '3.9.124', 'node_modules', '@getmarrow', 'mcp', 'dist', 'host-approval.js');
+
+  // Native read-only tools and read-only shell readers on installed runtime package files stay read-only/low-risk.
+  for (const ev of [
+    { tool_name: 'read_file', tool_input: { Path: runtimeFile } },
+    { tool_name: 'Read', tool_input: { file_path: runtimeFile } },
+    { tool_name: 'grep_search', tool_input: { SearchPath: path.dirname(runtimeFile), Query: 'antigravity' } },
+    { tool_name: 'list_dir', tool_input: { DirectoryPath: path.dirname(runtimeFile) } },
+    { tool_name: 'Bash', tool_input: { command: `cat ${runtimeFile}` } },
+    { tool_name: 'Bash', tool_input: { command: `grep -n antigravity ${runtimeFile}` } },
+  ]) {
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, true, JSON.stringify(ev));
+    assert.equal(c.protected, false, JSON.stringify(ev));
+    assert.equal(c.risk, 'low', JSON.stringify(ev));
+  }
+
+  // Mutating tools, write/exec-capable shell commands, compound bypasses, and secret/control reads MUST stay strictly protected.
+  for (const ev of [
+    { tool_name: 'edit_file', tool_input: { Path: runtimeFile, Target: '4_000', Replacement: '14_000' } },
+    { tool_name: 'write_file', tool_input: { Path: runtimeFile, Content: 'tamper' } },
+    { tool_name: 'Bash', tool_input: { command: `sed -i 's/4_000/14_000/' ${runtimeFile}` } },
+    { tool_name: 'Bash', tool_input: { command: `cat ${runtimeFile}; rm ${path.join(home, '.marrow', 'control.json')}` } },
+    { tool_name: 'Bash', tool_input: { command: `echo x > ${runtimeFile}` } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'env') } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'fleet.env') } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'credentials', 'token.txt') } },
+    { tool_name: 'read_file', tool_input: { Path: path.join(home, '.marrow', 'host-approvals', 'state.json') } },
+  ]) {
+    const c = classifyTool(ev, { keyed: true });
+    assert.equal(c.readOnly, false, `must not be readOnly: ${JSON.stringify(ev)}`);
+    assert.equal(c.protected, true, `must stay protected: ${JSON.stringify(ev)}`);
+    assert.equal(c.risk, 'high', `must stay high risk: ${JSON.stringify(ev)}`);
   }
 });
