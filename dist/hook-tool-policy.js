@@ -19,6 +19,7 @@ exports.policyReadsAllWords = policyReadsAllWords;
 exports.toolTargetPaths = toolTargetPaths;
 exports.isSecretMaterialAccess = isSecretMaterialAccess;
 exports.isSecretMaterialAccessAsNamed = isSecretMaterialAccessAsNamed;
+exports.asStrictPlainRecord = asStrictPlainRecord;
 exports.isReadOnlyResearchSubagent = isReadOnlyResearchSubagent;
 exports.isReadOnlyAntigravityCoordinationTool = isReadOnlyAntigravityCoordinationTool;
 exports.isNonActingAntigravityCoordinationTool = isNonActingAntigravityCoordinationTool;
@@ -1085,93 +1086,152 @@ function isSecretMaterialAccessAsNamed(event, printsEnvironment) {
         return analysis.verdicts.includes('secret');
     return command.split(/[\s'"`;&|<>(){}]+/).some((token) => isProtectedWriteTarget(token));
 }
+const ACTION_ONLY_KEYS = new Set(['Action']);
+const MANAGE_TASK_STATUS_KEYS = new Set(['Action', 'TaskId']);
+const UPDATE_STEPS_KEYS = new Set(['steps']);
+const UPDATE_STEP_ITEM_KEYS = new Set(['title', 'status']);
+const ASK_QUESTION_KEYS = new Set(['questions']);
+const ASK_QUESTION_ITEM_KEYS = new Set(['question', 'options', 'is_multi_select']);
+const SEND_MESSAGE_KEYS = new Set(['Recipient', 'Message']);
+const MANAGE_SUBAGENTS_KILL_KEYS = new Set(['Action', 'ConversationIds']);
+const INVOKE_RESEARCH_SUBAGENT_KEYS = new Set(['TypeName', 'Role', 'Prompt', 'Model', 'Workspace']);
+function ownField(rec, key) {
+    return Object.hasOwn(rec, key) ? rec[key] : undefined;
+}
+function asStrictPlainRecord(value, allowedKeys) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+        return null;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null)
+        return null;
+    if (Object.getOwnPropertySymbols(value).length !== 0)
+        return null;
+    const names = Object.getOwnPropertyNames(value);
+    for (const k of names) {
+        const desc = Object.getOwnPropertyDescriptor(value, k);
+        if (!desc || !Object.prototype.propertyIsEnumerable.call(value, k) || !Object.hasOwn(desc, 'value') || !allowedKeys.has(k)) {
+            return null;
+        }
+    }
+    return value;
+}
 /**
  * True only for Antigravity's built-in strictly read-only research subagent
- * (`invoke_subagent` with exact `TypeName: "research"` and no shell text fields).
- * That subagent has no write, shell, or network tools, so prompt prose mentioning
- * words like `.env` or `deploy` is non-acting delegation. Write-capable subagents
- * (`self`, custom agents, or missing/unknown `TypeName`) stay fully protected.
+ * (`invoke_subagent` with closed schema `{ TypeName: "research", Role: string,
+ * Prompt: string, Model?: string, Workspace?: "inherit" }`, plain object only,
+ * no `mcp_context`, and no adapter truncation). Non-inherit workspaces (`branch`,
+ * `share`), extra keys (`cmd`, `Path`), or write-capable subagents (`self`, custom,
+ * missing/unknown `TypeName`) stay fully protected.
  */
 function isReadOnlyResearchSubagent(event) {
-    if (event.input_truncated === true || isMcpHookTool(event.tool_name))
+    if (event.input_truncated === true || event.mcp_context != null || isMcpHookTool(event.tool_name))
         return false;
     if (event.tool_name !== 'invoke_subagent')
         return false;
-    const input = asRecord(event.tool_input);
-    if (!input || input.TypeName !== 'research')
-        return false;
     if (shellTexts(event).length > 0)
         return false;
-    return true;
+    const input = asStrictPlainRecord(event.tool_input, INVOKE_RESEARCH_SUBAGENT_KEYS);
+    if (!input)
+        return false;
+    const typeName = ownField(input, 'TypeName');
+    const role = ownField(input, 'Role');
+    const prompt = ownField(input, 'Prompt');
+    const model = ownField(input, 'Model');
+    const workspace = ownField(input, 'Workspace');
+    return typeName === 'research'
+        && typeof role === 'string'
+        && typeof prompt === 'string'
+        && (model === undefined || typeof model === 'string')
+        && (workspace === undefined || workspace === 'inherit');
 }
 /**
  * True only for Antigravity's built-in strictly read-only UI and coordination
- * tools (`update_steps` with exact `{ steps: unknown[] }`, `ask_question` with
- * exact `{ questions: unknown[] }`, `manage_subagents` with exact
- * `{ Action: "list" }`, and `manage_task` with exact `{ Action: "list" }` or
- * `{ Action: "status", TaskId?: string }`) carrying no shell text fields and
- * no adapter truncation/trimming (`input_truncated`). Mutating actions (`kill`,
- * `kill_all`, `send_input`), extra keys, MCP/case/padding spoofs, or injected
- * `command`/`script` fields stay governed.
+ * tools with closed plain-object top-level and element schemas (`update_steps`,
+ * `ask_question`, `manage_subagents` `{ Action: "list" }`, and `manage_task`
+ * `{ Action: "list" }` or `{ Action: "status", TaskId?: string }`), no
+ * `mcp_context`, no shell text fields, and no `input_truncated`.
  */
 function isReadOnlyAntigravityCoordinationTool(event) {
-    if (event.input_truncated === true || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
+    if (event.input_truncated === true || event.mcp_context != null || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
         return false;
     const name = event.tool_name;
-    const input = asRecord(event.tool_input);
-    if (!input)
-        return false;
     if (name === 'update_steps') {
-        return Array.isArray(input.steps) && Object.keys(input).every((k) => k === 'steps');
+        const input = asStrictPlainRecord(event.tool_input, UPDATE_STEPS_KEYS);
+        if (!input)
+            return false;
+        const steps = ownField(input, 'steps');
+        if (!Array.isArray(steps) || steps.length > 64)
+            return false;
+        return steps.every((item) => {
+            const step = asStrictPlainRecord(item, UPDATE_STEP_ITEM_KEYS);
+            return step !== null
+                && typeof ownField(step, 'title') === 'string'
+                && typeof ownField(step, 'status') === 'string';
+        });
     }
     if (name === 'ask_question') {
-        return Array.isArray(input.questions) && Object.keys(input).every((k) => k === 'questions');
+        const input = asStrictPlainRecord(event.tool_input, ASK_QUESTION_KEYS);
+        if (!input)
+            return false;
+        const questions = ownField(input, 'questions');
+        if (!Array.isArray(questions) || questions.length > 32)
+            return false;
+        return questions.every((item) => {
+            const q = asStrictPlainRecord(item, ASK_QUESTION_ITEM_KEYS);
+            if (!q)
+                return false;
+            const question = ownField(q, 'question');
+            const options = ownField(q, 'options');
+            const multi = ownField(q, 'is_multi_select');
+            return typeof question === 'string'
+                && Array.isArray(options)
+                && options.length <= 64
+                && options.every((o) => typeof o === 'string')
+                && (multi === undefined || typeof multi === 'boolean');
+        });
     }
     if (name === 'manage_subagents') {
-        return input.Action === 'list' && Object.keys(input).every((k) => k === 'Action');
+        const input = asStrictPlainRecord(event.tool_input, ACTION_ONLY_KEYS);
+        return input !== null && ownField(input, 'Action') === 'list';
     }
     if (name === 'manage_task') {
-        if (input.Action === 'list') {
-            return Object.keys(input).every((k) => k === 'Action');
-        }
-        if (input.Action === 'status') {
-            return Object.keys(input).every((k) => k === 'Action' || k === 'TaskId')
-                && (input.TaskId === undefined || typeof input.TaskId === 'string');
-        }
-        return false;
+        const listInput = asStrictPlainRecord(event.tool_input, ACTION_ONLY_KEYS);
+        if (listInput && ownField(listInput, 'Action') === 'list')
+            return true;
+        const statusInput = asStrictPlainRecord(event.tool_input, MANAGE_TASK_STATUS_KEYS);
+        if (!statusInput || ownField(statusInput, 'Action') !== 'status')
+            return false;
+        const taskId = ownField(statusInput, 'TaskId');
+        return taskId === undefined || typeof taskId === 'string';
     }
     return false;
 }
 /**
  * True only for Antigravity's built-in auditable non-acting coordination calls:
- * `send_message` with exact `{ Recipient: string, Message: string }`, and
- * `manage_subagents` termination (`{ Action: "kill", ConversationIds: string[] }`
- * or `{ Action: "kill_all" }`), with no adapter truncation or extra fields.
- * Reported to Marrow (`readOnly: false`), never elevated by prose keywords.
- * `manage_task` `send_input`/`kill` is intentionally excluded so shell input
- * delivered to a background task stays subject to full keyword/shell classification.
+ * `send_message` with exact plain-object `{ Recipient: string, Message: string }`,
+ * and `manage_subagents` termination (`{ Action: "kill", ConversationIds: string[] }`
+ * with `<= 64` string IDs, or `{ Action: "kill_all" }`), with no `mcp_context`,
+ * no adapter truncation, and no extra fields.
  */
 function isNonActingAntigravityCoordinationTool(event) {
-    if (event.input_truncated === true || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
+    if (event.input_truncated === true || event.mcp_context != null || isMcpHookTool(event.tool_name) || shellTexts(event).length > 0)
         return false;
     const name = event.tool_name;
-    const input = asRecord(event.tool_input);
-    if (!input)
-        return false;
     if (name === 'send_message') {
-        return typeof input.Recipient === 'string'
-            && typeof input.Message === 'string'
-            && Object.keys(input).every((k) => k === 'Recipient' || k === 'Message');
+        const input = asStrictPlainRecord(event.tool_input, SEND_MESSAGE_KEYS);
+        return input !== null
+            && typeof ownField(input, 'Recipient') === 'string'
+            && typeof ownField(input, 'Message') === 'string';
     }
     if (name === 'manage_subagents') {
-        if (input.Action === 'kill_all') {
-            return Object.keys(input).every((k) => k === 'Action');
-        }
-        if (input.Action === 'kill') {
-            return Array.isArray(input.ConversationIds)
-                && input.ConversationIds.every((id) => typeof id === 'string')
-                && Object.keys(input).every((k) => k === 'Action' || k === 'ConversationIds');
-        }
+        const killAll = asStrictPlainRecord(event.tool_input, ACTION_ONLY_KEYS);
+        if (killAll && ownField(killAll, 'Action') === 'kill_all')
+            return true;
+        const kill = asStrictPlainRecord(event.tool_input, MANAGE_SUBAGENTS_KILL_KEYS);
+        if (!kill || ownField(kill, 'Action') !== 'kill')
+            return false;
+        const ids = ownField(kill, 'ConversationIds');
+        return Array.isArray(ids) && ids.length <= 64 && ids.every((id) => typeof id === 'string');
     }
     return false;
 }

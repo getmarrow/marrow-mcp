@@ -9,6 +9,7 @@ export type ToolPolicyEvent = {
     tool_name?: string;
     tool_input?: unknown;
     input_truncated?: boolean;
+    mcp_context?: unknown;
     [SHELL_DIALECT]?: ShellDialect;
 };
 /** The shell a command text is written in, when it is not Bash's own. */
@@ -88,33 +89,30 @@ export declare function toolTargetPaths(event: ToolPolicyEvent): string[];
 export declare function isSecretMaterialAccess(event: ToolPolicyEvent, printsEnvironment?: EnvironmentPrintCheck): boolean;
 /** isSecretMaterialAccess for the call's own tool name only (every tool before the built-ins were hooked). */
 export declare function isSecretMaterialAccessAsNamed(event: ToolPolicyEvent, printsEnvironment?: EnvironmentPrintCheck): boolean;
+export declare function asStrictPlainRecord(value: unknown, allowedKeys: ReadonlySet<string>): Record<string, unknown> | null;
 /**
  * True only for Antigravity's built-in strictly read-only research subagent
- * (`invoke_subagent` with exact `TypeName: "research"` and no shell text fields).
- * That subagent has no write, shell, or network tools, so prompt prose mentioning
- * words like `.env` or `deploy` is non-acting delegation. Write-capable subagents
- * (`self`, custom agents, or missing/unknown `TypeName`) stay fully protected.
+ * (`invoke_subagent` with closed schema `{ TypeName: "research", Role: string,
+ * Prompt: string, Model?: string, Workspace?: "inherit" }`, plain object only,
+ * no `mcp_context`, and no adapter truncation). Non-inherit workspaces (`branch`,
+ * `share`), extra keys (`cmd`, `Path`), or write-capable subagents (`self`, custom,
+ * missing/unknown `TypeName`) stay fully protected.
  */
 export declare function isReadOnlyResearchSubagent(event: ToolPolicyEvent): boolean;
 /**
  * True only for Antigravity's built-in strictly read-only UI and coordination
- * tools (`update_steps` with exact `{ steps: unknown[] }`, `ask_question` with
- * exact `{ questions: unknown[] }`, `manage_subagents` with exact
- * `{ Action: "list" }`, and `manage_task` with exact `{ Action: "list" }` or
- * `{ Action: "status", TaskId?: string }`) carrying no shell text fields and
- * no adapter truncation/trimming (`input_truncated`). Mutating actions (`kill`,
- * `kill_all`, `send_input`), extra keys, MCP/case/padding spoofs, or injected
- * `command`/`script` fields stay governed.
+ * tools with closed plain-object top-level and element schemas (`update_steps`,
+ * `ask_question`, `manage_subagents` `{ Action: "list" }`, and `manage_task`
+ * `{ Action: "list" }` or `{ Action: "status", TaskId?: string }`), no
+ * `mcp_context`, no shell text fields, and no `input_truncated`.
  */
 export declare function isReadOnlyAntigravityCoordinationTool(event: ToolPolicyEvent): boolean;
 /**
  * True only for Antigravity's built-in auditable non-acting coordination calls:
- * `send_message` with exact `{ Recipient: string, Message: string }`, and
- * `manage_subagents` termination (`{ Action: "kill", ConversationIds: string[] }`
- * or `{ Action: "kill_all" }`), with no adapter truncation or extra fields.
- * Reported to Marrow (`readOnly: false`), never elevated by prose keywords.
- * `manage_task` `send_input`/`kill` is intentionally excluded so shell input
- * delivered to a background task stays subject to full keyword/shell classification.
+ * `send_message` with exact plain-object `{ Recipient: string, Message: string }`,
+ * and `manage_subagents` termination (`{ Action: "kill", ConversationIds: string[] }`
+ * with `<= 64` string IDs, or `{ Action: "kill_all" }`), with no `mcp_context`,
+ * no adapter truncation, and no extra fields.
  */
 export declare function isNonActingAntigravityCoordinationTool(event: ToolPolicyEvent): boolean;
 /**

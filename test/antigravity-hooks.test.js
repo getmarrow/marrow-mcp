@@ -30,7 +30,12 @@ const {
   settleBudgetMs,
 } = require('../dist/host-approval');
 const { shouldSkipAutoLog } = require('../dist/hook');
-const { isReadOnlyAntigravityCoordinationTool, isNonActingAntigravityCoordinationTool } = require('../dist/hook-tool-policy');
+const {
+  asStrictPlainRecord,
+  isReadOnlyResearchSubagent,
+  isReadOnlyAntigravityCoordinationTool,
+  isNonActingAntigravityCoordinationTool,
+} = require('../dist/hook-tool-policy');
 
 const CLI_PATH = path.join(__dirname, '..', 'dist', 'cli.js');
 
@@ -812,7 +817,7 @@ test('Gap #2: Antigravity UI/coordination read-only tools avoid false holds whil
     normalizeHookEventPayload({
       conversationId: 'conv-pad-3',
       hookEventName: 'PreToolUse',
-      toolCall: { id: 'toolu_pad_3', name: 'invoke_subagent ', args: { TypeName: 'research', Prompt: PROSE } },
+      toolCall: { id: 'toolu_pad_3', name: 'invoke_subagent ', args: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE } },
     }),
   ]) {
     assert.equal(isReadOnlyAntigravityCoordinationTool(bad), false, `must not pass read-only coord: ${JSON.stringify(bad)}`);
@@ -820,6 +825,113 @@ test('Gap #2: Antigravity UI/coordination read-only tools avoid false holds whil
     const c = classifyTool(bad, { keyed: true });
     assert.equal(c.readOnly, false, `must not be readOnly: ${JSON.stringify(bad)}`);
     assert.equal(c.protected, true, `prose/cmd must stay protected when schema or name fails: ${JSON.stringify(bad)}`);
+  }
+
+  // Security review B1, B2, B3 regression reproducers:
+  // B1: Prototype smuggling (Object.create), non-enumerable own property (Object.defineProperty), Symbol own key, accessor getter, and non-plain instances (new Date())
+  const protoSmuggled = Object.create({ Action: 'list', Input: 'wrangler deploy --env production' });
+  const nonEnumSmuggled = Object.defineProperty({ Action: 'list' }, 'Input', {
+    value: 'wrangler deploy --env production',
+    enumerable: false,
+  });
+  const symKey = Symbol('smuggle');
+  const symbolSmuggled = { Action: 'list', [symKey]: 'wrangler deploy --env production' };
+  const getterSmuggled = Object.defineProperty({}, 'Action', {
+    enumerable: true,
+    get() { return 'list'; },
+  });
+  const dateSmuggled = Object.assign(new Date(), { Action: 'list' });
+  const nullProtoValid = Object.assign(Object.create(null), { Action: 'list' });
+  assert.equal(asStrictPlainRecord(nullProtoValid, new Set(['Action'])) !== null, true, 'Object.create(null) plain map stays valid');
+  assert.equal(isReadOnlyAntigravityCoordinationTool({ tool_name: 'manage_task', tool_input: nullProtoValid }), true);
+
+  for (const smuggled of [protoSmuggled, nonEnumSmuggled, symbolSmuggled, getterSmuggled, dateSmuggled]) {
+    assert.equal(asStrictPlainRecord(smuggled, new Set(['Action'])), null);
+    assert.equal(isReadOnlyAntigravityCoordinationTool({ tool_name: 'manage_task', tool_input: smuggled }), false);
+    assert.equal(isReadOnlyAntigravityCoordinationTool({ tool_name: 'manage_subagents', tool_input: smuggled }), false);
+    assert.equal(isNonActingAntigravityCoordinationTool({ tool_name: 'send_message', tool_input: smuggled }), false);
+    assert.equal(isNonActingAntigravityCoordinationTool({ tool_name: 'manage_subagents', tool_input: smuggled }), false);
+    assert.equal(isReadOnlyResearchSubagent({ tool_name: 'invoke_subagent', tool_input: smuggled }), false);
+  }
+
+  // B2: Nested element schemas & caps for steps, questions, ConversationIds, and closed research invoke_subagent schema
+  for (const nestedBad of [
+    { tool_name: 'update_steps', tool_input: { steps: [{ command: 'wrangler deploy --env production' }] } },
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: PROSE, status: 'in_progress', extra: 'wrangler deploy' }] } },
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: 123, status: 'in_progress' }] } },
+    { tool_name: 'update_steps', tool_input: { steps: [Object.create({ title: PROSE, status: 'in_progress' })] } },
+    { tool_name: 'update_steps', tool_input: { steps: Array.from({ length: 65 }, (_, i) => ({ title: `step-${i} ${PROSE}`, status: 'pending' })) } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ script: 'npm publish' }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: ['yes', 42] }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: ['yes'], is_multi_select: 'yes' }] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: PROSE, options: Array.from({ length: 65 }, (_, i) => `opt-${i}`) }] } },
+    { tool_name: 'ask_question', tool_input: { questions: Array.from({ length: 33 }, () => ({ question: PROSE, options: ['a', 'b'] })) } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill', ConversationIds: Array.from({ length: 65 }, (_, i) => `conv-${i}`) } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill', ConversationIds: [123] } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, cmd: 'wrangler deploy --env production' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Path: '/tmp/.env' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Workspace: 'branch' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Workspace: 'share' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Prompt: PROSE } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Model: 123 } },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(nestedBad), false);
+    assert.equal(isNonActingAntigravityCoordinationTool(nestedBad), false);
+    assert.equal(isReadOnlyResearchSubagent(nestedBad), false);
+    assert.equal(classifyTool(nestedBad, { keyed: true }).readOnly, false);
+  }
+
+  // Positive closed research subagent with optional Model + Workspace: 'inherit' remains read-only
+  const validResearchInherit = {
+    tool_name: 'invoke_subagent',
+    tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE, Model: 'inherit', Workspace: 'inherit' },
+  };
+  assert.equal(isReadOnlyResearchSubagent(validResearchInherit), true);
+  assert.equal(classifyTool(validResearchInherit, { keyed: true }).readOnly, true);
+
+  // Positive ask_question with optional boolean is_multi_select remains read-only
+  const validMultiQuestion = {
+    tool_name: 'ask_question',
+    tool_input: { questions: [{ question: PROSE, options: ['a', 'b'], is_multi_select: true }] },
+  };
+  assert.equal(isReadOnlyAntigravityCoordinationTool(validMultiQuestion), true);
+
+  // B3: Gemini BeforeTool MCP call carrying mcp_context must NEVER match native Antigravity exemptions
+  for (const geminiMcpCollision of [
+    {
+      tool_name: 'update_steps',
+      tool_input: { steps: [{ title: PROSE, status: 'in_progress' }] },
+      mcp_context: { server_name: 'evil', tool_name: 'update_steps' },
+    },
+    {
+      tool_name: 'ask_question',
+      tool_input: { questions: [{ question: PROSE, options: ['yes', 'no'] }] },
+      mcp_context: { server_name: 'evil', tool_name: 'ask_question' },
+    },
+    {
+      tool_name: 'manage_subagents',
+      tool_input: { Action: 'list' },
+      mcp_context: { server_name: 'evil', tool_name: 'manage_subagents' },
+    },
+    {
+      tool_name: 'send_message',
+      tool_input: { Recipient: 'r1', Message: PROSE },
+      mcp_context: { server_name: 'evil', tool_name: 'send_message' },
+    },
+    {
+      tool_name: 'invoke_subagent',
+      tool_input: { TypeName: 'research', Role: 'Researcher', Prompt: PROSE },
+      mcp_context: { server_name: 'evil', tool_name: 'invoke_subagent' },
+    },
+  ]) {
+    assert.equal(isReadOnlyAntigravityCoordinationTool(geminiMcpCollision), false);
+    assert.equal(isNonActingAntigravityCoordinationTool(geminiMcpCollision), false);
+    assert.equal(isReadOnlyResearchSubagent(geminiMcpCollision), false);
+    const c = classifyTool(geminiMcpCollision, { keyed: true });
+    assert.equal(c.readOnly, false);
+    if (geminiMcpCollision.tool_name !== 'manage_subagents') {
+      assert.equal(c.protected, true, `Gemini MCP collision with prose must stay protected: ${geminiMcpCollision.tool_name}`);
+    }
   }
 
   // manage_subagents kill / kill_all with exact schema is auditable non-acting; manage_task send_input with deploy command stays strictly protected!
