@@ -93,6 +93,7 @@ import {
   drainLifecycleSpool,
   hasDueLifecycleEvents,
   lifecycleSpoolStatus,
+  needsVersionUpgradeRecovery,
   releaseBackgroundNudgeLock,
   nudgeLifecycleSpool,
   quarantineDeadLetterSpools,
@@ -179,8 +180,9 @@ function reportLifecycleSpool(input: { apiKey: string; baseUrl?: string; agentId
     // F6: an unsafe spool path never stops the reply (closed word only); the spool itself still refuses to write.
     return { state: 'unavailable' as const, pending: 0, failed: 0, reason: 'spool_path_unsafe' as const, exact_fix: null, other_namespaces: undefined };
   }
-  if (input.baseUrl && shouldNudgeLifecycleSpool(spool)) {
-    void nudgeLifecycleSpool({ apiKey: input.apiKey, baseUrl: input.baseUrl, agentId: input.agentId });
+  if (input.baseUrl && (shouldNudgeLifecycleSpool(spool)
+    || (spool.recovery_exhausted > 0 && needsVersionUpgradeRecovery({ apiKey: input.apiKey, agentId: input.agentId, mcpVersion: MCP_ADAPTER_VERSION })))) {
+    void nudgeLifecycleSpool({ apiKey: input.apiKey, baseUrl: input.baseUrl, agentId: input.agentId, mcpVersion: MCP_ADAPTER_VERSION });
   }
   return spool;
 }
@@ -244,14 +246,14 @@ async function runBackgroundNudge(): Promise<void> {
     const baseUrl = validateBaseUrl(identity.environment.baseUrl || 'https://api.getmarrow.ai');
     // Deliver, then re-check once for events spooled while this process held the lock.
     for (let round = 0; round < 3; round += 1) {
-      await nudgeLifecycleSpool({ apiKey, baseUrl, agentId });
+      await nudgeLifecycleSpool({ apiKey, baseUrl, agentId, mcpVersion: MCP_ADAPTER_VERSION });
       if (!hasDueLifecycleEvents({ apiKey, agentId })) break;
     }
     release();
     const next = hasDueLifecycleEvents({ apiKey, agentId }) ? claimBackgroundNudgeLock({ apiKey, agentId }) : null;
     if (next) {
       nonce = next;
-      await nudgeLifecycleSpool({ apiKey, baseUrl, agentId });
+      await nudgeLifecycleSpool({ apiKey, baseUrl, agentId, mcpVersion: MCP_ADAPTER_VERSION });
     }
   } catch { /* best effort */ } finally {
     clearTimeout(watchdog);
@@ -849,6 +851,11 @@ const AUTO_ENROLL = process.env.MARROW_AUTO_ENROLL !== 'false'; // on by default
 if (!API_KEY) {
   process.stderr.write(serverKeyRequiredText(resolvedEnv.exactFix));
   process.exit(1);
+}
+
+// One-time bounded auto-drain on MCP version upgrade when recoverable dead letters exist.
+if (needsVersionUpgradeRecovery({ apiKey: API_KEY, agentId: FLEET_AGENT_ID, mcpVersion: MCP_ADAPTER_VERSION })) {
+  void nudgeLifecycleSpool({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID, mcpVersion: MCP_ADAPTER_VERSION });
 }
 
 // Where the id came from, taken from the resolution made at start (the same one that picked the key and the id).
@@ -2703,7 +2710,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         });
         // The existing bounded owner handles rejection and preserves queued
         // receipts across exit/restart. Network work never holds this response.
-        void nudgeLifecycleSpool({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID });
+        void nudgeLifecycleSpool({ apiKey: API_KEY, baseUrl: BASE_URL, agentId: FLEET_AGENT_ID, mcpVersion: MCP_ADAPTER_VERSION });
         return;
       }
 

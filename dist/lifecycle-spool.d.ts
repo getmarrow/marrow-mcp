@@ -69,6 +69,16 @@ export declare function lifecycleSpoolStatus(input: {
     agentId?: string;
 }): LifecycleSpoolStatus;
 export declare function shouldNudgeLifecycleSpool(spool: LifecycleSpoolStatus): boolean;
+/**
+ * Read-only check for whether an MCP version upgrade should trigger a single
+ * bounded recovery nudge for dead-lettered recoverable rows in the active
+ * namespace. Performs no disk writes and fails closed on unsafe/symlinked state.
+ */
+export declare function needsVersionUpgradeRecovery(input: {
+    apiKey: string;
+    agentId?: string;
+    mcpVersion?: string;
+}): boolean;
 export type DeadLetterQuarantineSummary = {
     quarantined_files: number;
     quarantined_events: number;
@@ -98,6 +108,7 @@ export declare function nudgeLifecycleSpool(input: {
     apiKey: string;
     baseUrl: string;
     agentId?: string;
+    mcpVersion?: string;
 }): Promise<void>;
 export declare function drainLifecycleSpool(input: {
     apiKey: string;

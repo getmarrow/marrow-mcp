@@ -116,9 +116,12 @@ const NUDGE_MAX_EVENTS = 40;
 const RECOVERY_MAX_ATTEMPTS = 3;
 const RECOVERY_COOLDOWN_MS = 15 * 60_000;
 const RECOVERY_MAX_EVENTS_PER_NUDGE = 5;
+const PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE = 25;
 const NAMESPACE_JSON_RE = /^mcp-[a-f0-9]{20}\.json$/;
 const NAMESPACE_LOCK_RE = /^mcp-[a-f0-9]{20}\.json\.lock$/;
 const SDK_NAMESPACE_JSON_RE = /^sdk-[A-Za-z0-9_-]{1,64}\.json$/;
+const VERSION_MARKER_FILENAME = '.mcp-spool-version';
+const SAFE_MCP_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 export const EMPTY_LEGACY_SPOOL_GRACE_MS = 60_000;
 const LOCK_WAIT_MS = 20;
 // Wall-clock wait budget for one acquisition. An attempt count stretched or shrank with
@@ -872,10 +875,18 @@ export function shouldNudgeLifecycleSpool(spool: LifecycleSpoolStatus): boolean 
 
 const MAX_AUTH_PROVEN_NAMESPACES = 128;
 const authProvenNamespaces = new Set<string>();
+const MAX_HARNESS_PROVEN_KEYS = 256;
+const harnessProvenNamespaces = new Set<string>();
+const MAX_PROVEN_EXHAUSTED_ATTEMPTS = 1024;
+const provenExhaustedAttempted = new Set<string>();
 
 function authNamespaceKey(path: string, apiKey: string, agentId?: string): string {
   const credentialHash = createHash('sha256').update(`${apiKey}:${agentId || 'account'}`).digest('hex');
   return `${path}\0${credentialHash}`;
+}
+
+function harnessNamespaceKey(path: string, apiKey: string, agentId: string | undefined, harness: string): string {
+  return `${authNamespaceKey(path, apiKey, agentId)}\0${harness}`;
 }
 
 function noteAuthProven(path: string, apiKey: string, agentId?: string): void {
@@ -895,6 +906,143 @@ function isAuthProven(path: string, apiKey: string, agentId?: string): boolean {
   return authProvenNamespaces.has(authNamespaceKey(path, apiKey, agentId));
 }
 
+function markHarnessProven(path: string, apiKey: string, agentId: string | undefined, harness?: string): void {
+  if (!harness) return;
+  const key = harnessNamespaceKey(path, apiKey, agentId, harness);
+  if (!harnessProvenNamespaces.has(key) && harnessProvenNamespaces.size >= MAX_HARNESS_PROVEN_KEYS) {
+    const oldest = harnessProvenNamespaces.values().next().value;
+    if (oldest !== undefined) harnessProvenNamespaces.delete(oldest);
+  }
+  harnessProvenNamespaces.add(key);
+}
+
+function clearHarnessProven(path: string, apiKey: string, agentId: string | undefined, harness?: string): void {
+  if (!harness) return;
+  harnessProvenNamespaces.delete(harnessNamespaceKey(path, apiKey, agentId, harness));
+}
+
+function isHarnessProven(path: string, apiKey: string, agentId: string | undefined, harness?: string): boolean {
+  if (!harness) return false;
+  return harnessProvenNamespaces.has(harnessNamespaceKey(path, apiKey, agentId, harness));
+}
+
+function provenExhaustedKey(path: string, apiKey: string, agentId: string | undefined, eventId: string): string {
+  return `${authNamespaceKey(path, apiKey, agentId)}\0${eventId}`;
+}
+
+function noteProvenExhaustedAttempted(path: string, apiKey: string, agentId: string | undefined, eventId: string): void {
+  const key = provenExhaustedKey(path, apiKey, agentId, eventId);
+  if (!provenExhaustedAttempted.has(key) && provenExhaustedAttempted.size >= MAX_PROVEN_EXHAUSTED_ATTEMPTS) {
+    const oldest = provenExhaustedAttempted.values().next().value;
+    if (oldest !== undefined) provenExhaustedAttempted.delete(oldest);
+  }
+  provenExhaustedAttempted.add(key);
+}
+
+function hasProvenExhaustedAttempted(path: string, apiKey: string, agentId: string | undefined, eventId: string): boolean {
+  return provenExhaustedAttempted.has(provenExhaustedKey(path, apiKey, agentId, eventId));
+}
+
+function normalizeMcpVersion(value?: string): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return SAFE_MCP_VERSION_RE.test(trimmed) ? trimmed : null;
+}
+
+function readSafeVersionMarker(spoolDir: string): { ok: boolean; version: string | null } {
+  const markerPath = join(spoolDir, VERSION_MARKER_FILENAME);
+  const uid = currentUid();
+  let before;
+  try {
+    before = lstatSync(markerPath);
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+    if (code === 'ENOENT') return { ok: true, version: null };
+    return { ok: false, version: null };
+  }
+  if (before.isSymbolicLink() || !before.isFile()) return { ok: false, version: null };
+  if (uid !== null && before.uid !== uid) return { ok: false, version: null };
+  if ((before.mode & 0o077) !== 0) return { ok: false, version: null };
+  if (before.size > 128) return { ok: false, version: null };
+  let fd: number | null = null;
+  try {
+    fd = openSync(markerPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return { ok: false, version: null };
+    if (uid !== null && opened.uid !== uid) return { ok: false, version: null };
+    if ((opened.mode & 0o077) !== 0) return { ok: false, version: null };
+    if (opened.size > 128) return { ok: false, version: null };
+    const stored = readFileSync(fd, 'utf8').trim();
+    return { ok: true, version: stored || null };
+  } catch {
+    return { ok: false, version: null };
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+function tryAdvanceVersionMarker(location: { path: string; ownsParent: boolean }, mcpVersion: string): boolean {
+  if (!location.ownsParent) return false;
+  const spoolDir = resolve(dirname(location.path));
+  try {
+    ensureParent(location.path, true);
+  } catch {
+    return false;
+  }
+  const current = readSafeVersionMarker(spoolDir);
+  if (!current.ok || current.version === mcpVersion) return false;
+  const markerPath = join(spoolDir, VERSION_MARKER_FILENAME);
+  const temporary = `${markerPath}.${process.pid}.${randomUUID()}.tmp`;
+  const uid = currentUid();
+  try {
+    writeFileSync(temporary, `${mcpVersion}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, 0o600);
+    try {
+      const targetStat = lstatSync(markerPath);
+      if (targetStat.isSymbolicLink() || !targetStat.isFile()) return false;
+      if (uid !== null && targetStat.uid !== uid) return false;
+      if ((targetStat.mode & 0o077) !== 0) return false;
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      if (code !== 'ENOENT') return false;
+    }
+    renameSync(temporary, markerPath);
+    chmodSync(markerPath, 0o600);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try { rmSync(temporary, { force: true }); } catch {}
+  }
+}
+
+/**
+ * Read-only check for whether an MCP version upgrade should trigger a single
+ * bounded recovery nudge for dead-lettered recoverable rows in the active
+ * namespace. Performs no disk writes and fails closed on unsafe/symlinked state.
+ */
+export function needsVersionUpgradeRecovery(input: {
+  apiKey: string;
+  agentId?: string;
+  mcpVersion?: string;
+}): boolean {
+  const version = normalizeMcpVersion(input.mcpVersion);
+  if (!version) return false;
+  const location = spoolPath(input.apiKey, input.agentId);
+  if (!location.ownsParent) return false;
+  try {
+    if (!existsSync(location.path)) return false;
+    const spoolDir = resolve(dirname(location.path));
+    if (!isPrivateOwnedDirectory(spoolDir)) return false;
+    const marker = readSafeVersionMarker(spoolDir);
+    if (!marker.ok || marker.version === version) return false;
+    const inspected = readInventoryFile(location.path);
+    return inspected.events.some((row) => row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'recoverable');
+  } catch {
+    return false;
+  }
+}
+
 async function attemptQueuedDelivery(input: {
   path: string;
   ownsParent: boolean;
@@ -909,8 +1057,15 @@ async function attemptQueuedDelivery(input: {
   if (reservedSpoolBytes(input.rows ?? snapshot(input.path, input.ownsParent).events) > MAX_SPOOL_BYTES) return { status: -1 };
   const result = await deliver(input.baseUrl, input.apiKey, input.event, input.timeoutMs);
   const { status } = result;
-  if (status >= 200 && status < 300) noteAuthProven(input.path, input.apiKey, input.agentId);
-  else if (status === 401 || status === 403) clearAuthProven(input.path, input.apiKey, input.agentId);
+  if (status >= 200 && status < 300) {
+    noteAuthProven(input.path, input.apiKey, input.agentId);
+    markHarnessProven(input.path, input.apiKey, input.agentId, input.event.harness);
+  } else if (status === 401 || status === 403) {
+    clearAuthProven(input.path, input.apiKey, input.agentId);
+    clearHarnessProven(input.path, input.apiKey, input.agentId, input.event.harness);
+  } else if (status === 400 || status === 422) {
+    clearHarnessProven(input.path, input.apiKey, input.agentId, input.event.harness);
+  }
   let rows: StoredEvent[] = [];
   const written = mutate(input.path, input.ownsParent, (events) => {
     // The persisted rows after this write, returned so callers need not lock again to read them.
@@ -1231,61 +1386,199 @@ async function recoverLifecycleDeadLetters(input: {
   apiKey: string;
   baseUrl: string;
   agentId?: string;
+  mcpVersion?: string;
 }, deadline: number): Promise<void> {
   const location = spoolPath(input.apiKey, input.agentId);
-  if (reservedSpoolBytes(snapshot(location.path, location.ownsParent).events) > MAX_SPOOL_BYTES) return;
-  const now = Date.now();
-  const recovered = mutate(location.path, location.ownsParent, (events) => {
-    const selected: StoredEvent[] = [];
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const row = events[index];
-      if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned') {
-        // The server already holds durable evidence for 409 rows; prune them so
-        // they never leak slots toward MAX_EVENTS.
-        events.splice(index, 1);
+  const initialEvents = snapshot(location.path, location.ownsParent).events;
+  if (reservedSpoolBytes(initialEvents) > MAX_SPOOL_BYTES) return;
+
+  // Trigger 2: MCP version upgrade grants one bounded recovery pass per version
+  // for recoverable dead letters in the active namespace (aborting on first failure).
+  const normalizedVersion = normalizeMcpVersion(input.mcpVersion);
+  const hasRecoverableDeadLetters = initialEvents.some(
+    (row) => row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'recoverable',
+  );
+  let ranVersionUpgrade = false;
+  if (normalizedVersion && location.ownsParent && hasRecoverableDeadLetters
+    && tryAdvanceVersionMarker(location, normalizedVersion)) {
+    ranVersionUpgrade = true;
+    mutate(location.path, location.ownsParent, (events) => {
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        const row = events[index];
+        if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned') {
+          events.splice(index, 1);
+          continue;
+        }
+        if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'recoverable') {
+          delete row.recovery_exhausted;
+          row.recovery_attempts = 0;
+          delete row.last_recovery_at;
+        }
       }
-    }
-    for (const row of events) {
-      if (row.delivery_state !== 'dead_letter') continue;
-      const classification = deadLetterClass(row);
-      if (classification === 'server_owned') continue;
-      if (classification === 'auth') continue;
-      if (row.recovery_exhausted === true) continue;
-      const attempts = row.recovery_attempts ?? 0;
-      if (attempts >= RECOVERY_MAX_ATTEMPTS) {
-        row.recovery_exhausted = true;
-        continue;
-      }
-      if (row.last_recovery_at && now - Date.parse(row.last_recovery_at) < RECOVERY_COOLDOWN_MS) continue;
-      if (selected.length >= RECOVERY_MAX_EVENTS_PER_NUDGE) continue;
-      row.delivery_state = 'queued';
-      row.attempts = 0;
-      delete row.last_status;
-      delete row.last_attempt_at;
-      delete row.next_attempt_at;
-      delete row.retry_reason;
-      delete row.retry_blocked;
-      row.recovery_attempts = attempts + 1;
-      row.last_recovery_at = new Date(now).toISOString();
-      selected.push({ ...row });
-    }
-    return selected;
-  }).result;
-  const remainingMs = deadline - Date.now();
-  if (recovered.length > 0 && remainingMs > 0) {
-    await drainLifecycleSpool({
-      ...input,
-      maxEvents: recovered.length,
-      budgetMs: remainingMs,
-      requestTimeoutMs: PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS,
-      retryDeadLetters: false,
-      retryWithinBudget: false,
     });
+    const upgradeAttempted = new Set<string>();
+    for (let slot = 0; slot < PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE; slot += 1) {
+      const leftMs = deadline - Date.now();
+      if (leftMs <= 0) break;
+      const attemptNow = Date.now();
+      const candidate = mutate(location.path, location.ownsParent, (events) => {
+        if (spoolHoldUntil(events, attemptNow) > attemptNow) return undefined;
+        for (const row of events) {
+          if (row.delivery_state !== 'dead_letter' || deadLetterClass(row) !== 'recoverable') continue;
+          if (upgradeAttempted.has(row.event_id)) continue;
+          row.delivery_state = 'queued';
+          row.attempts = 0;
+          delete row.last_status;
+          delete row.last_attempt_at;
+          delete row.next_attempt_at;
+          delete row.retry_reason;
+          delete row.retry_blocked;
+          row.recovery_attempts = 1;
+          row.last_recovery_at = new Date(attemptNow).toISOString();
+          return { ...row };
+        }
+        return undefined;
+      }).result;
+      if (!candidate) break;
+      upgradeAttempted.add(candidate.event_id);
+      const attemptTimeoutMs = Math.min(PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS, deadline - Date.now());
+      if (attemptTimeoutMs <= 0) break;
+      const { status } = await attemptQueuedDelivery({
+        path: location.path,
+        ownsParent: location.ownsParent,
+        apiKey: input.apiKey,
+        baseUrl: input.baseUrl,
+        agentId: input.agentId,
+        event: candidate,
+        timeoutMs: attemptTimeoutMs,
+      });
+      if (status < 200 || (status >= 300 && status !== 409)) break;
+    }
+    return;
+  }
+
+  // Trigger 1: Same-harness 2xx proof bypasses the 15-min cooldown and drains up
+  // to PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE recoverable (including one retry for
+  // recovery_exhausted) rows sequentially, aborting and revoking proof on the
+  // first non-2xx/non-409 failure.
+  let provenDrained = 0;
+  let provenAborted = false;
+  if (!ranVersionUpgrade && deadline - Date.now() > 0) {
+    const provenAttempted = new Set<string>();
+    for (let slot = 0; slot < PROVEN_RECOVERY_MAX_EVENTS_PER_NUDGE; slot += 1) {
+      const leftMs = deadline - Date.now();
+      if (leftMs <= 0) break;
+      const attemptNow = Date.now();
+      const candidate = mutate(location.path, location.ownsParent, (events) => {
+        for (let index = events.length - 1; index >= 0; index -= 1) {
+          if (events[index].delivery_state === 'dead_letter' && deadLetterClass(events[index]) === 'server_owned') {
+            events.splice(index, 1);
+          }
+        }
+        if (spoolHoldUntil(events, attemptNow) > attemptNow) return undefined;
+        for (const row of events) {
+          if (row.delivery_state !== 'dead_letter' || deadLetterClass(row) !== 'recoverable') continue;
+          if (!isHarnessProven(location.path, input.apiKey, input.agentId, row.harness)) continue;
+          if (provenAttempted.has(row.event_id)) continue;
+          if (row.recovery_exhausted === true) {
+            if (hasProvenExhaustedAttempted(location.path, input.apiKey, input.agentId, row.event_id)) continue;
+            noteProvenExhaustedAttempted(location.path, input.apiKey, input.agentId, row.event_id);
+            delete row.recovery_exhausted;
+            row.recovery_attempts = Math.min(MAX_ATTEMPTS, Math.max(RECOVERY_MAX_ATTEMPTS, (row.recovery_attempts ?? 0) + 1));
+          } else {
+            row.recovery_attempts = Math.min(MAX_ATTEMPTS, (row.recovery_attempts ?? 0) + 1);
+          }
+          row.delivery_state = 'queued';
+          row.attempts = 0;
+          delete row.last_status;
+          delete row.last_attempt_at;
+          delete row.next_attempt_at;
+          delete row.retry_reason;
+          delete row.retry_blocked;
+          row.last_recovery_at = new Date(attemptNow).toISOString();
+          return { ...row };
+        }
+        return undefined;
+      }).result;
+      if (!candidate) break;
+      provenAttempted.add(candidate.event_id);
+      const attemptTimeoutMs = Math.min(PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS, deadline - Date.now());
+      if (attemptTimeoutMs <= 0) break;
+      const { status } = await attemptQueuedDelivery({
+        path: location.path,
+        ownsParent: location.ownsParent,
+        apiKey: input.apiKey,
+        baseUrl: input.baseUrl,
+        agentId: input.agentId,
+        event: candidate,
+        timeoutMs: attemptTimeoutMs,
+      });
+      provenDrained += 1;
+      if (status < 200 || (status >= 300 && status !== 409)) {
+        clearHarnessProven(location.path, input.apiKey, input.agentId, candidate.harness);
+        provenAborted = true;
+        break;
+      }
+    }
+  }
+
+  let recoveredCount = 0;
+  if (!ranVersionUpgrade && !provenAborted && provenDrained < RECOVERY_MAX_EVENTS_PER_NUDGE) {
+    const standardCap = RECOVERY_MAX_EVENTS_PER_NUDGE - provenDrained;
+    const now = Date.now();
+    const recovered = mutate(location.path, location.ownsParent, (events) => {
+      const selected: StoredEvent[] = [];
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        const row = events[index];
+        if (row.delivery_state === 'dead_letter' && deadLetterClass(row) === 'server_owned') {
+          // The server already holds durable evidence for 409 rows; prune them so
+          // they never leak slots toward MAX_EVENTS.
+          events.splice(index, 1);
+        }
+      }
+      for (const row of events) {
+        if (row.delivery_state !== 'dead_letter') continue;
+        const classification = deadLetterClass(row);
+        if (classification === 'server_owned') continue;
+        if (classification === 'auth') continue;
+        if (row.recovery_exhausted === true) continue;
+        const attempts = row.recovery_attempts ?? 0;
+        if (attempts >= RECOVERY_MAX_ATTEMPTS) {
+          row.recovery_exhausted = true;
+          continue;
+        }
+        if (row.last_recovery_at && now - Date.parse(row.last_recovery_at) < RECOVERY_COOLDOWN_MS) continue;
+        if (selected.length >= standardCap) continue;
+        row.delivery_state = 'queued';
+        row.attempts = 0;
+        delete row.last_status;
+        delete row.last_attempt_at;
+        delete row.next_attempt_at;
+        delete row.retry_reason;
+        delete row.retry_blocked;
+        row.recovery_attempts = attempts + 1;
+        row.last_recovery_at = new Date(now).toISOString();
+        selected.push({ ...row });
+      }
+      return selected;
+    }).result;
+    recoveredCount = recovered.length;
+    const remainingMs = deadline - Date.now();
+    if (recovered.length > 0 && remainingMs > 0) {
+      await drainLifecycleSpool({
+        ...input,
+        maxEvents: recovered.length,
+        budgetMs: remainingMs,
+        requestTimeoutMs: PASSIVE_BACKGROUND_DELIVERY_TIMEOUT_MS,
+        retryDeadLetters: false,
+        retryWithinBudget: false,
+      });
+    }
   }
   // When a delivery on this exact (spool file, apiKey, agentId) namespace has
   // succeeded with 2xx, allow bounded passive recovery of same-namespace auth
   // dead letters one at a time, aborting immediately if 401/403 recurs.
-  const remainingSlots = RECOVERY_MAX_EVENTS_PER_NUDGE - recovered.length;
+  const remainingSlots = RECOVERY_MAX_EVENTS_PER_NUDGE - (provenDrained + recoveredCount);
   if (remainingSlots <= 0 || !isAuthProven(location.path, input.apiKey, input.agentId)) return;
   for (let slot = 0; slot < remainingSlots; slot += 1) {
     const authLeftMs = deadline - Date.now();
@@ -1335,6 +1628,7 @@ export function nudgeLifecycleSpool(input: {
   apiKey: string;
   baseUrl: string;
   agentId?: string;
+  mcpVersion?: string;
 }): Promise<void> {
   if (nudgeInFlight) return Promise.resolve();
   nudgeInFlight = true;
