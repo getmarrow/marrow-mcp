@@ -1418,10 +1418,7 @@ export function selfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProte
   try { return resolveSelfProtectKind(event, cwd); } catch { return UNRESOLVED; }
 }
 
-function resolveSelfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProtectKind | null {
-  // Resolve relative words against both the event folder and process.cwd() so an event cwd can only tighten, never loosen, self-protection.
-  const folder = cwd && isAbsolute(cwd) ? cwd : process.cwd();
-  const folders = [...new Set([folder, process.cwd()])];
+function resolveSelfProtectKindInFolder(event: ToolPolicyEvent, folder: string): SelfProtectKind | null {
   const budget: Budget = { left: MAX_FS_CALLS, real: new Map(), deadline: Date.now() + MAX_RESOLVE_MS };
   if (isShellTextTool(event)) {
     const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input as Record<string, unknown> : {};
@@ -1432,7 +1429,7 @@ function resolveSelfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProte
     let found: SelfProtectKind | null = null;
     for (const text of texts) {
       for (const dialect of dialects) {
-        found = stricter(found, shellKind(text, { folders, budget, depth: 0, chain: { vars: new Map(), lost: false, moved: false, links: new Map() } }, dialect));
+        found = stricter(found, shellKind(text, { folders: [folder], budget, depth: 0, chain: { vars: new Map(), lost: false, moved: false, links: new Map() } }, dialect));
         if (found === 'marrow-control') return found;
       }
     }
@@ -1440,8 +1437,18 @@ function resolveSelfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProte
   }
   let found: SelfProtectKind | null = null;
   for (const target of toolTargetPaths(event)) {
-    found = stricter(found, stricter(pathKind(target, folders, budget), sharedInodeKind(target, folders, budget)));
+    found = stricter(found, stricter(pathKind(target, [folder], budget), sharedInodeKind(target, [folder], budget)));
     if (found === 'marrow-control') return found;
   }
   return found;
+}
+
+function resolveSelfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProtectKind | null {
+  // Relative words are resolved against the event folder; without one, against the folder the hook runs in (as the system would).
+  const processFolder = process.cwd();
+  const folder = cwd && isAbsolute(cwd) ? cwd : processFolder;
+  const primary = resolveSelfProtectKindInFolder(event, folder);
+  if (primary === 'marrow-control' || folder === processFolder) return primary;
+  // Defense-in-depth: an event cwd can never loosen marrow-control self-protection when process.cwd() is a control/hook folder.
+  return resolveSelfProtectKindInFolder(event, processFolder) === 'marrow-control' ? 'marrow-control' : primary;
 }
