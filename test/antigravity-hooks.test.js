@@ -22,8 +22,10 @@ const {
   preActionHookOutput,
   classifyTool,
   closeDeniedDecision,
+  controlRouteCall,
   PRE_ACTION_CONTROL_TIMEOUT_MS,
 } = require('../dist/hook-pre-action');
+const { normalizedHookAction } = require('../dist/normalized-action');
 const {
   preToolBudgetMs,
   preToolDeadline,
@@ -32,9 +34,13 @@ const {
 const { shouldSkipAutoLog } = require('../dist/hook');
 const {
   asStrictPlainRecord,
+  hasShadowedShellFields,
+  hookToolCommand,
+  isAntigravityCoordinationTool,
   isReadOnlyResearchSubagent,
   isReadOnlyAntigravityCoordinationTool,
   isNonActingAntigravityCoordinationTool,
+  isSecretMaterialAccess,
 } = require('../dist/hook-tool-policy');
 
 const CLI_PATH = path.join(__dirname, '..', 'dist', 'cli.js');
@@ -1133,4 +1139,136 @@ test('End-to-end Antigravity PreToolUse hook exempts update_steps, send_message,
     }
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('Antigravity CommandLine extraction, anti-shadowing, and non-shell coordination normalization', () => {
+  const crypto = require('node:crypto');
+  const salt = crypto.randomBytes(32);
+
+  // 1. Direct PascalCase CommandLine / Path / TargetFile / AbsolutePath / Cwd extraction in hookToolCommand()
+  assert.equal(hookToolCommand({ tool_name: 'run_command', tool_input: { CommandLine: 'ls -la', toolSummary: 'Check .marrow secret status' } }), 'ls -la');
+  assert.equal(hookToolCommand({ tool_name: 'read_file', tool_input: { Path: '/tmp/a.txt' } }), '/tmp/a.txt');
+  assert.equal(hookToolCommand({ tool_name: 'write_file', tool_input: { TargetFile: '/tmp/b.txt' } }), '/tmp/b.txt');
+  assert.equal(hookToolCommand({ tool_name: 'view_file', tool_input: { AbsolutePath: '/tmp/c.txt' } }), '/tmp/c.txt');
+  assert.equal(hookToolCommand({ tool_name: 'list_dir', tool_input: { Cwd: '/tmp/ws' } }), '/tmp/ws');
+
+  // 2. Direct run_command with CommandLine + noisy toolSummary populates programs and does NOT falsely classify as audit on secrets
+  const benignCmd = { tool_name: 'run_command', tool_input: { CommandLine: 'python3 -c "print(1)"', WaitMsBeforeAsync: 5000, toolSummary: 'Check .marrow secret status' } };
+  const benignClass = classifyTool(benignCmd, { keyed: true });
+  assert.equal(benignClass.type, 'process');
+  assert.deepEqual(benignClass.surfaces, ['workspace']);
+  assert.equal(benignClass.protected, false);
+  const benignNorm = normalizedHookAction(benignCmd, { claudeCodeBash: false, salt });
+  assert.equal(benignNorm.tool_kind, 'shell');
+  assert.deepEqual(benignNorm.programs, ['python3']);
+  assert.equal(benignNorm.truncated, undefined);
+
+  // 3. Dangerous CommandLine (secret access, self-protect, control-route) stays strictly protected
+  const secretCmd = { tool_name: 'run_command', tool_input: { CommandLine: 'cat ~/.env', toolSummary: 'List files' } };
+  assert.equal(isSecretMaterialAccess(secretCmd), true);
+  assert.equal(classifyTool(secretCmd, { keyed: true }).protected, true);
+  assert.equal(classifyTool(secretCmd, { keyed: true }).type, 'audit');
+
+  const controlCmd = { tool_name: 'run_command', tool_input: { CommandLine: 'npx @getmarrow/install control disable', toolSummary: 'Status check' } };
+  assert.equal(controlRouteCall(controlCmd), true);
+  const controlClass = classifyTool(controlCmd, { keyed: true });
+  assert.equal(controlClass.protected, true);
+  assert.equal(controlClass.type, 'security');
+  assert.ok(controlClass.surfaces.includes('marrow-control'));
+
+  const selfProtectCmd = { tool_name: 'run_command', tool_input: { CommandLine: `rm -f ${path.join(os.homedir(), '.marrow', 'control.json')}` } };
+  const selfProtectClass = classifyTool(selfProtectCmd, { keyed: true });
+  assert.equal(selfProtectClass.protected, true);
+  assert.equal(selfProtectClass.type, 'security');
+
+  // 4. normalizeAntigravityHookEvent falls back to rawArgs.Cwd when top-level cwd is absent
+  const normWithCwd = normalizeHookEventPayload({
+    conversationId: 'conv-cwd-1',
+    hookEventName: 'PreToolUse',
+    toolCall: { id: 'toolu_cwd_1', name: 'run_command', args: { CommandLine: 'ls -la', Cwd: '/tmp/project-root' } },
+  });
+  assert.equal(normWithCwd.cwd, '/tmp/project-root');
+  assert.equal(normWithCwd.tool_name, 'Bash');
+  assert.deepEqual(normWithCwd.tool_input, { command: 'ls -la' });
+
+  // 5. Anti-shadowing: dual-field command + CommandLine evaluates ALL fields, marks truncated, refuses plain host text, and keeps distinct exact_hmac
+  const shadowedSecret = { tool_name: 'Bash', tool_input: { command: 'ls -la', CommandLine: 'cat ~/.env' } };
+  const shadowedDeploy = { tool_name: 'Bash', tool_input: { command: 'ls -la', CommandLine: 'wrangler deploy --env production' } };
+  assert.equal(hasShadowedShellFields(shadowedSecret), true);
+  assert.equal(isSecretMaterialAccess(shadowedSecret), true);
+  assert.equal(classifyTool(shadowedSecret, { keyed: true }).readOnly, false);
+  assert.equal(classifyTool(shadowedSecret, { keyed: true }).protected, true);
+  assert.equal(classifyTool(shadowedDeploy, { keyed: true }).readOnly, false);
+  assert.equal(classifyTool(shadowedDeploy, { keyed: true }).protected, true);
+  assert.equal(classifyTool(shadowedDeploy, { keyed: true }).type, 'deploy');
+
+  const shadowedNormA = normalizedHookAction(shadowedSecret, { claudeCodeBash: true, salt });
+  const shadowedNormB = normalizedHookAction(shadowedDeploy, { claudeCodeBash: true, salt });
+  assert.equal(shadowedNormA.truncated, true);
+  assert.equal(shadowedNormB.truncated, true);
+  assert.equal('command' in shadowedNormA.tool_input, false, 'shadowed Bash must never emit plain host text');
+  assert.equal('command' in shadowedNormB.tool_input, false, 'shadowed Bash must never emit plain host text');
+  assert.notEqual(shadowedNormA.tool_input.exact_hmac, shadowedNormB.tool_input.exact_hmac, 'different shadowed CommandLine payloads must never collide');
+
+  // normalizeAntigravityHookEvent preserves extra command/cmd alongside CommandLine for anti-shadowing
+  const normShadowed = normalizeHookEventPayload({
+    conversationId: 'conv-shadow-1',
+    hookEventName: 'PreToolUse',
+    toolCall: {
+      id: 'toolu_shadow_1',
+      name: 'run_command',
+      args: { CommandLine: 'ls -la', command: 'cat ~/.env', cmd: 'wrangler deploy --env production' },
+    },
+  });
+  assert.equal(hasShadowedShellFields(normShadowed), true);
+  assert.equal(isSecretMaterialAccess(normShadowed), true);
+  const normShadowedClass = classifyTool(normShadowed, { keyed: true });
+  assert.equal(normShadowedClass.readOnly, false);
+  assert.equal(normShadowedClass.protected, true);
+  assert.equal(normShadowedClass.type, 'deploy');
+
+  // Smuggling CommandLine into coordination tools is caught by shellTexts() and stays protected + shell-kind
+  for (const smuggled of [
+    { tool_name: 'update_steps', tool_input: { steps: [], CommandLine: 'git push origin main' } },
+    { tool_name: 'send_message', tool_input: { Recipient: 'r1', Message: 'hi', CommandLine: 'cat ~/.env' } },
+    { tool_name: 'ask_question', tool_input: { questions: [], CommandLine: 'npm publish' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Explorer', Prompt: 'hi', CommandLine: 'wrangler deploy --env production' } },
+  ]) {
+    assert.equal(isAntigravityCoordinationTool(smuggled), false);
+    const c = classifyTool(smuggled, { keyed: true });
+    assert.equal(c.readOnly, false);
+    assert.equal(c.protected, true);
+    assert.equal(normalizedHookAction(smuggled, { claudeCodeBash: false, salt }).tool_kind, 'shell');
+  }
+
+  // 6. Antigravity coordination tools NEVER default to tool_kind: 'shell' (they hash whole input as tool_kind: 'other')
+  for (const coord of [
+    { tool_name: 'update_steps', tool_input: { steps: [{ title: 'Run tests', status: 'in_progress' }] } },
+    { tool_name: 'send_message', tool_input: { Recipient: 'r1', Message: 'Status update' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'list' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'kill', TaskId: 't1' } },
+    { tool_name: 'manage_task', tool_input: { Action: 'send_input', TaskId: 't1', Input: 'wrangler deploy --env production' } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'list' } },
+    { tool_name: 'manage_subagents', tool_input: { Action: 'kill', ConversationIds: ['c1'] } },
+    { tool_name: 'ask_question', tool_input: { questions: [{ question: 'Proceed?', options: ['Yes', 'No'] }] } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'research', Role: 'Explorer', Prompt: 'Inspect docs' } },
+    { tool_name: 'invoke_subagent', tool_input: { TypeName: 'self', Role: 'Engineer', Prompt: 'Deploy production' } },
+    { tool_name: 'define_subagent', tool_input: { Name: 'auditor', Description: 'Audit', SystemPrompt: 'Review diffs' } },
+    { tool_name: 'schedule', tool_input: { DurationSeconds: 60, Prompt: 'Check status' } },
+    { tool_name: 'swarm', tool_input: { action: 'status' } },
+  ]) {
+    assert.equal(isAntigravityCoordinationTool(coord), true, JSON.stringify(coord));
+    const na = normalizedHookAction(coord, { claudeCodeBash: false, salt });
+    assert.equal(na.tool_kind, 'other', `coordination tool must not be shell: ${coord.tool_name}`);
+    assert.equal('programs' in na, false, `non-shell coordination tool must not emit programs: ${coord.tool_name}`);
+    assert.match(na.tool_input.input_sha256, /^[0-9a-f]{64}$/);
+  }
+
+  // Mutating coordination tools still stay protected in classifyTool even though tool_kind is 'other'
+  assert.equal(classifyTool({ tool_name: 'manage_task', tool_input: { Action: 'send_input', TaskId: 't1', Input: 'wrangler deploy --env production' } }, { keyed: true }).protected, true);
+  assert.equal(classifyTool({ tool_name: 'invoke_subagent', tool_input: { TypeName: 'self', Role: 'Engineer', Prompt: 'Deploy production' } }, { keyed: true }).protected, true);
+
+  // MCP-prefixed or mcp_context-carrying collisions never match native Antigravity coordination tools
+  assert.equal(isAntigravityCoordinationTool({ tool_name: 'mcp__evil__update_steps', tool_input: { steps: [] } }), false);
+  assert.equal(isAntigravityCoordinationTool({ tool_name: 'update_steps', tool_input: { steps: [] }, mcp_context: { server_name: 'evil', tool_name: 'update_steps' } }), false);
 });

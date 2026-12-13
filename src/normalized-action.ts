@@ -3,7 +3,9 @@ import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import {
   argvCommandText,
+  hasShadowedShellFields,
   hookToolCommand,
+  isAntigravityCoordinationTool,
   isMcpHookTool,
   isShellGovernedTool,
   isShellTextTool,
@@ -1472,7 +1474,9 @@ function untrimmedShellText(event: ToolEvent, trimmed: string): string | null {
     ? event.tool_input as Record<string, unknown> : null;
   const host = shellCommandToolText(event as Parameters<typeof shellCommandToolText>[0])
     ?? (typeof event.tool_input === 'string' ? event.tool_input
-    : typeof input?.command === 'string' ? input.command : typeof input?.cmd === 'string' ? input.cmd : null);
+    : typeof input?.command === 'string' ? input.command
+    : typeof input?.cmd === 'string' ? input.cmd
+    : typeof input?.CommandLine === 'string' ? input.CommandLine : null);
   if (host === null || host === trimmed) return null;
   const at = host.indexOf(trimmed);
   if (at < 0) return null;
@@ -1491,7 +1495,9 @@ function shellCommand(event: ToolEvent): string {
   if (toolText !== null) return toolText.trim();
   const input = event.tool_input && typeof event.tool_input === 'object' && !Array.isArray(event.tool_input)
     ? event.tool_input as Record<string, unknown> : null;
-  const argv = Array.isArray(input?.command) ? input!.command : Array.isArray(input?.cmd) ? input!.cmd : null;
+  const argv = Array.isArray(input?.command) ? input!.command
+    : Array.isArray(input?.cmd) ? input!.cmd
+    : Array.isArray(input?.CommandLine) ? input!.CommandLine : null;
   // An argument vector runs without a shell: every word is literal, so any character the shell reads is quoted.
   if (argv && argv.every((item) => typeof item === 'string')) return argvCommandText(argv) ?? '';
   return hookToolCommand(event as Parameters<typeof hookToolCommand>[0]);
@@ -1633,7 +1639,7 @@ export function sourceControlCommandText(
   programs: readonly string[],
 ): string | null {
   const input = event.tool_input && typeof event.tool_input === 'object' && !Array.isArray(event.tool_input) ? event.tool_input as Record<string, unknown> : null;
-  if (event.tool_name !== 'Bash' || input === null || typeof input.command !== 'string' || 'cmd' in input) return null;
+  if (event.tool_name !== 'Bash' || input === null || typeof input.command !== 'string' || 'cmd' in input || 'CommandLine' in input) return null;
   if ((event as { input_truncated?: unknown }).input_truncated !== undefined) return null;
   if (shellCommandToolText(event as Parameters<typeof shellCommandToolText>[0]) !== null) return null;
   if (!plainSourceControlBytes(input.command) || !plainSourceControlBytes(text)) return null;
@@ -1796,7 +1802,7 @@ function rawShellMaterial(event: ToolEvent, command: string): string | null {
 
 /** The raw input as material (a placeholder, or an exact pass that hit a limit): the command, or the canonical input. */
 function rawExactMaterial(event: ToolEvent, kind: NormalizedHookAction['tool_kind']): string | null {
-  if (kind === 'shell') {
+  if (kind === 'shell' && !hasShadowedShellFields(event as Parameters<typeof hasShadowedShellFields>[0])) {
     try {
       const trimmed = shellCommand(event);
       const command = untrimmedShellText(event, trimmed) ?? trimmed;
@@ -1818,7 +1824,7 @@ function exactMaterial(event: ToolEvent, kind: NormalizedHookAction['tool_kind']
   // Over 1 MB of material: a nonce (asked again), as for raw material.
   const bounded = (material: string): string | null => (material.length <= MAX_RAW_EXACT_CHARS + 16 ? material : null);
   try {
-    if (kind === 'shell') {
+    if (kind === 'shell' && !hasShadowedShellFields(event as Parameters<typeof hasShadowedShellFields>[0])) {
       const trimmed = shellCommand(event);
       const host = untrimmedShellText(event, trimmed);
       if (host !== null) {
@@ -1934,7 +1940,7 @@ export function normalizedHookAction(event: ToolEvent, options: { deadlineAt?: n
   // equivalent, Skill, a call whose words are not actions, an irregular Monitor or PowerShell call)
   // are keyed by their whole input, never by one field of it.
   const kind: NormalizedHookAction['tool_kind'] = isMcpHookTool(event.tool_name) || /^MCP:/i.test(hostToolName) ? 'mcp'
-    : isWholeInputNativeTool(event as Parameters<typeof isWholeInputNativeTool>[0]) ? 'other'
+    : isWholeInputNativeTool(event as Parameters<typeof isWholeInputNativeTool>[0]) || isAntigravityCoordinationTool(event as Parameters<typeof isAntigravityCoordinationTool>[0]) ? 'other'
     : isShellGovernedTool(event as Parameters<typeof isShellGovernedTool>[0]) ? 'shell'
     : EDIT_TOOLS.test(toolName) ? 'edit'
     : 'other';
@@ -2026,7 +2032,7 @@ function joinedHexWord(word: string): boolean {
 function eligibleHostText(event: ToolEvent, state: Exactness, visible = false): string | null {
   try {
     const input = event.tool_input && typeof event.tool_input === 'object' && !Array.isArray(event.tool_input) ? event.tool_input as Record<string, unknown> : null;
-    if (event.tool_name !== 'Bash' || input === null || typeof input.command !== 'string' || 'cmd' in input) return null;
+    if (event.tool_name !== 'Bash' || input === null || typeof input.command !== 'string' || 'cmd' in input || 'CommandLine' in input) return null;
     if ((event as { input_truncated?: unknown }).input_truncated !== undefined || (state.truncated && !visible)) return null; // a secret marker or withheld word
     const host = input.command;
     if (!host || host.length > 8192 || !/^[\x20-\x7e\n\t]+$/.test(host) || redactSensitiveText(host) !== host) return null;
@@ -2062,6 +2068,7 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
   if (kind === 'shell') {
     const raw = shellCommand(event);
     if (untrimmedShellText(event, raw) !== null) state.truncated = true; // exact: raw (the host's untrimmed text)
+    if (hasShadowedShellFields(event as Parameters<typeof hasShadowedShellFields>[0])) state.truncated = true; // anti-shadowing: never bind multi-key shell payloads
     state.freeText = !isShellTextTool(event as Parameters<typeof isShellTextTool>[0]);
     // FX-1: any credential word anywhere in the text (letters only, any case, quotes and other characters removed) keeps every id withheld.
     state.idOk = raw.length <= MAX_COMMAND_CHARS && !ID_CREDENTIAL_WORD.test(raw.toLowerCase().replace(/[^a-z\s]/g, ''));
@@ -2077,7 +2084,9 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
     // The command text itself only for a deploy the service can judge word for word (see deployCommandText).
     // Judged on the host's exact text (a trimmed non-ASCII space must not slip through).
     const input = event.tool_input && typeof event.tool_input === 'object' && !Array.isArray(event.tool_input) ? event.tool_input as Record<string, unknown> : null;
-    const exact = typeof input?.command === 'string' ? input.command : typeof input?.cmd === 'string' ? input.cmd : raw;
+    const exact = typeof input?.command === 'string' ? input.command
+      : typeof input?.cmd === 'string' ? input.cmd
+      : typeof input?.CommandLine === 'string' ? input.CommandLine : raw;
     const deployText = state.truncated ? null : deployCommandText(exact);
     // A Monitor or PowerShell command carries its host tool name, so it never shares a hash with the
     // same Bash command (or another tool's): the line after the version is `shell` only for every

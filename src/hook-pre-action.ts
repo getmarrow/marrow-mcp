@@ -1159,7 +1159,7 @@ export function controlRouteCall(event: PreToolUseEvent, route: (text: string) =
   if (!isShellTextTool(event)) return false;
   const input = asRecord(event.tool_input);
   const texts = typeof event.tool_input === 'string' ? [event.tool_input]
-    : ['command', 'cmd', 'script'].map((key) => input?.[key]).filter((value): value is string => typeof value === 'string');
+    : ['command', 'cmd', 'script', 'CommandLine'].map((key) => input?.[key]).filter((value): value is string => typeof value === 'string');
   return texts.some((text) => route(text));
 }
 

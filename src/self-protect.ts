@@ -1425,7 +1425,7 @@ function resolveSelfProtectKind(event: ToolPolicyEvent, cwd?: string): SelfProte
   if (isShellTextTool(event)) {
     const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input as Record<string, unknown> : {};
     const texts = typeof event.tool_input === 'string' ? [event.tool_input]
-      : ['command', 'cmd', 'script'].map((key) => input[key]).filter((value): value is string => typeof value === 'string' && value.length > 0);
+      : ['command', 'cmd', 'script', 'CommandLine'].map((key) => input[key]).filter((value): value is string => typeof value === 'string' && value.length > 0);
     // A PowerShell text is read in both dialects (a backslash is a path separator there, an escape in Bash): the stricter answer stands.
     const dialects: Array<ShellDialect | undefined> = event[SHELL_DIALECT] === 'powershell' ? [undefined, 'powershell'] : [undefined];
     let found: SelfProtectKind | null = null;

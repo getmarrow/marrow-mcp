@@ -1114,7 +1114,7 @@ function controlRouteCall(event, route = control_routes_1.controlRoute) {
         return false;
     const input = asRecord(event.tool_input);
     const texts = typeof event.tool_input === 'string' ? [event.tool_input]
-        : ['command', 'cmd', 'script'].map((key) => input?.[key]).filter((value) => typeof value === 'string');
+        : ['command', 'cmd', 'script', 'CommandLine'].map((key) => input?.[key]).filter((value) => typeof value === 'string');
     return texts.some((text) => route(text));
 }
 /** M-SELF-APPROVE (g): a call that reports an approval for a gate receipt (a shell text, or an MCP or fetch tool carrying the path). */

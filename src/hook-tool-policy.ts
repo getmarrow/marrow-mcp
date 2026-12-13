@@ -68,7 +68,7 @@ const LOCAL_TASK_TOOLS = new Set(['taskcreate', 'taskupdate', 'taskoutput', 'tod
 const CONTENT_READ_TOOLS = new Set(['read', 'read_file', 'notebookread', 'grep', 'grep_search', 'view_file_outline', 'view_code_item']);
 // File-editing tools are judged by the file they write, never by the text they write.
 const FILE_EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'search_replace', 'notebookedit', 'write_to_file', 'replace_in_file']);
-const SHELL_TOOLS = new Set(['bash', 'run_terminal_command', 'shell', 'execute_command', 'run_shell_command']);
+const SHELL_TOOLS = new Set(['bash', 'run_terminal_command', 'shell', 'execute_command', 'run_shell_command', 'run_command']);
 
 const READ_ONLY_BASH_COMMANDS = new Set([
   'read', 'grep', 'rg', 'ls', 'cat', 'find', 'tail', 'head', 'wc', 'file',
@@ -206,7 +206,7 @@ export function hookToolCommand(event: ToolPolicyEvent): string {
   if (typeof event.tool_input === 'string') return event.tool_input.trim();
   const input = asRecord(event.tool_input);
   if (!input) return '';
-  for (const key of ['command', 'cmd', 'description', 'query', 'path', 'file_path', 'url', 'name']) {
+  for (const key of ['command', 'cmd', 'CommandLine', 'description', 'query', 'path', 'file_path', 'Path', 'TargetFile', 'AbsolutePath', 'Cwd', 'url', 'name']) {
     const value = stringValue(input[key]);
     if (value) return value;
   }
@@ -860,7 +860,7 @@ export function toolTargetPaths(event: ToolPolicyEvent): string[] {
 function shellCommandText(event: ToolPolicyEvent): string {
   if (typeof event.tool_input === 'string') return event.tool_input;
   const input = asRecord(event.tool_input);
-  for (const key of ['command', 'cmd']) {
+  for (const key of ['command', 'cmd', 'CommandLine']) {
     if (typeof input?.[key] === 'string' && String(input[key]).trim()) return String(input[key]);
   }
   return hookToolCommand(event);
@@ -1074,10 +1074,41 @@ export function isShellTextTool(event: ToolPolicyEvent): boolean {
   return SHELL_TOOLS.has(tool) || SHELL_COMMAND_TOOLS.has(tool);
 }
 
+const ANTIGRAVITY_COORDINATION_TOOLS = new Set([
+  'update_steps',
+  'send_message',
+  'manage_task',
+  'manage_subagents',
+  'ask_question',
+  'invoke_subagent',
+  'define_subagent',
+  'schedule',
+  'swarm',
+]);
+
+/**
+ * True for Antigravity's built-in coordination tools when they are not MCP calls and carry no
+ * shell command fields (`command`, `script`, `CommandLine`, `cmd`). Used by `normalizedHookAction`
+ * so coordination calls normalize as whole-input `tool_kind: 'other'` (`input_sha256`) rather
+ * than defaulting to `tool_kind: 'shell'` with empty `programs: []`. Does not relax `classifyTool`
+ * protection on mutating or malformed coordination calls.
+ */
+export function isAntigravityCoordinationTool(event: ToolPolicyEvent): boolean {
+  if (event.mcp_context != null || isMcpHookTool(event.tool_name)) return false;
+  if (typeof event.tool_name !== 'string' || !ANTIGRAVITY_COORDINATION_TOOLS.has(event.tool_name)) return false;
+  if (shellTexts(event).length > 0) return false;
+  const input = asRecord(event.tool_input);
+  if (input && input.cmd !== undefined) return false;
+  return true;
+}
+
 /** Editing and task tools are judged by their target, not by shell-like text in their input. */
 export function isShellGovernedTool(event: ToolPolicyEvent): boolean {
   const tool = normalizeHookToolName(event.tool_name);
-  return !FILE_EDIT_TOOLS.has(tool) && !LOCAL_TASK_TOOLS.has(tool) && !isReadOnlyAntigravityCoordinationTool(event);
+  return !FILE_EDIT_TOOLS.has(tool)
+    && !LOCAL_TASK_TOOLS.has(tool)
+    && !isReadOnlyAntigravityCoordinationTool(event)
+    && !isReadOnlyResearchSubagent(event);
 }
 
 function pathOnlyInput(value: unknown): boolean {
@@ -1200,11 +1231,44 @@ export type ToolPolicyReading = {
 
 type BashTwin = { tool_name: string; tool_input: { command: string }; [SHELL_DIALECT]?: ShellDialect };
 
-// The command text of each argument vector a shell tool call carries in `command` or `cmd` (argvCommandText), skipping empty ones.
+const SHELL_COMMAND_FIELD_KEYS = ['command', 'cmd', 'CommandLine'] as const;
+
+// The command text of each argument vector a shell tool call carries in `command`, `cmd`, or `CommandLine` (argvCommandText), skipping empty ones.
 function argvShellTexts(event: ToolPolicyEvent): string[] {
   const input = asRecord(event.tool_input);
   if (!input) return [];
-  return ['command', 'cmd'].map((key) => argvCommandText(input[key])).filter((text): text is string => text !== null && text.trim() !== '');
+  return SHELL_COMMAND_FIELD_KEYS.map((key) => argvCommandText(input[key])).filter((text): text is string => text !== null && text.trim() !== '');
+}
+
+/**
+ * Distinct non-empty string shell fields (`command`, `cmd`, `CommandLine`) beyond the first one
+ * `shellCommandText` reads. Returned as Bash twins on `SHELL_TOOLS` so one command key can never
+ * shadow a dangerous or secret-accessing command in another key.
+ */
+function extraShellFieldTexts(event: ToolPolicyEvent): string[] {
+  const input = asRecord(event.tool_input);
+  if (!input) return [];
+  const seen: string[] = [];
+  for (const key of SHELL_COMMAND_FIELD_KEYS) {
+    const value = input[key];
+    if (typeof value === 'string' && value.trim() && !seen.includes(value)) seen.push(value);
+  }
+  return seen.length > 1 ? seen.slice(1) : [];
+}
+
+/** True when a shell call carries more than one non-empty command key (`command`, `cmd`, `CommandLine`). */
+export function hasShadowedShellFields(event: ToolPolicyEvent): boolean {
+  const input = asRecord(event.tool_input);
+  if (!input) return false;
+  let present = 0;
+  for (const key of SHELL_COMMAND_FIELD_KEYS) {
+    const value = input[key];
+    if ((typeof value === 'string' && value.trim() !== '') || argvCommandText(value) !== null) {
+      present += 1;
+      if (present > 1) return true;
+    }
+  }
+  return false;
 }
 
 function bashTwin(command: string): BashTwin {
@@ -1215,12 +1279,12 @@ function powerShellTwin(command: string): BashTwin {
   return { tool_name: 'Bash', tool_input: { command }, [SHELL_DIALECT]: 'powershell' };
 }
 
-/** The string `command` and `script` texts of a call that are not blank (both when both are set). */
+/** The string `command`, `script`, and `CommandLine` texts of a call that are not blank (all distinct ones). */
 function shellTexts(event: ToolPolicyEvent): string[] {
   const input = asRecord(event.tool_input);
   if (!input) return [];
   const texts: string[] = [];
-  for (const key of ['command', 'script']) {
+  for (const key of ['command', 'script', 'CommandLine']) {
     const value = input[key];
     if (typeof value === 'string' && value.trim() && !texts.includes(value)) texts.push(value);
   }
@@ -1233,10 +1297,11 @@ export function toolPolicyReading(event: ToolPolicyEvent): ToolPolicyReading {
   // Bash and the other shell tools are read as they always were; Marrow's own and MCP calls keep their reading plus any shell text.
   if (!tool) return named;
   if (SHELL_TOOLS.has(tool)) {
-    // fu:f6f8c67f: an argument vector in `command` or `cmd` (Codex: ["bash", "-lc", "..."]) is also read as the command it runs.
+    // fu:f6f8c67f: an argument vector in `command`, `cmd`, or `CommandLine` (Codex: ["bash", "-lc", "..."]) and any
+    // secondary shell command key (anti-shadowing) are also read as the command they run.
     // The call keeps its own reading too, so the answer is the stricter of the two and never looser than before.
-    const argv = argvShellTexts(event);
-    return argv.length ? { ...named, shell: argv.map(bashTwin) } : named;
+    const extras = [...argvShellTexts(event), ...extraShellFieldTexts(event)];
+    return extras.length ? { ...named, shell: extras.map(bashTwin) } : named;
   }
   const label = typeof event.tool_name === 'string' ? event.tool_name : '';
   const texts = NON_SHELL_COMMAND_TOOLS.has(tool) ? [] : shellTexts(event);

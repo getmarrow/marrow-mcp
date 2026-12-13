@@ -127,6 +127,14 @@ export declare function toolClassificationText(event: ToolPolicyEvent): string;
  * tool's `command`) only borrows the parser, so no word of it is known to be a program.
  */
 export declare function isShellTextTool(event: ToolPolicyEvent): boolean;
+/**
+ * True for Antigravity's built-in coordination tools when they are not MCP calls and carry no
+ * shell command fields (`command`, `script`, `CommandLine`, `cmd`). Used by `normalizedHookAction`
+ * so coordination calls normalize as whole-input `tool_kind: 'other'` (`input_sha256`) rather
+ * than defaulting to `tool_kind: 'shell'` with empty `programs: []`. Does not relax `classifyTool`
+ * protection on mutating or malformed coordination calls.
+ */
+export declare function isAntigravityCoordinationTool(event: ToolPolicyEvent): boolean;
 /** Editing and task tools are judged by their target, not by shell-like text in their input. */
 export declare function isShellGovernedTool(event: ToolPolicyEvent): boolean;
 /**
@@ -158,6 +166,8 @@ type BashTwin = {
     };
     [SHELL_DIALECT]?: ShellDialect;
 };
+/** True when a shell call carries more than one non-empty command key (`command`, `cmd`, `CommandLine`). */
+export declare function hasShadowedShellFields(event: ToolPolicyEvent): boolean;
 export declare function toolPolicyReading(event: ToolPolicyEvent): ToolPolicyReading;
 /** The Read call a Read-equivalent tool is read as (same input). */
 export declare function readEquivalent(event: ToolPolicyEvent): ToolPolicyEvent;
