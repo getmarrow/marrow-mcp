@@ -2068,7 +2068,7 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
   if (kind === 'shell') {
     const raw = shellCommand(event);
     if (untrimmedShellText(event, raw) !== null) state.truncated = true; // exact: raw (the host's untrimmed text)
-    if (hasShadowedShellFields(event as Parameters<typeof hasShadowedShellFields>[0])) state.truncated = true; // anti-shadowing: never bind multi-key shell payloads
+    if (hasShadowedShellFields(event as Parameters<typeof hasShadowedShellFields>[0])) state.truncated = true; // exact: raw (anti-shadowing: multi-key shell payload keys full redacted input)
     state.freeText = !isShellTextTool(event as Parameters<typeof isShellTextTool>[0]);
     // FX-1: any credential word anywhere in the text (letters only, any case, quotes and other characters removed) keeps every id withheld.
     state.idOk = raw.length <= MAX_COMMAND_CHARS && !ID_CREDENTIAL_WORD.test(raw.toLowerCase().replace(/[^a-z\s]/g, ''));

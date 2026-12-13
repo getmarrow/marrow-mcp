@@ -215,7 +215,17 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.124
+## What's New in v3.9.125
+
+Antigravity hook timeout headroom, PascalCase `CommandLine` extraction with anti-shadowing, non-shell coordination tool normalization, passive Antigravity token capture, and automatic lifecycle spool self-healing while preserving all fail-closed security invariants.
+
+- **Antigravity hook budget & fail-open prevention:** aligns Antigravity's pre-tool budget to `9_000 ms` and settle budget to `4_000 ms` inside the 15 s host timeout so remote control checks complete cleanly instead of hitting host fail-open timeouts.
+- **Antigravity `CommandLine` extraction & anti-shadowing:** extracts PascalCase `CommandLine` (plus `Path`/`TargetFile`/`AbsolutePath`/`Cwd`) across hook policy, self-protect, control-route, and normalized-action paths with multi-field anti-shadowing so benign `run_command` calls emit real `programs[]` without `toolSummary` keyword bleed while secrets and shadowed fields stay strictly protected.
+- **Antigravity coordination tools & passive token capture:** classifies strictly read-only Antigravity coordination calls under strict plain-object closed schemas with `input_truncated` and `mcp_context` guards, normalizes native coordination tools without shell fields as whole-input `tool_kind: 'other'` instead of `tool_kind: 'shell'`, and captures bounded per-step disjoint token deltas from Antigravity CLI transcripts on `Stop`.
+- **Lifecycle spool auto-healing & dead-letter quarantine:** adds `marrow-mcp drain-spool --quarantine-dead` and automatically heals lifecycle spools on same-harness `2xx` proof and MCP version upgrades with a persisted proven-harness retry ceiling.
+- Version 3.9.125 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.124 and still apply.
 
 UX and reliability pack across pre-action hook denials, Antigravity interactive approvals and read-only tools, lifecycle spool self-healing, Codex passive model usage, post-tool correlation, and full 18-host recognition while preserving all fail-closed security boundaries.
 

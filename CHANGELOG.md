@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.9.125
+
+Antigravity hook timeout headroom, PascalCase `CommandLine` extraction with anti-shadowing, non-shell coordination tool normalization, passive Antigravity token capture, and automatic lifecycle spool self-healing while preserving all fail-closed security invariants.
+
+- **Antigravity hook budget & fail-open prevention:** aligns Antigravity's pre-tool budget to `9_000 ms` and settle budget to `4_000 ms` (matching Cursor inside the 15 s host hook timeout) so remote control checks complete cleanly with 6 s of headroom instead of hitting host fail-open timeouts.
+- **Antigravity `CommandLine` extraction & anti-shadowing:** extracts Antigravity PascalCase `CommandLine` (plus `Path`/`TargetFile`/`AbsolutePath`/`Cwd`) across `hook-tool-policy`, `self-protect`, `hook-pre-action`, `hook-contract`, and `normalized-action`, adds `run_command` to `SHELL_TOOLS`, scans all present shell keys (`command`, `cmd`, `CommandLine`) as Bash twins so no field can shadow another, and marks dual-field payloads `truncated: true` with full-input `exact_hmac` and no plain host text.
+- **Antigravity coordination tools & closed schema hardening:** classifies strictly read-only Antigravity UI/coordination calls (`update_steps`, `manage_task` list/status, `manage_subagents` list, `ask_question`, `send_message`, `invoke_subagent` research) under strict plain-object closed schemas with `input_truncated` and `mcp_context` guards, and normalizes native coordination tools (`update_steps`, `send_message`, `manage_task`, `manage_subagents`, `ask_question`, `invoke_subagent`, `define_subagent`, `schedule`, `swarm`) without shell fields as whole-input `tool_kind: 'other'` (`input_sha256`) rather than `tool_kind: 'shell'` with empty `programs: []`.
+- **Lifecycle spool auto-healing & dead-letter quarantine:** adds `marrow-mcp drain-spool --quarantine-dead` to safely prune permanently exhausted dead letters, and auto-heals the lifecycle spool on same-harness `2xx` proof and MCP version upgrades with a persisted proven-harness exhausted retry ceiling so stuck spools recover automatically without unbounded retry loops.
+- **Passive Antigravity native token capture:** reads bounded per-step disjoint token deltas from Antigravity CLI `transcript.jsonl` on `Stop` (`antigravity-session-hook`) with atomic private checkpointing, path hardening, and bounded submission inside the `Stop` timeout budget.
+- Version 3.9.125 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+
 ## 3.9.124
 
 UX and reliability pack across hook denials, Antigravity interactive approvals and native read-only tools, lifecycle spool hygiene, Codex passive usage, post-tool correlation, and 18-host recognition while preserving all fail-closed security boundaries.

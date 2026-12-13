@@ -589,7 +589,8 @@ test('every truncation site has an exact-pass decision (grep count against the l
   // The list: 18 marked sites, and every `withheld(` call keeps the original in the exact pass.
   // 18 with the n5 hotfix: the first word of a stage that feeds a password program, withheld as a fixed marker.
   // 19 with fu:5ad84e67: more than 64 distinct delete targets (paths are not exact material; the whole input is).
-  assert.equal(sites.length, 19, `truncation sites: ${sites.length}`);
+  // 20 with Antigravity CommandLine anti-shadowing: multi-key shell payload (`command`/`cmd`/`CommandLine`) keys the full redacted input.
+  assert.equal(sites.length, 20, `truncation sites: ${sites.length}`);
   // 18 with M2-R1: a URL userinfo span holding `#` or `?` (hidden, kept by the exact pass).
   const withheldCalls = (source.match(/\bwithheld\(state,/g) || []).length;
   assert.equal(withheldCalls, 18, `withheld() sites: ${withheldCalls}`);

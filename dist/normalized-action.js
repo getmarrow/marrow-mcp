@@ -2067,7 +2067,7 @@ function normalizedOfKind(event, kind, hostToolName, state, commandText, hostTex
         if (untrimmedShellText(event, raw) !== null)
             state.truncated = true; // exact: raw (the host's untrimmed text)
         if ((0, hook_tool_policy_1.hasShadowedShellFields)(event))
-            state.truncated = true; // anti-shadowing: never bind multi-key shell payloads
+            state.truncated = true; // exact: raw (anti-shadowing: multi-key shell payload keys full redacted input)
         state.freeText = !(0, hook_tool_policy_1.isShellTextTool)(event);
         // FX-1: any credential word anywhere in the text (letters only, any case, quotes and other characters removed) keeps every id withheld.
         state.idOk = raw.length <= MAX_COMMAND_CHARS && !ID_CREDENTIAL_WORD.test(raw.toLowerCase().replace(/[^a-z\s]/g, ''));
