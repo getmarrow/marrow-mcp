@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SESSION_HOOK_COMMAND = void 0;
+exports.ANTIGRAVITY_STOP_BUDGET_MS = exports.SESSION_HOOK_COMMAND = void 0;
 exports.installSessionEndHook = installSessionEndHook;
 exports.sessionEndAutoCommitOpen = sessionEndAutoCommitOpen;
 exports.runSessionHookCommand = runSessionHookCommand;
@@ -18,6 +18,7 @@ const session_id_1 = require("./session-id");
 const session_loop_guard_1 = require("./session-loop-guard");
 const host_approval_1 = require("./host-approval");
 exports.SESSION_HOOK_COMMAND = hook_contract_1.SESSION_END_HOOK_COMMAND;
+exports.ANTIGRAVITY_STOP_BUDGET_MS = 4_500;
 const MAX_HOOK_INPUT_BYTES = 64 * 1024;
 const SESSION_END_TIMEOUT_MS = 900;
 const completedGrokTurns = new Set();
@@ -93,7 +94,7 @@ function sessionEndAutoCommitOpen(value) {
         return false;
     return Boolean(value);
 }
-async function runSessionHookCommand(input) {
+async function runSessionHookCommand(input, options) {
     const startedAt = Date.now();
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
     try {
@@ -173,7 +174,7 @@ async function runSessionHookCommand(input) {
                     completedGrokTurns.delete(oldest);
             }
         }
-        await (0, lifecycle_spool_1.recordLifecycleEvent)({
+        const lifecycleEventInput = {
             apiKey: resolved.apiKey,
             baseUrl,
             reuseQueuedBase: `session-stop-${correlation}`,
@@ -192,7 +193,53 @@ async function runSessionHookCommand(input) {
                             : 'agent session ended',
                 outcome_state: 'pending',
             }),
-        });
+        };
+        if (identity.harness === 'antigravity') {
+            const configuredStopBudgetMs = typeof options?.antigravityStopBudgetMs === 'number'
+                && Number.isFinite(options.antigravityStopBudgetMs)
+                && options.antigravityStopBudgetMs > 0
+                ? Math.min(exports.ANTIGRAVITY_STOP_BUDGET_MS, Math.max(50, Math.floor(options.antigravityStopBudgetMs)))
+                : exports.ANTIGRAVITY_STOP_BUDGET_MS;
+            const remainingStopBudgetMs = Math.max(50, configuredStopBudgetMs - (Date.now() - startedAt));
+            const tasks = [
+                (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput).catch(() => undefined),
+                boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => undefined),
+                (0, host_approval_1.flushHoldOutbox)(holdContext, 2, Math.min(2_000, remainingStopBudgetMs)).catch(() => undefined),
+            ];
+            if (process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
+                const usage = (0, habit_loop_copy_1.extractModelUsageFromUnknown)(payload, { ...(0, habit_loop_copy_1.modelUsageCaptureContextFromEnv)(), usage_kind: 'cumulative' });
+                if (usage) {
+                    tasks.push((0, index_1.marrowModelUsage)(resolved.apiKey, baseUrl, {
+                        ...usage,
+                        source: 'mcp_session_end',
+                        marrow_intervention: 'passive_model_usage_capture',
+                        action_type: 'session',
+                    }, sessionId, agentId).catch(() => undefined));
+                }
+                else {
+                    const submitTimeoutMs = Math.max(50, Math.min(antigravity_native_usage_1.ANTIGRAVITY_USAGE_LIMITS.submitTimeoutMs, remainingStopBudgetMs));
+                    tasks.push((0, antigravity_native_usage_1.captureAntigravityNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
+                        submitTimeoutMs,
+                    }).catch(() => undefined));
+                }
+            }
+            let stopTimer;
+            try {
+                await Promise.race([
+                    Promise.allSettled(tasks),
+                    new Promise((resolve) => {
+                        stopTimer = setTimeout(resolve, remainingStopBudgetMs);
+                        stopTimer.unref?.();
+                    }),
+                ]);
+            }
+            finally {
+                if (stopTimer)
+                    clearTimeout(stopTimer);
+            }
+            return;
+        }
+        await (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput);
         try {
             await boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId);
         }
@@ -212,14 +259,6 @@ async function runSessionHookCommand(input) {
             }
             else if (identity.harness === 'codex') {
                 await (0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId);
-            }
-            else if (identity.harness === 'antigravity') {
-                const remainingUsageBudgetMs = 2_500 - (Date.now() - startedAt);
-                if (remainingUsageBudgetMs >= 150) {
-                    await (0, antigravity_native_usage_1.captureAntigravityNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
-                        submitTimeoutMs: Math.max(150, Math.min(1_000, remainingUsageBudgetMs)),
-                    });
-                }
             }
         }
     }

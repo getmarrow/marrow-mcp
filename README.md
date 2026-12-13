@@ -215,7 +215,15 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.126
+## What's New in v3.9.127
+
+Automatic email one-tap approval tap detection in `marrow_agent_runtime`, concurrent Antigravity `Stop`-hook passive token usage capture, and backend `not_sent` reason surfacing while preserving all fail-closed security invariants.
+
+- **Automatic email one-tap approval tap detection (`wait_for_approval_ms`):** `marrow_agent_runtime` now accepts optional `wait_for_approval_ms` (0–120000 ms; defaults to 45000 ms when `request_owner_link: true` sends or reuses a live link; set `0` to return immediately) and polls `GET /v1/agent/gate-receipts/:id/owner-approval` until a terminal server verdict (`approved`, `declined`, `expired`, `superseded`) or timeout, returning `authorization_state: 'approved_by_owner'`, `owner_approval_status`, `approval_wait`, and the server's `exact_next_action` on verified owner approval without ever self-approving or leaking tokens/URLs. `check_approval_receipt_id` also supports bounded polling when `wait_for_approval_ms > 0`, and `not_sent` link replies surface the backend's `reason` (e.g., `action_text_hidden`, `owner_ping_off`, `no_person_present`).
+- **Antigravity `Stop`-hook concurrent passive token capture:** runs `captureAntigravityNativeUsage` concurrently via `Promise.allSettled` alongside `recordLifecycleEvent`, `boundedSessionEnd`, and `flushHoldOutbox` within a bounded `4500 ms` fail-open Antigravity Stop budget so slow session-end calls no longer starve native transcript usage uploads or checkpoint recording.
+- Version 3.9.127 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.126 and still apply.
 
 Antigravity hook timeout headroom, PascalCase `CommandLine` extraction with anti-shadowing, non-shell coordination tool normalization, passive Antigravity token capture, and automatic lifecycle spool self-healing while preserving all fail-closed security invariants.
 

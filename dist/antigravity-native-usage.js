@@ -19,7 +19,7 @@ exports.ANTIGRAVITY_USAGE_LIMITS = {
     lineBytes: 64 * 1024,
     lines: 2048,
     readMs: 50,
-    submitTimeoutMs: 1_000,
+    submitTimeoutMs: 3_000,
 };
 const asRecord = (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 const hash = (v) => (0, node_crypto_1.createHash)('sha256').update(JSON.stringify(v)).digest('hex');

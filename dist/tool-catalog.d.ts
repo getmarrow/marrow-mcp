@@ -83,6 +83,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -264,6 +265,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -481,6 +483,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -694,6 +697,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -851,6 +855,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -1022,6 +1027,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -1167,6 +1173,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -1309,6 +1316,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -1470,6 +1478,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -1609,6 +1618,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -1751,6 +1761,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -1905,6 +1916,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -2065,6 +2077,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -2213,6 +2226,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -2364,6 +2378,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -2515,6 +2530,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -2678,6 +2694,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -2845,6 +2862,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -3056,6 +3074,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -3198,6 +3217,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -3346,6 +3366,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -3488,6 +3509,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -3633,6 +3655,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -3801,6 +3824,7 @@ export declare const TOOLS: ({
             contextUpdate?: undefined;
             fast?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -3969,6 +3993,7 @@ export declare const TOOLS: ({
             period?: undefined;
             fast?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -4087,6 +4112,10 @@ export declare const TOOLS: ({
                 description: string;
             };
             check_approval_receipt_id: {
+                type: string;
+                description: string;
+            };
+            wait_for_approval_ms: {
                 type: string;
                 description: string;
             };
@@ -4382,6 +4411,7 @@ export declare const TOOLS: ({
             fast?: undefined;
             role?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             resource_type?: undefined;
             resource?: undefined;
             workflow_id?: undefined;
@@ -4573,6 +4603,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -4797,6 +4828,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -4960,6 +4992,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -5104,6 +5137,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -5251,6 +5285,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -5426,6 +5461,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -5581,6 +5617,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -5728,6 +5765,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -5874,6 +5912,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -6031,6 +6070,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -6184,6 +6224,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -6336,6 +6377,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -6509,6 +6551,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -6657,6 +6700,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -6803,6 +6847,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -6954,6 +6999,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -7097,6 +7143,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -7239,6 +7286,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -7390,6 +7438,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;
@@ -7531,6 +7580,7 @@ export declare const TOOLS: ({
             role?: undefined;
             sessionId?: undefined;
             check_approval_receipt_id?: undefined;
+            wait_for_approval_ms?: undefined;
             objective?: undefined;
             ownerIntent?: undefined;
             conflictType?: undefined;

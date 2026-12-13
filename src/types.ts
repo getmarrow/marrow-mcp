@@ -361,7 +361,7 @@ export interface MarrowOwnerApprovalGuidance {
 export interface MarrowOwnerApprovalStatus {
   gate_receipt_id: string;
   decision_id: string | null;
-  state: 'pending' | 'approved' | 'declined' | 'expired' | 'used' | 'not_held' | 'arbitration_review' | 'unavailable' | string;
+  state: 'pending' | 'approved' | 'declined' | 'expired' | 'superseded' | 'used' | 'not_held' | 'arbitration_review' | 'unavailable' | string;
   gate_decision: string | null;
   owner_approval_receipt_id: string | null;
   decided_at: string | null;
@@ -417,10 +417,18 @@ export interface MarrowApprovalLink {
   expires_at: string | null;
 }
 
+export interface MarrowApprovalWaitSummary {
+  waited_ms: number;
+  polls: number;
+  auto_detected: boolean;
+  timed_out: boolean;
+  state: string;
+}
+
 export type MarrowApprovalLinkResult =
   /** alreadySent: the owner already has a live link for this arbitration (no new email). */
   | { ok: true; link: MarrowApprovalLink; alreadySent?: boolean }
-  | { ok: false; status: number | null; code: string | null; retryable: boolean; notSent?: boolean };
+  | { ok: false; status: number | null; code: string | null; retryable: boolean; notSent?: boolean; reason?: string | null };
 
 export type MarrowHostApprovalResult =
   | { ok: true; receipt: MarrowHostApprovalReceipt; replayed: boolean }
@@ -458,7 +466,7 @@ export interface MarrowAgentRuntimeResult {
   plan_capability?: MarrowRuntimePlanCapability | null;
   fresh_runtime_response?: boolean;
   guidance_obtained?: boolean;
-  authorization_state?: 'hard_gate' | 'low_risk_allowed' | 'enforced_hold' | 'advisory_only' | 'unverified';
+  authorization_state?: 'hard_gate' | 'low_risk_allowed' | 'enforced_hold' | 'approved_by_owner' | 'advisory_only' | 'unverified';
   hard_gate_obtained?: boolean;
   /** 'slim' for native MCP/SDK/installer clients unless expanded is requested. */
   response_mode?: 'slim' | 'expanded' | string;

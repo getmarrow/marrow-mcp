@@ -1,4 +1,4 @@
-import { captureAntigravityNativeUsage } from './antigravity-native-usage';
+import { ANTIGRAVITY_USAGE_LIMITS, captureAntigravityNativeUsage } from './antigravity-native-usage';
 import { captureCodexNativeUsage } from './codex-native-usage';
 import { payloadBoundEvent, recordLifecycleEvent } from './lifecycle-spool';
 import { marrowModelUsage, marrowSessionEnd, validateBaseUrl } from './index';
@@ -22,6 +22,7 @@ import { clearSessionLoopGuard } from './session-loop-guard';
 import { approvalHostFor, flushHoldOutbox, hostSessionIdFor, noteCursorSession, settleAtPrompt, type HoldContext } from './host-approval';
 
 export const SESSION_HOOK_COMMAND = SESSION_END_HOOK_COMMAND;
+export const ANTIGRAVITY_STOP_BUDGET_MS = 4_500;
 const MAX_HOOK_INPUT_BYTES = 64 * 1024;
 const SESSION_END_TIMEOUT_MS = 900;
 const completedGrokTurns = new Set<string>();
@@ -113,7 +114,10 @@ export function sessionEndAutoCommitOpen(value?: unknown): boolean {
   return Boolean(value);
 }
 
-export async function runSessionHookCommand(input?: unknown): Promise<void> {
+export async function runSessionHookCommand(
+  input?: unknown,
+  options?: { antigravityStopBudgetMs?: number },
+): Promise<void> {
   const startedAt = Date.now();
   const identity = resolveNativeHookIdentity(process.argv[2]);
   try {
@@ -183,7 +187,7 @@ export async function runSessionHookCommand(input?: unknown): Promise<void> {
         if (oldest) completedGrokTurns.delete(oldest);
       }
     }
-    await recordLifecycleEvent({
+    const lifecycleEventInput = {
       apiKey: resolved.apiKey,
       baseUrl,
       reuseQueuedBase: `session-stop-${correlation}`,
@@ -202,7 +206,56 @@ export async function runSessionHookCommand(input?: unknown): Promise<void> {
           : 'agent session ended',
         outcome_state: 'pending',
       }),
-    });
+    };
+
+    if (identity.harness === 'antigravity') {
+      const configuredStopBudgetMs = typeof options?.antigravityStopBudgetMs === 'number'
+        && Number.isFinite(options.antigravityStopBudgetMs)
+        && options.antigravityStopBudgetMs > 0
+        ? Math.min(ANTIGRAVITY_STOP_BUDGET_MS, Math.max(50, Math.floor(options.antigravityStopBudgetMs)))
+        : ANTIGRAVITY_STOP_BUDGET_MS;
+      const remainingStopBudgetMs = Math.max(50, configuredStopBudgetMs - (Date.now() - startedAt));
+      const tasks: Array<Promise<unknown>> = [
+        recordLifecycleEvent(lifecycleEventInput).catch(() => undefined),
+        boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => undefined),
+        flushHoldOutbox(holdContext, 2, Math.min(2_000, remainingStopBudgetMs)).catch(() => undefined),
+      ];
+      if (process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
+        const usage = extractModelUsageFromUnknown(payload, { ...modelUsageCaptureContextFromEnv(), usage_kind: 'cumulative' });
+        if (usage) {
+          tasks.push(
+            marrowModelUsage(resolved.apiKey, baseUrl, {
+              ...usage,
+              source: 'mcp_session_end',
+              marrow_intervention: 'passive_model_usage_capture',
+              action_type: 'session',
+            }, sessionId, agentId).catch(() => undefined),
+          );
+        } else {
+          const submitTimeoutMs = Math.max(50, Math.min(ANTIGRAVITY_USAGE_LIMITS.submitTimeoutMs, remainingStopBudgetMs));
+          tasks.push(
+            captureAntigravityNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
+              submitTimeoutMs,
+            }).catch(() => undefined),
+          );
+        }
+      }
+      let stopTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(tasks),
+          new Promise<void>((resolve) => {
+            stopTimer = setTimeout(resolve, remainingStopBudgetMs);
+            stopTimer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (stopTimer) clearTimeout(stopTimer);
+      }
+      return;
+    }
+
+    await recordLifecycleEvent(lifecycleEventInput);
     try {
       await boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId);
     } catch {
@@ -221,13 +274,6 @@ export async function runSessionHookCommand(input?: unknown): Promise<void> {
         }, sessionId, agentId).catch(() => undefined);
       } else if (identity.harness === 'codex') {
         await captureCodexNativeUsage(payload, resolved.apiKey, baseUrl, agentId);
-      } else if (identity.harness === 'antigravity') {
-        const remainingUsageBudgetMs = 2_500 - (Date.now() - startedAt);
-        if (remainingUsageBudgetMs >= 150) {
-          await captureAntigravityNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
-            submitTimeoutMs: Math.max(150, Math.min(1_000, remainingUsageBudgetMs)),
-          });
-        }
       }
     }
   } catch (error) {

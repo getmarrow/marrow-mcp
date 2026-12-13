@@ -1,4 +1,4 @@
-import type { ThinkResult, CommitResult, StatusResult, AgentPatternsResult, OrientResult, MarrowAskResult, WorkflowResult, MarrowDashboardResult, MarrowDecisionBriefRequest, MarrowDecisionBriefResult, MarrowAgentRuntimeRequest, MarrowAgentRuntimeResult, MarrowArbitrationRequest, MarrowFirstValueRequest, MarrowFirstValueResult, MarrowWorkflowGateRequest, MarrowWorkflowGateResult, MarrowDigestResult, MarrowAgentStatusResult, MarrowValueReportResult, MarrowModelUsageInput, MarrowModelUsageResult, MarrowNudgeResult, MarrowEnforcementRequest, MarrowEnforcementResult, MarrowApprovalLinkResult, MarrowHostApprovalReport, MarrowHostApprovalResult, MarrowOwnerApprovalStatus, MarrowOwnerApprovalStatusResult } from './types';
+import type { ThinkResult, CommitResult, StatusResult, AgentPatternsResult, OrientResult, MarrowAskResult, WorkflowResult, MarrowDashboardResult, MarrowDecisionBriefRequest, MarrowDecisionBriefResult, MarrowAgentRuntimeRequest, MarrowAgentRuntimeResult, MarrowArbitrationRequest, MarrowFirstValueRequest, MarrowFirstValueResult, MarrowWorkflowGateRequest, MarrowWorkflowGateResult, MarrowDigestResult, MarrowAgentStatusResult, MarrowValueReportResult, MarrowModelUsageInput, MarrowModelUsageResult, MarrowNudgeResult, MarrowEnforcementRequest, MarrowEnforcementResult, MarrowApprovalLinkResult, MarrowApprovalWaitSummary, MarrowHostApprovalReport, MarrowHostApprovalResult, MarrowOwnerApprovalStatus, MarrowOwnerApprovalStatusResult } from './types';
 import { type CreateApiKeyParams, type CreateApiKeyResult, type GetKeyAuditParams, type GetKeyAuditResult, type ListApiKeysResult, type MarrowApiKey, type RevokeApiKeyResult, type RotateApiKeyResult } from '@getmarrow/sdk';
 import { type LifecycleEvent } from './lifecycle-spool';
 import { type OrdinaryApprovalGuidance } from './runtime-contract';
@@ -210,6 +210,7 @@ export type ChatOwnerLinkState = {
     alreadySent: boolean;
     channel: string | null;
     expiresAt: string | null;
+    reason?: string | null;
     unsure?: boolean;
 };
 /**
@@ -361,6 +362,54 @@ export declare function marrowAgentRuntime(apiKey: string, baseUrl: string, inpu
  * session, answers not_found. Never authorizes anything by itself.
  */
 export declare function marrowOwnerApprovalStatus(apiKey: string, baseUrl: string, gateReceiptId: string, sessionId?: string, agentId?: string, signal?: AbortSignal): Promise<MarrowOwnerApprovalStatusResult>;
+export declare const OWNER_APPROVAL_WAIT_DEFAULT_MS = 45000;
+export declare const OWNER_APPROVAL_WAIT_MAX_MS = 120000;
+export declare const OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS = 3000;
+export declare const OWNER_APPROVAL_WAIT_POLL_MIN_MS = 2000;
+export declare const OWNER_APPROVAL_WAIT_POLL_MAX_MS = 10000;
+export declare function resolveApprovalWaitMs(value: unknown, defaultMs: number): number;
+export declare function clampApprovalWaitPollMs(value: unknown): number;
+export declare function isTerminalOwnerApprovalStatus(status: MarrowOwnerApprovalStatus | null | undefined): boolean;
+export interface WaitForOwnerApprovalInput {
+    apiKey: string;
+    baseUrl: string;
+    gateReceiptId: string;
+    sessionId?: string;
+    agentId?: string;
+    waitMs: number;
+    initialPollAfterMs?: number | null;
+    delayBeforeFirstPoll?: boolean;
+    /** Optional injectable status checker for unit tests (defaults to marrowOwnerApprovalStatus). */
+    checkStatus?: (signal?: AbortSignal) => Promise<MarrowOwnerApprovalStatusResult>;
+    /** Optional injectable sleep for unit tests (defaults to real setTimeout). */
+    sleep?: (ms: number) => Promise<void>;
+    /** Optional injectable clock for unit tests (defaults to Date.now). */
+    now?: () => number;
+    /** Optional poll interval override for unit tests; production clamps server poll_after_ms to [2000, 10000]. */
+    pollIntervalMsOverride?: number;
+}
+export interface WaitForOwnerApprovalResult {
+    kind: 'found' | 'not_found' | 'unavailable';
+    status: MarrowOwnerApprovalStatus | null;
+    wait: MarrowApprovalWaitSummary;
+}
+export interface OwnerApprovalRequestView {
+    gate_receipt_id: string;
+    state: string;
+    channel: string | null;
+    expires_at: string | null;
+    reason?: string;
+    message: string;
+}
+/**
+ * Polls GET /v1/agent/gate-receipts/:id/owner-approval until the server reports
+ * a terminal verdict (approved, declined, expired, superseded, or terminal:true),
+ * not_found, or the bounded wait deadline is reached. Never invents approval and
+ * never throws on transient poll failures or timeouts.
+ */
+export declare function waitForOwnerApproval(input: WaitForOwnerApprovalInput): Promise<WaitForOwnerApprovalResult>;
+export declare function buildOwnerApprovalStatusView(status: MarrowOwnerApprovalStatus): Record<string, unknown>;
+export declare function applyOwnerApprovalWaitToRuntime(runtime: MarrowAgentRuntimeResult, requestView: OwnerApprovalRequestView, waitResult: WaitForOwnerApprovalResult): MarrowAgentRuntimeResult & Record<string, unknown>;
 /**
  * POST /v1/agent/gate-receipts/:id/approval-link: asks Marrow to send the
  * account owner a one-tap approval link for one held receipt, to the owner's

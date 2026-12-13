@@ -546,6 +546,7 @@ export const TOOLS = [
         period: { type: 'number', description: 'Lookback days (default 7, max 90).' },
         request_owner_link: { type: 'boolean', description: 'When held and a person is present, ask Marrow to send the owner a one-tap approval link.' },
         check_approval_receipt_id: { type: 'string', description: 'Check owner approval status for a held gate_receipt_id without creating a new decision.' },
+        wait_for_approval_ms: { type: 'number', description: 'Max milliseconds to wait for an email one-tap approval tap before returning (0-120000). Set 0 to return immediately without waiting; defaults to 45000 when request_owner_link: true sends a link.' },
         verbose: { type: 'boolean', description: 'Include full diagnostic/plumbing fields (default: false for compact responses).' },
       },
       required: [],

@@ -5,7 +5,7 @@ export declare const ANTIGRAVITY_USAGE_LIMITS: {
     readonly lineBytes: number;
     readonly lines: 2048;
     readonly readMs: 50;
-    readonly submitTimeoutMs: 1000;
+    readonly submitTimeoutMs: 3000;
 };
 export interface AntigravityUsageCheckpoint {
     version: 1;

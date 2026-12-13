@@ -17,7 +17,7 @@ export const ANTIGRAVITY_USAGE_LIMITS = {
   lineBytes: 64 * 1024,
   lines: 2048,
   readMs: 50,
-  submitTimeoutMs: 1_000,
+  submitTimeoutMs: 3_000,
 } as const;
 
 export interface AntigravityUsageCheckpoint {

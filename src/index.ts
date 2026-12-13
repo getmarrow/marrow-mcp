@@ -32,6 +32,7 @@ import type {
   MarrowEnforcementRequest,
   MarrowEnforcementResult,
   MarrowApprovalLinkResult,
+  MarrowApprovalWaitSummary,
   MarrowHostApprovalReceipt,
   MarrowHostApprovalReport,
   MarrowHostApprovalResult,
@@ -1698,12 +1699,12 @@ export function approvalStatement(status: MarrowOwnerApprovalStatus, gateReceipt
 const CHAT_LINK_CHANNELS = new Set(['email', 'telegram', 'slack']);
 const CHAT_LINK_MEMORY_LIMIT = 256;
 /** A status read in this process that saw one of these ended the receipt; any other state leaves it live. */
-const CHAT_LINK_ENDED_STATES = new Set(['approved', 'declined', 'expired', 'used']);
+const CHAT_LINK_ENDED_STATES = new Set(['approved', 'declined', 'expired', 'superseded', 'used']);
 /** The only expiry text the memory reads: a full ISO instant. Anything else ("0", "2030", a bare date) is unreadable, so live. */
 const CHAT_LINK_ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** `unsure`: the request got no answer (a timeout, a dropped connection or an unreadable reply), so a slow service may have sent it. */
-export type ChatOwnerLinkState = { sent: boolean; alreadySent: boolean; channel: string | null; expiresAt: string | null; unsure?: boolean };
+export type ChatOwnerLinkState = { sent: boolean; alreadySent: boolean; channel: string | null; expiresAt: string | null; reason?: string | null; unsure?: boolean };
 
 /**
  * Receipts this process already asked Marrow about (the key is the receipt id and nothing else): `chat` when the request
@@ -1774,7 +1775,13 @@ export async function requestChatOwnerLink(input: {
         { personPresent: true, singleRequest: true });
       return link.ok
         ? { sent: true, alreadySent: link.alreadySent === true, channel: CHAT_LINK_CHANNELS.has(link.link.channel) ? link.link.channel : null, expiresAt: link.link.expires_at ?? null }
-        : { sent: false, alreadySent: false, channel: null, expiresAt: null };
+        : {
+          sent: false,
+          alreadySent: false,
+          channel: null,
+          expiresAt: null,
+          ...(link.notSent && link.reason ? { reason: link.reason } : {}),
+        };
     } catch {
       // No answer read: the request may still have reached a slow service, so the text never says nothing was sent.
       return { sent: false, alreadySent: false, channel: null, expiresAt: null, unsure: true };
@@ -3290,7 +3297,7 @@ export async function marrowAgentRuntime(
 }
 
 const GATE_RECEIPT_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,199}$/;
-const OWNER_APPROVAL_STATES = new Set(['pending', 'approved', 'declined', 'expired', 'used', 'not_held', 'arbitration_review', 'unavailable']);
+const OWNER_APPROVAL_STATES = new Set(['pending', 'approved', 'declined', 'expired', 'superseded', 'used', 'not_held', 'arbitration_review', 'unavailable']);
 const SAFE_STATUS_TEXT = (value: unknown, limit: number): string | null =>
   typeof value === 'string' && value.trim() ? redactSensitiveText(value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).slice(0, limit) : null;
 const SAFE_STATUS_ID = (value: unknown): string | null =>
@@ -3365,6 +3372,279 @@ export async function marrowOwnerApprovalStatus(
       return { kind: 'found', status };
     },
   });
+}
+
+export const OWNER_APPROVAL_WAIT_DEFAULT_MS = 45_000;
+export const OWNER_APPROVAL_WAIT_MAX_MS = 120_000;
+export const OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS = 3_000;
+export const OWNER_APPROVAL_WAIT_POLL_MIN_MS = 2_000;
+export const OWNER_APPROVAL_WAIT_POLL_MAX_MS = 10_000;
+
+export function resolveApprovalWaitMs(value: unknown, defaultMs: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return defaultMs;
+  if (value <= 0) return 0;
+  return Math.min(OWNER_APPROVAL_WAIT_MAX_MS, Math.floor(value));
+}
+
+export function clampApprovalWaitPollMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS;
+  }
+  return Math.min(OWNER_APPROVAL_WAIT_POLL_MAX_MS, Math.max(OWNER_APPROVAL_WAIT_POLL_MIN_MS, Math.ceil(value)));
+}
+
+export function isTerminalOwnerApprovalStatus(status: MarrowOwnerApprovalStatus | null | undefined): boolean {
+  if (!status) return false;
+  return status.terminal === true
+    || status.state === 'approved'
+    || status.state === 'declined'
+    || status.state === 'expired'
+    || status.state === 'superseded';
+}
+
+export interface WaitForOwnerApprovalInput {
+  apiKey: string;
+  baseUrl: string;
+  gateReceiptId: string;
+  sessionId?: string;
+  agentId?: string;
+  waitMs: number;
+  initialPollAfterMs?: number | null;
+  delayBeforeFirstPoll?: boolean;
+  /** Optional injectable status checker for unit tests (defaults to marrowOwnerApprovalStatus). */
+  checkStatus?: (signal?: AbortSignal) => Promise<MarrowOwnerApprovalStatusResult>;
+  /** Optional injectable sleep for unit tests (defaults to real setTimeout). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Optional injectable clock for unit tests (defaults to Date.now). */
+  now?: () => number;
+  /** Optional poll interval override for unit tests; production clamps server poll_after_ms to [2000, 10000]. */
+  pollIntervalMsOverride?: number;
+}
+
+export interface WaitForOwnerApprovalResult {
+  kind: 'found' | 'not_found' | 'unavailable';
+  status: MarrowOwnerApprovalStatus | null;
+  wait: MarrowApprovalWaitSummary;
+}
+
+export interface OwnerApprovalRequestView {
+  gate_receipt_id: string;
+  state: string;
+  channel: string | null;
+  expires_at: string | null;
+  reason?: string;
+  message: string;
+}
+
+/**
+ * Polls GET /v1/agent/gate-receipts/:id/owner-approval until the server reports
+ * a terminal verdict (approved, declined, expired, superseded, or terminal:true),
+ * not_found, or the bounded wait deadline is reached. Never invents approval and
+ * never throws on transient poll failures or timeouts.
+ */
+export async function waitForOwnerApproval(input: WaitForOwnerApprovalInput): Promise<WaitForOwnerApprovalResult> {
+  if (!input.checkStatus && !GATE_RECEIPT_IDENTIFIER.test(input.gateReceiptId)) {
+    throw new TypeError('gate_receipt_id is not a valid gate receipt identifier.');
+  }
+  const now = input.now || Date.now;
+  const sleep = input.sleep || ((ms: number) => new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  }));
+  const maxWaitMs = resolveApprovalWaitMs(input.waitMs, 0);
+  const startedAt = now();
+  const deadline = startedAt + maxWaitMs;
+  const maxPolls = Math.max(64, Math.ceil(OWNER_APPROVAL_WAIT_MAX_MS / OWNER_APPROVAL_WAIT_POLL_MIN_MS) + 4);
+  const resolvePollMs = (serverPollAfterMs?: number | null): number => {
+    if (typeof input.pollIntervalMsOverride === 'number' && Number.isFinite(input.pollIntervalMsOverride) && input.pollIntervalMsOverride >= 0) {
+      return Math.floor(input.pollIntervalMsOverride);
+    }
+    return clampApprovalWaitPollMs(serverPollAfterMs ?? input.initialPollAfterMs);
+  };
+
+  let polls = 0;
+  let lastStatus: MarrowOwnerApprovalStatus | null = null;
+  let notFound = false;
+
+  const pollOnce = async (): Promise<{ outcome: 'terminal' | 'not_found' | 'pending'; status: MarrowOwnerApprovalStatus | null }> => {
+    polls += 1;
+    const remaining = Math.max(0, deadline - now());
+    const requestTimeoutMs = Math.min(5_000, Math.max(1_500, remaining + 1_500));
+    const timeout = createTimeoutSignal(requestTimeoutMs);
+    try {
+      const lookup = input.checkStatus
+        ? await input.checkStatus(timeout.signal)
+        : await marrowOwnerApprovalStatus(
+          input.apiKey,
+          input.baseUrl,
+          input.gateReceiptId,
+          input.sessionId,
+          input.agentId,
+          timeout.signal,
+        );
+      if (lookup.kind === 'not_found') {
+        return { outcome: 'not_found', status: null };
+      }
+      if (lookup.status) {
+        return {
+          outcome: isTerminalOwnerApprovalStatus(lookup.status) ? 'terminal' : 'pending',
+          status: lookup.status,
+        };
+      }
+      return { outcome: 'pending', status: null };
+    } catch (error) {
+      if (error instanceof TypeError && !input.checkStatus) throw error;
+      return { outcome: 'pending', status: null };
+    } finally {
+      timeout.cancel();
+    }
+  };
+
+  if (input.delayBeforeFirstPoll && maxWaitMs > 0) {
+    const firstSleepMs = Math.min(resolvePollMs(null), Math.max(0, deadline - now()));
+    if (firstSleepMs > 0) {
+      await sleep(firstSleepMs);
+    }
+  }
+
+  let step = await pollOnce();
+  if (step.outcome === 'not_found') notFound = true;
+  if (step.status) lastStatus = step.status;
+  while (step.outcome === 'pending' && polls < maxPolls && now() < deadline) {
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    const nextSleepMs = Math.min(resolvePollMs(lastStatus?.poll_after_ms), remaining);
+    if (nextSleepMs > 0) {
+      await sleep(nextSleepMs);
+    }
+    step = await pollOnce();
+    if (step.outcome === 'not_found') notFound = true;
+    if (step.status) lastStatus = step.status;
+  }
+
+  const waitedMs = Math.max(0, now() - startedAt);
+  if (notFound) {
+    return {
+      kind: 'not_found',
+      status: null,
+      wait: {
+        waited_ms: waitedMs,
+        polls,
+        auto_detected: false,
+        timed_out: false,
+        state: 'not_found',
+      },
+    };
+  }
+  if (lastStatus && isTerminalOwnerApprovalStatus(lastStatus)) {
+    return {
+      kind: 'found',
+      status: lastStatus,
+      wait: {
+        waited_ms: waitedMs,
+        polls,
+        auto_detected: true,
+        timed_out: false,
+        state: lastStatus.state,
+      },
+    };
+  }
+  return {
+    kind: lastStatus ? 'found' : 'unavailable',
+    status: lastStatus,
+    wait: {
+      waited_ms: waitedMs,
+      polls,
+      auto_detected: false,
+      timed_out: true,
+      state: lastStatus?.state || 'pending',
+    },
+  };
+}
+
+export function buildOwnerApprovalStatusView(status: MarrowOwnerApprovalStatus): Record<string, unknown> {
+  return {
+    gate_receipt_id: status.gate_receipt_id,
+    ...(status.decision_id ? { decision_id: status.decision_id } : {}),
+    state: status.state,
+    owner_approval_receipt_id: status.owner_approval_receipt_id,
+    decided_at: status.decided_at,
+    approval_source: status.approval_source,
+    approval_trust: status.approval_trust,
+    ...(status.approval_answered_by ? { approval_answered_by: status.approval_answered_by } : {}),
+    terminal: status.terminal === true || isTerminalOwnerApprovalStatus(status),
+  };
+}
+
+export function applyOwnerApprovalWaitToRuntime(
+  runtime: MarrowAgentRuntimeResult,
+  requestView: OwnerApprovalRequestView,
+  waitResult: WaitForOwnerApprovalResult,
+): MarrowAgentRuntimeResult & Record<string, unknown> {
+  const status = waitResult.status;
+  if (waitResult.kind === 'found' && status && status.state === 'approved') {
+    const approvedNextAction = status.exact_next_action
+      ? status.exact_next_action
+      : `Owner approval recorded for gate receipt ${status.gate_receipt_id}. Proceed and commit with gate_receipt_id ${status.gate_receipt_id}.`;
+    return {
+      ...runtime,
+      authorization_state: 'approved_by_owner',
+      owner_approval_request: {
+        ...requestView,
+        state: 'approved',
+        message: `${approvalStatement(status, status.gate_receipt_id)} Approval was detected automatically while waiting.`,
+      },
+      owner_approval_status: {
+        ...buildOwnerApprovalStatusView(status),
+        state: 'approved',
+        terminal: true,
+      },
+      approval_wait: {
+        ...waitResult.wait,
+        auto_detected: true,
+        timed_out: false,
+        state: 'approved',
+      },
+      exact_next_action: approvedNextAction,
+    };
+  }
+  if (waitResult.kind === 'found' && status && isTerminalOwnerApprovalStatus(status)) {
+    const terminalMessage = status.state === 'declined'
+      ? `The account owner declined gate receipt ${status.gate_receipt_id}. Do not run this action.`
+      : status.state === 'expired'
+        ? `The approval request for gate receipt ${status.gate_receipt_id} expired before it was approved. Do not run this action.`
+        : status.state === 'superseded'
+          ? `The approval request for gate receipt ${status.gate_receipt_id} was superseded. Do not run this action.`
+          : `Gate receipt ${status.gate_receipt_id} reached terminal approval state "${status.state}". Do not run this action.`;
+    return {
+      ...runtime,
+      owner_approval_request: {
+        ...requestView,
+        state: status.state,
+        message: terminalMessage,
+      },
+      owner_approval_status: {
+        ...buildOwnerApprovalStatusView(status),
+        terminal: true,
+      },
+      approval_wait: {
+        ...waitResult.wait,
+        auto_detected: true,
+        timed_out: false,
+        state: status.state,
+      },
+      exact_next_action: status.exact_next_action || runtime.exact_next_action,
+    };
+  }
+  return {
+    ...runtime,
+    owner_approval_request: requestView,
+    approval_wait: {
+      ...waitResult.wait,
+      auto_detected: false,
+      timed_out: waitResult.wait.timed_out,
+      state: waitResult.wait.state || 'pending',
+    },
+  };
 }
 
 function normalizeHostApprovalReceipt(value: unknown, gateReceiptId: string): MarrowHostApprovalReceipt | null {
@@ -3454,8 +3734,8 @@ async function requestApprovalLinkOnce(
         const data = json?.data && typeof json.data === 'object' ? json.data as Record<string, unknown> : null;
         // Quiet by default: the service sent nothing (owner_ping_off), stored nothing, counted nothing.
         if (data?.sent === false && data.state === 'not_sent') {
-          const reason = typeof data.reason === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(data.reason) ? data.reason : 'not_sent';
-          return { ok: false, status: response.status, code: reason, retryable: false, notSent: true };
+          const reason = typeof data.reason === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(data.reason) ? data.reason : null;
+          return { ok: false, status: response.status, code: reason || 'not_sent', reason, retryable: false, notSent: true };
         }
         const link = data?.approval_link && typeof data.approval_link === 'object' ? data.approval_link as Record<string, unknown> : null;
         // One live link per arbitration: a repeat names that link and sends nothing new.

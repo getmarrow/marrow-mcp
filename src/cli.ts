@@ -72,6 +72,11 @@ import {
   chatLinkSentence,
   requestChatOwnerLink,
   normalizeFailureCauseCode,
+  OWNER_APPROVAL_WAIT_DEFAULT_MS,
+  resolveApprovalWaitMs,
+  waitForOwnerApproval,
+  applyOwnerApprovalWaitToRuntime,
+  type OwnerApprovalRequestView,
 } from './index';
 import { ordinaryApprovalGuidance } from './runtime-contract';
 import { localControlEvidence, shouldSurfaceLocalControlInCompactMode } from './control-state';
@@ -3065,6 +3070,53 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const headerAgentId = FLEET_AGENT_ID || explicitAgentId;
         if (args.check_approval_receipt_id !== undefined) {
           const receiptId = requireString(args, 'check_approval_receipt_id').trim();
+          const waitMs = resolveApprovalWaitMs(args.wait_for_approval_ms, 0);
+          if (waitMs > 0) {
+            const waited = await waitForOwnerApproval({
+              apiKey: API_KEY,
+              baseUrl: BASE_URL,
+              gateReceiptId: receiptId,
+              sessionId: (args.sessionId as string) || SESSION_ID,
+              agentId: headerAgentId,
+              waitMs,
+              delayBeforeFirstPoll: false,
+            });
+            if (waited.kind === 'not_found') {
+              toolSuccess(id, {
+                ok: true,
+                found: false,
+                gate_receipt_id: receiptId,
+                state: 'not_found',
+                terminal: true,
+                retryable: false,
+                exact_next_action: 'Gate receipt was not found for this agent and session. Request a fresh runtime gate with marrow_agent_runtime({ action: "..." }).',
+                approval_wait: waited.wait,
+              });
+              return;
+            }
+            if (!waited.status) {
+              toolSuccess(id, {
+                ok: true,
+                found: false,
+                gate_receipt_id: receiptId,
+                state: waited.wait.state || 'unavailable',
+                terminal: false,
+                retryable: true,
+                exact_next_action: `Could not read owner approval status before the wait deadline. Retry with marrow_agent_runtime({ check_approval_receipt_id: "${receiptId}" }).`,
+                approval_wait: waited.wait,
+              });
+              return;
+            }
+            const rawStatus = waited.status as unknown as Record<string, unknown>;
+            const statusOut: Record<string, unknown> = { ok: true, found: true };
+            for (const [key, entry] of Object.entries(rawStatus)) {
+              if (!verbose && (entry === null || entry === undefined)) continue;
+              statusOut[key] = key === 'exact_next_action' ? rewriteRuntimeHttpPathsToMcp(entry) : entry;
+            }
+            statusOut.approval_wait = waited.wait;
+            toolSuccess(id, statusOut);
+            return;
+          }
           const lookup = await withControlDeadline(
             (signal) => marrowOwnerApprovalStatus(
               API_KEY,
@@ -3132,16 +3184,39 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const chatLink = held && chatLinkPersonPresent(held, { hostAsksUser: clientElicitation, requestOwnerLink: args.request_owner_link })
           ? await requestChatOwnerLink({ apiKey: API_KEY, baseUrl: BASE_URL, gateReceiptId: held.gateReceiptId, receiptExpiresAt: result.gate_receipt?.expires_at, sessionId: SESSION_ID, agentId: headerAgentId, timeoutMs: 2_000 })
           : null;
-        const runtimePayload = clientOperationalPayload('marrow_agent_runtime', held && chatLink ? {
-          ...result,
-          owner_approval_request: {
+        let runtimeWithApproval: Record<string, unknown> = result as unknown as Record<string, unknown>;
+        if (held && chatLink) {
+          const linkState = chatLink.state.sent ? 'sent' : 'not_sent';
+          const requestView: OwnerApprovalRequestView = {
             gate_receipt_id: held.gateReceiptId,
-            state: chatLink.state.sent ? 'sent' : 'not_sent',
+            state: linkState,
             channel: chatLink.state.channel,
             expires_at: chatLink.state.expiresAt,
+            ...(linkState === 'not_sent' && chatLink.state.reason ? { reason: chatLink.state.reason } : {}),
             message: `${chatLinkSentence(chatLink.state)} Marrow records the owner's tap on gate receipt ${held.gateReceiptId}; read it at ${held.statusPath} after about ${Math.ceil(held.pollAfterMs / 1000)} s, and run the action only after it shows the owner's approval. Never write or claim an approval yourself.`,
-          },
-        } : result, { verbose });
+          };
+          const defaultWaitMs = chatLink.state.sent && args.request_owner_link === true ? OWNER_APPROVAL_WAIT_DEFAULT_MS : 0;
+          const waitMs = chatLink.state.sent ? resolveApprovalWaitMs(args.wait_for_approval_ms, defaultWaitMs) : 0;
+          if (waitMs > 0) {
+            const waited = await waitForOwnerApproval({
+              apiKey: API_KEY,
+              baseUrl: BASE_URL,
+              gateReceiptId: held.gateReceiptId,
+              sessionId: SESSION_ID,
+              agentId: headerAgentId,
+              waitMs,
+              initialPollAfterMs: held.pollAfterMs,
+              delayBeforeFirstPoll: !chatLink.state.alreadySent,
+            });
+            runtimeWithApproval = applyOwnerApprovalWaitToRuntime(result, requestView, waited);
+          } else {
+            runtimeWithApproval = {
+              ...result,
+              owner_approval_request: requestView,
+            };
+          }
+        }
+        const runtimePayload = clientOperationalPayload('marrow_agent_runtime', runtimeWithApproval, { verbose });
         if (verbose) {
           toolSuccess(id, runtimePayload);
         } else {

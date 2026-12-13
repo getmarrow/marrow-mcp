@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.9.127
+
+Automatic email one-tap approval tap detection in `marrow_agent_runtime`, concurrent Antigravity `Stop`-hook passive token usage capture, and backend `not_sent` reason surfacing while preserving all fail-closed security invariants.
+
+- **Automatic email one-tap approval tap detection (`wait_for_approval_ms`):** adds optional `wait_for_approval_ms` (clamped `0..120000`, defaulting to `45000` when `request_owner_link: true` sends or reuses a live link; `0` returns immediately) to `marrow_agent_runtime`, polling `GET /v1/agent/gate-receipts/:id/owner-approval` at the server's clamped interval (`[2000, 10000]`, default `3000` ms) until terminal (`approved`, `declined`, `expired`, `superseded`, or `terminal: true`) or timeout. Verified owner approvals cleanly update `authorization_state: 'approved_by_owner'`, `owner_approval_request.state: 'approved'`, `owner_approval_status`, `approval_wait`, and `exact_next_action`; refusals/expiry/superseded preserve refusal state; timeouts return the held payload cleanly with `approval_wait.timed_out: true` without throwing or inventing approval. Also supports bounded polling on `check_approval_receipt_id` with `wait_for_approval_ms > 0` and surfaces backend `reason` on `owner_approval_request.state === 'not_sent'`.
+- **Antigravity `Stop`-hook concurrent passive token capture:** runs `captureAntigravityNativeUsage` concurrently via `Promise.allSettled` alongside `recordLifecycleEvent`, `boundedSessionEnd`, and `flushHoldOutbox` inside a bounded `4500 ms` fail-open Stop budget (with `ANTIGRAVITY_USAGE_LIMITS.submitTimeoutMs = 3000`) while keeping non-Antigravity hosts unchanged.
+- Version 3.9.127 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+
 ## 3.9.126
 
 Antigravity hook timeout headroom, PascalCase `CommandLine` extraction with anti-shadowing, non-shell coordination tool normalization, passive Antigravity token capture, and automatic lifecycle spool self-healing while preserving all fail-closed security invariants.

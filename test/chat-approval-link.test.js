@@ -278,7 +278,7 @@ test('MB1: a held receipt with a person present (host elicitation) makes exactly
     await runtimeCall(mcp);
     await mcp.call('marrow_runtime_status', {});
     await mcp.call('marrow_status', {});
-    const retry = await runtimeCall(mcp, { request_owner_link: true });
+    const retry = await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 });
     assert.equal(double.links().length, 1, 'still one request for the receipt');
     assert.match(retry.json.owner_approval_request.message, /^Marrow already sent a one-tap approval to your telegram\. Nothing runs until you tap it\./, 'a repeat answers from the first answer and claims no new send');
     assert.equal(retry.json.owner_approval_request.state, 'sent');
@@ -296,7 +296,7 @@ test('MB1: two receipts get two requests, each for its own receipt id', async ()
 
 test('MB1: request_owner_link: true is a person present without the elicitation capability, on both tools', async () => {
   await scenario({}, {}, async (double, mcp) => {
-    const direct = await runtimeCall(mcp, { request_owner_link: true });
+    const direct = await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 });
     assert.equal(double.links().length, 1);
     assert.match(direct.json.owner_approval_request.message, SENT_TEXT);
     const auto = await autoCall(mcp, { request_owner_link: true });
@@ -351,7 +351,7 @@ test('MB2: only boolean true counts: absent, false, a string, a number, an objec
       await autoCall(mcp, value === undefined ? {} : { request_owner_link: value });
     }
     assert.equal(double.links().length, 0);
-    await runtimeCall(mcp, { request_owner_link: true });
+    await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 });
     assert.equal(double.links().length, 1);
   });
 });
@@ -399,10 +399,10 @@ test('MB2: a hold the owner declined needs the explicit request: the host capabi
     const capabilityOnly = await runtimeCall(mcp);
     assert.equal(double.links().length, 0);
     assert.equal(capabilityOnly.json.owner_approval_request, undefined);
-    const explicit = await runtimeCall(mcp, { request_owner_link: true });
+    const explicit = await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 });
     assert.equal(double.links().length, 1);
     assert.match(explicit.json.owner_approval_request.message, SENT_TEXT);
-    await runtimeCall(mcp, { request_owner_link: true });
+    await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 });
     assert.equal(double.links().length, 1, 'once');
   });
 });
@@ -442,7 +442,7 @@ test('MB3: no source or build file calls the verdict or open route of an approva
 test('MB3: a person present never makes the MCP call the verdict or host-approval routes from the direct runtime path', async () => {
   await scenario({}, { capability: true }, async (double, mcp) => {
     await runtimeCall(mcp);
-    await runtimeCall(mcp, { request_owner_link: true });
+    await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 });
     const paths = double.requests.map((entry) => entry.path);
     assert.ok(!paths.some((path) => /approval-links|host-approval|owner-approval-receipt/.test(path)));
     assert.equal(double.hostReports().length, 0);
@@ -569,11 +569,11 @@ test('MB6: a caller that forges request_owner_link on every call gets one reques
   await scenario({}, {}, async (double, mcp) => {
     const ids = [];
     for (let index = 0; index < 5; index += 1) {
-      const held = await runtimeCall(mcp, { request_owner_link: true }, `${HOLD} ${index}`);
+      const held = await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 }, `${HOLD} ${index}`);
       assert.equal(held.json.risk_gate.decision, 'review_required');
       assert.equal(held.json.completion_contract.owner_approval_required, true);
       ids.push(held.json.gate_receipt_id);
-      await runtimeCall(mcp, { request_owner_link: true }, `${HOLD} ${index}`);
+      await runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 }, `${HOLD} ${index}`);
     }
     assert.equal(double.links().length, 10, 'two calls per action; each call is its own receipt, each receipt one request');
     assert.equal(new Set(double.links().map((entry) => entry.path)).size, 10);
@@ -593,7 +593,7 @@ test('MB6: a burst of 10 holds in one session: one request each, never two for a
 test('MB6: two tools racing on one receipt send one request', async () => {
   await scenario({ receipts: 'same' }, { capability: true, elicit: { action: 'cancel' } }, async (double, mcp) => {
     await Promise.all([
-      runtimeCall(mcp), runtimeCall(mcp, { request_owner_link: true }), autoCall(mcp), autoCall(mcp, { request_owner_link: true }), runtimeCall(mcp),
+      runtimeCall(mcp), runtimeCall(mcp, { request_owner_link: true, wait_for_approval_ms: 0 }), autoCall(mcp), autoCall(mcp, { request_owner_link: true }), runtimeCall(mcp),
     ]);
     assert.equal(double.links().length, 1);
   });
