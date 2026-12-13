@@ -38,7 +38,7 @@ const codexWith = (launch, ownLoader) => codex({ [`${CODEX_HOME}/config.toml`]: 
 
 test('fixture: the installer 0.1.73 loader carries MCP 3.9.125, its pack integrity and the lockfile SDK pin', () => {
   assert.equal(V, '3.9.125');
-  assert.equal(CFG.integrity, 'sha512-KbkhYXp9L08ZzqnyBOzGgtULDbzaGfQQYalA8aNoKKzID/HjaS9Es2+c+fGSetnb2azNO7+b7RnT6SqLYdTXCA==');
+  assert.equal(CFG.integrity, 'sha512-dG+F3Rlx0OYeE5MRU7m03aSOYpN3eCwfW0oOldXVn7WCKOv+dlfzZJxKaqKnRjUgps38cxBG3Wq/B57hr/JXCQ==');
   const lock = require('../package-lock.json').packages['node_modules/@getmarrow/sdk'];
   assert.deepEqual(CFG.sdk, { version: lock.version, integrity: lock.integrity }, 'A1 F2: the fixture SDK pin is the 3.8.1 pack');
 });

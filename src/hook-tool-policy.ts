@@ -1256,14 +1256,13 @@ function extraShellFieldTexts(event: ToolPolicyEvent): string[] {
   return seen.length > 1 ? seen.slice(1) : [];
 }
 
-/** True when a shell call carries more than one non-empty command key (`command`, `cmd`, `CommandLine`). */
+/** True when a shell call carries more than one own defined command key (`command`, `cmd`, `CommandLine`). */
 export function hasShadowedShellFields(event: ToolPolicyEvent): boolean {
   const input = asRecord(event.tool_input);
   if (!input) return false;
   let present = 0;
   for (const key of SHELL_COMMAND_FIELD_KEYS) {
-    const value = input[key];
-    if ((typeof value === 'string' && value.trim() !== '') || argvCommandText(value) !== null) {
+    if (Object.prototype.hasOwnProperty.call(input, key) && input[key] !== undefined) {
       present += 1;
       if (present > 1) return true;
     }

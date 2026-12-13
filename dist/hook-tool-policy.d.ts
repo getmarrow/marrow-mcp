@@ -166,7 +166,7 @@ type BashTwin = {
     };
     [SHELL_DIALECT]?: ShellDialect;
 };
-/** True when a shell call carries more than one non-empty command key (`command`, `cmd`, `CommandLine`). */
+/** True when a shell call carries more than one own defined command key (`command`, `cmd`, `CommandLine`). */
 export declare function hasShadowedShellFields(event: ToolPolicyEvent): boolean;
 export declare function toolPolicyReading(event: ToolPolicyEvent): ToolPolicyReading;
 /** The Read call a Read-equivalent tool is read as (same input). */

@@ -1776,8 +1776,9 @@ function selfProtectKind(event, cwd) {
     }
 }
 function resolveSelfProtectKind(event, cwd) {
-    // Relative words are resolved against the event folder; without one, against the folder the hook runs in (as the system would).
+    // Resolve relative words against both the event folder and process.cwd() so an event cwd can only tighten, never loosen, self-protection.
     const folder = cwd && (0, node_path_1.isAbsolute)(cwd) ? cwd : process.cwd();
+    const folders = [...new Set([folder, process.cwd()])];
     const budget = { left: MAX_FS_CALLS, real: new Map(), deadline: Date.now() + MAX_RESOLVE_MS };
     if ((0, hook_tool_policy_1.isShellTextTool)(event)) {
         const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
@@ -1788,7 +1789,7 @@ function resolveSelfProtectKind(event, cwd) {
         let found = null;
         for (const text of texts) {
             for (const dialect of dialects) {
-                found = stricter(found, shellKind(text, { folders: [folder], budget, depth: 0, chain: { vars: new Map(), lost: false, moved: false, links: new Map() } }, dialect));
+                found = stricter(found, shellKind(text, { folders, budget, depth: 0, chain: { vars: new Map(), lost: false, moved: false, links: new Map() } }, dialect));
                 if (found === 'marrow-control')
                     return found;
             }
@@ -1797,7 +1798,7 @@ function resolveSelfProtectKind(event, cwd) {
     }
     let found = null;
     for (const target of (0, hook_tool_policy_1.toolTargetPaths)(event)) {
-        found = stricter(found, stricter(pathKind(target, [folder], budget), sharedInodeKind(target, [folder], budget)));
+        found = stricter(found, stricter(pathKind(target, folders, budget), sharedInodeKind(target, folders, budget)));
         if (found === 'marrow-control')
             return found;
     }

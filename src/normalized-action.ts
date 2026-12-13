@@ -1474,9 +1474,9 @@ function untrimmedShellText(event: ToolEvent, trimmed: string): string | null {
     ? event.tool_input as Record<string, unknown> : null;
   const host = shellCommandToolText(event as Parameters<typeof shellCommandToolText>[0])
     ?? (typeof event.tool_input === 'string' ? event.tool_input
-    : typeof input?.command === 'string' ? input.command
-    : typeof input?.cmd === 'string' ? input.cmd
-    : typeof input?.CommandLine === 'string' ? input.CommandLine : null);
+    : typeof input?.command === 'string' && input.command.trim() ? input.command
+    : typeof input?.cmd === 'string' && input.cmd.trim() ? input.cmd
+    : typeof input?.CommandLine === 'string' && input.CommandLine.trim() ? input.CommandLine : null);
   if (host === null || host === trimmed) return null;
   const at = host.indexOf(trimmed);
   if (at < 0) return null;
@@ -2084,9 +2084,9 @@ function normalizedOfKind(event: ToolEvent, kind: NormalizedHookAction['tool_kin
     // The command text itself only for a deploy the service can judge word for word (see deployCommandText).
     // Judged on the host's exact text (a trimmed non-ASCII space must not slip through).
     const input = event.tool_input && typeof event.tool_input === 'object' && !Array.isArray(event.tool_input) ? event.tool_input as Record<string, unknown> : null;
-    const exact = typeof input?.command === 'string' ? input.command
-      : typeof input?.cmd === 'string' ? input.cmd
-      : typeof input?.CommandLine === 'string' ? input.CommandLine : raw;
+    const exact = typeof input?.command === 'string' && input.command.trim() ? input.command
+      : typeof input?.cmd === 'string' && input.cmd.trim() ? input.cmd
+      : typeof input?.CommandLine === 'string' && input.CommandLine.trim() ? input.CommandLine : raw;
     const deployText = state.truncated ? null : deployCommandText(exact);
     // A Monitor or PowerShell command carries its host tool name, so it never shares a hash with the
     // same Bash command (or another tool's): the line after the version is `shell` only for every

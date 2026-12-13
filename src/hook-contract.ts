@@ -484,20 +484,28 @@ function normalizeAntigravityHookEvent(source: Record<string, unknown>): Record<
     : {};
 
   let mappedInput: unknown = rawArgs;
-  if (!normalized.cwd && typeof rawArgs.Cwd === 'string' && rawArgs.Cwd.trim()) {
-    normalized.cwd = rawArgs.Cwd.trim().slice(0, 4096);
-  }
   if (trimmedName === 'run_command') {
     normalized.tool_name = 'Bash';
+    if (rawArgs.CommandLine !== undefined && typeof rawArgs.CommandLine !== 'string') {
+      normalized.input_truncated = true;
+    }
     const command = typeof rawArgs.CommandLine === 'string' ? rawArgs.CommandLine : '';
     const extra: Record<string, unknown> = {};
-    if (typeof rawArgs.cmd === 'string' && rawArgs.cmd.trim() && rawArgs.cmd !== command) {
-      extra.cmd = rawArgs.cmd.slice(0, 65_536);
-      if (rawArgs.cmd.length > 65_536) normalized.input_truncated = true;
+    if (Object.prototype.hasOwnProperty.call(rawArgs, 'cmd') && rawArgs.cmd !== undefined) {
+      if (typeof rawArgs.cmd !== 'string') {
+        normalized.input_truncated = true;
+      } else if (rawArgs.cmd !== command) {
+        extra.cmd = rawArgs.cmd.slice(0, 65_536);
+        if (rawArgs.cmd.length > 65_536) normalized.input_truncated = true;
+      }
     }
-    if (typeof rawArgs.command === 'string' && rawArgs.command.trim() && rawArgs.command !== command && rawArgs.command !== extra.cmd) {
-      extra.CommandLine = rawArgs.command.slice(0, 65_536);
-      if (rawArgs.command.length > 65_536) normalized.input_truncated = true;
+    if (Object.prototype.hasOwnProperty.call(rawArgs, 'command') && rawArgs.command !== undefined) {
+      if (typeof rawArgs.command !== 'string') {
+        normalized.input_truncated = true;
+      } else if (rawArgs.command !== command && rawArgs.command !== extra.cmd) {
+        extra.CommandLine = rawArgs.command.slice(0, 65_536);
+        if (rawArgs.command.length > 65_536) normalized.input_truncated = true;
+      }
     }
     mappedInput = { command: command.slice(0, 65_536), ...extra };
     if (command.length > 65_536) normalized.input_truncated = true;

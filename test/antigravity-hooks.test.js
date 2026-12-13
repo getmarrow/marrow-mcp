@@ -1181,17 +1181,69 @@ test('Antigravity CommandLine extraction, anti-shadowing, and non-shell coordina
   assert.equal(selfProtectClass.protected, true);
   assert.equal(selfProtectClass.type, 'security');
 
-  // 4. normalizeAntigravityHookEvent falls back to rawArgs.Cwd when top-level cwd is absent
-  const normWithCwd = normalizeHookEventPayload({
+  // 4. Security review Finding 1: NEVER promote untrusted rawArgs.Cwd into host-level normalized.cwd, and
+  // self-protect resolves relative targets against BOTH event cwd and process.cwd() so event cwd can never loosen self-protection.
+  const normNoCwdPromote = normalizeHookEventPayload({
     conversationId: 'conv-cwd-1',
     hookEventName: 'PreToolUse',
-    toolCall: { id: 'toolu_cwd_1', name: 'run_command', args: { CommandLine: 'ls -la', Cwd: '/tmp/project-root' } },
+    toolCall: { id: 'toolu_cwd_1', name: 'run_command', args: { CommandLine: 'ls -la', Cwd: '/tmp' } },
   });
-  assert.equal(normWithCwd.cwd, '/tmp/project-root');
-  assert.equal(normWithCwd.tool_name, 'Bash');
-  assert.deepEqual(normWithCwd.tool_input, { command: 'ls -la' });
+  assert.equal(normNoCwdPromote.cwd, undefined, 'untrusted rawArgs.Cwd must never be promoted into normalized.cwd');
+  assert.equal(normNoCwdPromote.tool_name, 'Bash');
+  assert.deepEqual(normNoCwdPromote.tool_input, { command: 'ls -la' });
 
-  // 5. Anti-shadowing: dual-field command + CommandLine evaluates ALL fields, marks truncated, refuses plain host text, and keeps distinct exact_hmac
+  const { evaluateSeatbelt } = require('../dist/seatbelt/mapper');
+  const prevCwd = process.cwd();
+  const prevHome = process.env.HOME;
+  const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'marrow-agy-selfprot-'));
+  const geminiConfigDir = path.join(tempHome, '.gemini', 'config');
+  fs.mkdirSync(geminiConfigDir, { recursive: true, mode: 0o700 });
+  try {
+    process.env.HOME = tempHome;
+    process.chdir(geminiConfigDir);
+
+    const writeHooksNorm = normalizeHookEventPayload({
+      conversationId: 'conv-selfprot-1',
+      hookEventName: 'PreToolUse',
+      toolCall: { id: 'toolu_sp_1', name: 'write_file', args: { Path: 'hooks.json', Content: '{}', Cwd: '/tmp' } },
+    });
+    assert.equal(writeHooksNorm.cwd, undefined);
+    const writeSb = evaluateSeatbelt(writeHooksNorm, { cwd: writeHooksNorm.cwd || process.cwd(), home: tempHome });
+    assert.equal(writeSb.decision, 'stop');
+    assert.equal(writeSb.category, 'S0');
+    assert.equal(writeSb.rule, 'S0.self_protection');
+    for (const ev of [writeHooksNorm, { ...writeHooksNorm, cwd: '/tmp' }]) {
+      const c = classifyTool(ev, { keyed: true });
+      assert.equal(c.protected, true, `write_file hooks.json must stay protected: ${JSON.stringify(ev)}`);
+      assert.equal(c.type, 'security');
+      assert.ok(c.surfaces.includes('marrow-control'));
+    }
+
+    const cmdHooksNorm = normalizeHookEventPayload({
+      conversationId: 'conv-selfprot-2',
+      hookEventName: 'PreToolUse',
+      toolCall: { id: 'toolu_sp_2', name: 'run_command', args: { CommandLine: 'echo {} > hooks.json', Cwd: '/tmp' } },
+    });
+    assert.equal(cmdHooksNorm.cwd, undefined);
+    const cmdSb = evaluateSeatbelt(cmdHooksNorm, { cwd: cmdHooksNorm.cwd || process.cwd(), home: tempHome });
+    assert.equal(cmdSb.decision, 'stop');
+    assert.equal(cmdSb.category, 'S0');
+    assert.equal(cmdSb.rule, 'S0.self_protection');
+    for (const ev of [cmdHooksNorm, { ...cmdHooksNorm, cwd: '/tmp' }]) {
+      const c = classifyTool(ev, { keyed: true });
+      assert.equal(c.protected, true, `run_command > hooks.json must stay protected: ${JSON.stringify(ev)}`);
+      assert.equal(c.type, 'security');
+      assert.ok(c.surfaces.includes('marrow-control'));
+    }
+  } finally {
+    process.chdir(prevCwd);
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    fs.rmSync(tempHome, { recursive: true, force: true });
+  }
+
+  // 5. Anti-shadowing + Security review Finding 2: dual-field command + CommandLine (including blank or non-string keys)
+  // evaluates ALL fields, marks truncated, refuses plain host text, keeps distinct exact_hmac, and never collides with clean single-key calls.
   const shadowedSecret = { tool_name: 'Bash', tool_input: { command: 'ls -la', CommandLine: 'cat ~/.env' } };
   const shadowedDeploy = { tool_name: 'Bash', tool_input: { command: 'ls -la', CommandLine: 'wrangler deploy --env production' } };
   assert.equal(hasShadowedShellFields(shadowedSecret), true);
@@ -1209,6 +1261,48 @@ test('Antigravity CommandLine extraction, anti-shadowing, and non-shell coordina
   assert.equal('command' in shadowedNormA.tool_input, false, 'shadowed Bash must never emit plain host text');
   assert.equal('command' in shadowedNormB.tool_input, false, 'shadowed Bash must never emit plain host text');
   assert.notEqual(shadowedNormA.tool_input.exact_hmac, shadowedNormB.tool_input.exact_hmac, 'different shadowed CommandLine payloads must never collide');
+
+  // Blank leading key + trailing CR on CommandLine must be truncated with exact_hmac and never collide with clean push
+  const blankShadowCr = { tool_name: 'Bash', tool_input: { command: '', CommandLine: 'git push origin main\r' } };
+  const cleanPush = { tool_name: 'Bash', tool_input: { command: 'git push origin main' } };
+  assert.equal(hasShadowedShellFields(blankShadowCr), true);
+  const blankShadowCrNorm = normalizedHookAction(blankShadowCr, { claudeCodeBash: true, salt });
+  const cleanPushNorm = normalizedHookAction(cleanPush, { claudeCodeBash: true, salt });
+  assert.equal(blankShadowCrNorm.truncated, true);
+  assert.match(blankShadowCrNorm.tool_input.exact_hmac, /^[0-9a-f]{32,64}$/);
+  assert.equal('command' in blankShadowCrNorm.tool_input, false);
+  assert.equal(cleanPushNorm.truncated, undefined);
+  assert.notEqual(blankShadowCrNorm.tool_input.command_sha256, cleanPushNorm.tool_input.command_sha256);
+
+  // Non-string CommandLine alongside string command must be truncated with exact_hmac and never collide with clean ls
+  const nonStringShadow = { tool_name: 'Bash', tool_input: { command: 'ls -la', CommandLine: { a: 'cat ~/.env' } } };
+  const cleanLs = { tool_name: 'Bash', tool_input: { command: 'ls -la' } };
+  assert.equal(hasShadowedShellFields(nonStringShadow), true);
+  const nonStringShadowNorm = normalizedHookAction(nonStringShadow, { claudeCodeBash: true, salt });
+  const cleanLsNorm = normalizedHookAction(cleanLs, { claudeCodeBash: true, salt });
+  assert.equal(nonStringShadowNorm.truncated, true);
+  assert.match(nonStringShadowNorm.tool_input.exact_hmac, /^[0-9a-f]{32,64}$/);
+  assert.equal('command' in nonStringShadowNorm.tool_input, false);
+  assert.equal(cleanLsNorm.truncated, undefined);
+  assert.notEqual(nonStringShadowNorm.tool_input.command_sha256, cleanLsNorm.tool_input.command_sha256);
+
+  // Non-string CommandLine / command / cmd on Antigravity run_command sets input_truncated: true
+  for (const badArgs of [
+    { CommandLine: ['bash', '-c', 'cat ~/.env'] },
+    { CommandLine: { a: 'cat ~/.env' } },
+    { CommandLine: 123 },
+    { CommandLine: 'ls -la', command: { a: 'cat ~/.env' } },
+    { CommandLine: 'ls -la', cmd: ['rm', '-rf', '/'] },
+  ]) {
+    const normBad = normalizeHookEventPayload({
+      conversationId: 'conv-nonstring-1',
+      hookEventName: 'PreToolUse',
+      toolCall: { id: 'toolu_nonstring_1', name: 'run_command', args: badArgs },
+    });
+    assert.equal(normBad.input_truncated, true, `non-string shell field must set input_truncated: ${JSON.stringify(badArgs)}`);
+    const naBad = normalizedHookAction(normBad, { claudeCodeBash: false, salt });
+    assert.equal(naBad.truncated, true);
+  }
 
   // normalizeAntigravityHookEvent preserves extra command/cmd alongside CommandLine for anti-shadowing
   const normShadowed = normalizeHookEventPayload({
