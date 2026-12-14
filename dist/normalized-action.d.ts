@@ -187,6 +187,7 @@ export declare function normalizedHookAction(event: ToolEvent, options?: {
     salt?: Buffer | null;
     sendCommandText?: boolean;
     claudeCodeBash?: boolean;
+    hostTextHashOnly?: boolean;
 }): NormalizedHookAction;
 /** The action without the 3A text the runtime call carries (hold, report): the same hash, no text. */
 export declare function withoutSentText(action: NormalizedHookAction): NormalizedHookAction;

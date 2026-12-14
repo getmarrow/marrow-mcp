@@ -71,6 +71,12 @@ type PrivateHookLoopGuardPayload = {
     toolResult?: unknown;
 };
 export declare function privateHookLoopGuardPayload(event: object): PrivateHookLoopGuardPayload;
+/**
+ * True only for an authentic raw Antigravity `run_command` hook event (PreToolUse or PostToolUse/PostToolUseFailure)
+ * with an unshadowed string `CommandLine` that normalized 1-to-1 into `{ tool_name: 'Bash', tool_input: { command } }`
+ * with zero truncation, zero getter/accessor execution, and no cross-adapter routing fields. Fail-closed on every other shape.
+ */
+export declare function isVerifiedAntigravityRunCommandEvent(rawEvent: unknown, normalizedSource: Record<string, unknown> | null | undefined, stage: 'pre' | 'post'): boolean;
 export declare function normalizeHookEventPayload(value: unknown): Record<string, unknown>;
 type HookSettings = Record<string, unknown>;
 export declare function findHookSettingsPath(startDir?: string): string;

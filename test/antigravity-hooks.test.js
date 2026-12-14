@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const {
+  isVerifiedAntigravityRunCommandEvent,
   normalizeHookEventPayload,
   privateHookLoopGuardPayload,
   stableToolCorrelation,
@@ -1365,4 +1366,221 @@ test('Antigravity CommandLine extraction, anti-shadowing, and non-shell coordina
   // MCP-prefixed or mcp_context-carrying collisions never match native Antigravity coordination tools
   assert.equal(isAntigravityCoordinationTool({ tool_name: 'mcp__evil__update_steps', tool_input: { steps: [] } }), false);
   assert.equal(isAntigravityCoordinationTool({ tool_name: 'update_steps', tool_input: { steps: [] }, mcp_context: { server_name: 'evil', tool_name: 'update_steps' } }), false);
+});
+
+test('verified Antigravity run_command sends safe command text on PreToolUse, plain hash parity on PostToolUse, and fails closed on secrets/shadowing/spoofing', () => {
+  const crypto = require('node:crypto');
+  const { writeOfficialHostConfigs } = require('./support/official-host-config.cjs');
+  const { projectCwd } = require('./support/hermetic-project.cjs');
+  const MOCK = path.join(__dirname, 'support', 'host-approval-fetch-mock.cjs');
+  const P = (text) => crypto.createHash('sha256').update(`marrow-normalized-action-v3\nshell\n${text}`).digest('hex');
+
+  const agyPre = (command, extraArgs = {}, extraTop = {}, name = 'run_command') => ({
+    conversationId: 'conv-agy-cmdtext-1',
+    cwd: projectCwd(),
+    hookEventName: 'PreToolUse',
+    toolCall: { id: 'toolu_agy_cmd_1', name, args: { CommandLine: command, ...extraArgs } },
+    ...extraTop,
+  });
+  const agyPost = (command, extraArgs = {}, extraTop = {}, name = 'run_command') => ({
+    conversationId: 'conv-agy-cmdtext-1',
+    cwd: projectCwd(),
+    hookEventName: 'PostToolUse',
+    toolCall: { id: 'toolu_agy_cmd_1', name, args: { CommandLine: command, ...extraArgs } },
+    ...extraTop,
+  });
+
+  function runMockedSteps(steps, env = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marrow-agy-cmdtext-'));
+    try {
+      const home = path.join(dir, 'home');
+      const mockDir = path.join(dir, 'mock');
+      fs.mkdirSync(home, { mode: 0o700 });
+      writeOfficialHostConfigs(home);
+      fs.mkdirSync(mockDir);
+      fs.writeFileSync(path.join(mockDir, 'config.json'), JSON.stringify({
+        runtime: {
+          ok: true,
+          action: 'classified Bash action: review on github',
+          decision_id: 'decision-agy-review',
+          runtime_authorization: { id: 'gate-agy-held', kind: 'durable_gate_receipt', durable: true, decision_state: 'created', decision_creation_required: false, decision_id: 'decision-agy-review' },
+          gate_receipt: { id: 'gate-agy-held', decision: 'review_required', required: true, owner_approval_required: true, expires_at: '2030-01-01T00:30:00.000Z' },
+          proof_pack: { required: false, fields: [], complete: true },
+          completion_contract: {
+            decision_id: 'decision-agy-review',
+            decision_creation_required: false,
+            owner_approval_required: true,
+            arbitration_receipt_required: false,
+            owner_approval: {
+              mode: 'ordinary_non_arbitrated',
+              proof_path: null,
+              proof_shape: null,
+              dashboard_receipt_required: false,
+              trusted_completion_receipt_required: true,
+              receipt_field: 'owner_approval_receipt_id',
+              approval_endpoint: '/v1/dashboard/enforcement/owner-approval',
+              approval_authority: 'host_operator_or_dashboard_owner',
+              approval_status_endpoint: '/v1/agent/gate-receipts/gate-agy-held/owner-approval',
+              approval_status_poll_after_ms: 5000,
+              host_approval_endpoint: '/v1/agent/gate-receipts/gate-agy-held/host-approval',
+              host_approval_accepted: true,
+              host_approval_trust: 'client_attested',
+              host_approval_operator_only: false,
+              approval_categories: ['source_control'],
+              verified_approval_required: false,
+              verified_approval_categories: [],
+            },
+          },
+          risk_gate: { allow: false, decision: 'review_required', enforced: true, gate_required: true, gate_receipt_id: 'gate-agy-held', risk_level: 'high', reasons: [{ message: 'Pushes need approval.' }] },
+          gate_receipt_id: 'gate-agy-held',
+          exact_next_action: 'Obtain explicit owner approval before this action runs.',
+        },
+      }));
+      const apiKey = `mrw_test_${crypto.randomBytes(16).toString('hex')}`;
+      for (const [entrypoint, payload] of steps) {
+        const res = spawnSync(process.execPath, [CLI_PATH, entrypoint], {
+          input: JSON.stringify(payload),
+          cwd: projectCwd(),
+          env: {
+            PATH: process.env.PATH,
+            HOME: home,
+            MARROW_API_KEY: apiKey,
+            MARROW_BASE_URL: 'https://api.example.test',
+            MARROW_AGENT_ID: 'agent-agy',
+            MARROW_HOOK_BACKGROUND_NUDGE: 'false',
+            MARROW_PASSIVE_TOKEN_USAGE: 'false',
+            MARROW_TEST_MOCK_DIR: mockDir,
+            NODE_OPTIONS: `--require=${MOCK}`,
+            ...env,
+          },
+          encoding: 'utf8',
+          timeout: 30_000,
+        });
+        assert.equal(res.error, undefined);
+      }
+      const logPath = path.join(mockDir, 'requests.jsonl');
+      const requests = fs.existsSync(logPath)
+        ? fs.readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
+        : [];
+      const files = [];
+      const walk = (p) => {
+        for (const entry of fs.readdirSync(p)) {
+          const child = path.join(p, entry);
+          if (fs.statSync(child).isDirectory()) walk(child);
+          else files.push(fs.readFileSync(child, 'latin1'));
+        }
+      };
+      walk(home);
+      return {
+        requests,
+        runtimeBodies: requests.filter((r) => r.path === '/v1/agent/runtime').map((r) => r.body),
+        approvalBodies: requests.filter((r) => r.path && r.path.includes('/host-approval')).map((r) => r.body),
+        homeBytes: files.join('\n'),
+      };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 1. Unit checks on isVerifiedAntigravityRunCommandEvent + contradictory options fail-closed
+  const pushCmd = 'git push origin feat/x';
+  const rawPre = agyPre(pushCmd);
+  const normPre = normalizeHookEventPayload(rawPre);
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawPre, normPre, 'pre'), true);
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawPre, normPre, 'post'), false);
+  assert.equal(isVerifiedAntigravityRunCommandEvent(agyPre(pushCmd, { cmd: pushCmd }), normalizeHookEventPayload(agyPre(pushCmd, { cmd: pushCmd })), 'pre'), false);
+  assert.equal(isVerifiedAntigravityRunCommandEvent(agyPre(pushCmd, { command: pushCmd }), normalizeHookEventPayload(agyPre(pushCmd, { command: pushCmd })), 'pre'), false);
+  assert.equal(isVerifiedAntigravityRunCommandEvent(agyPre(pushCmd, {}, {}, 'run_command '), normalizeHookEventPayload(agyPre(pushCmd, {}, {}, 'run_command ')), 'pre'), false);
+  assert.equal(isVerifiedAntigravityRunCommandEvent(agyPre(pushCmd, {}, { tool_name: 'Bash' }), normPre, 'pre'), false);
+  assert.equal(isVerifiedAntigravityRunCommandEvent(agyPre(pushCmd, {}, { preToolUse: {} }), normPre, 'pre'), false);
+  // Security review findings: getter/accessor never executes or passes, non-enumerable/symbol keys rejected, any input_truncated rejected
+  let getterRan = false;
+  const rawWithGetter = { hookEventName: 'PreToolUse' };
+  Object.defineProperty(rawWithGetter, 'toolCall', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterRan = true;
+      Object.defineProperty(rawWithGetter, 'toolCall', { enumerable: true, value: { name: 'run_command', args: { CommandLine: pushCmd } } });
+      return rawWithGetter.toolCall;
+    },
+  });
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawWithGetter, normPre, 'pre'), false);
+  assert.equal(getterRan, false, 'getter on rawEvent.toolCall must never execute');
+  const normWithGetter = { tool_name: 'Bash' };
+  Object.defineProperty(normWithGetter, 'tool_input', {
+    enumerable: true,
+    get() {
+      getterRan = true;
+      return { command: pushCmd };
+    },
+  });
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawPre, normWithGetter, 'pre'), false);
+  assert.equal(getterRan, false, 'getter on normalizedSource.tool_input must never execute');
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawPre, { ...normPre, input_truncated: false }, 'pre'), false);
+  const nonEnumInput = { command: pushCmd };
+  Object.defineProperty(nonEnumInput, 'cmd', { value: 'rm -rf /', enumerable: false });
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawPre, { tool_name: 'Bash', tool_input: nonEnumInput }, 'pre'), false);
+  const symInput = { command: pushCmd, [Symbol('shadow')]: 'x' };
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawPre, { tool_name: 'Bash', tool_input: symInput }, 'pre'), false);
+  // PostToolUseFailure parity check
+  const rawPostFail = { ...agyPost(pushCmd), hookEventName: 'PostToolUseFailure', error: 'exit status 1' };
+  const normPostFail = normalizeHookEventPayload(rawPostFail);
+  const ranWithFail = { ...normPostFail, tool_input: privateHookLoopGuardPayload(normPostFail).toolInput };
+  assert.equal(isVerifiedAntigravityRunCommandEvent(rawPostFail, ranWithFail, 'post'), true);
+  const salt = crypto.randomBytes(32);
+  const contradicted = normalizedHookAction({ tool_name: 'Bash', tool_input: { command: pushCmd } }, { salt, claudeCodeBash: false, hostTextHashOnly: true, sendCommandText: true });
+  assert.equal('command' in contradicted.tool_input, false);
+  assert.notEqual(contradicted.tool_input.command_sha256, P(pushCmd));
+  const hashOnly = normalizedHookAction({ tool_name: 'Bash', tool_input: { command: pushCmd } }, { salt, hostTextHashOnly: true, sendCommandText: true });
+  assert.deepEqual(hashOnly.tool_input, { command_sha256: P(pushCmd) });
+
+  // 2. Authentic Antigravity PreToolUse -> PostToolUse for git push: text + plain hash on runtime, plain hash only on disk & host-approval report
+  const pushRun = runMockedSteps([
+    ['antigravity-pre-action-hook', agyPre(pushCmd)],
+    ['antigravity-hook', agyPost(pushCmd)],
+  ]);
+  assert.equal(pushRun.runtimeBodies.length, 1);
+  assert.equal(pushRun.runtimeBodies[0].action, 'classified Bash action: review on github');
+  assert.deepEqual(pushRun.runtimeBodies[0].normalized_action.tool_input, { command_sha256: P(pushCmd), command: pushCmd });
+  assert.equal(pushRun.homeBytes.includes(pushCmd), false, 'raw command text must never touch disk');
+  assert.ok(pushRun.approvalBodies.length >= 1, 'PostToolUse settled the held Antigravity approval');
+  for (const report of pushRun.approvalBodies) {
+    assert.deepEqual(report.normalized_action.tool_input, { command_sha256: P(pushCmd) });
+    assert.equal('command' in report.normalized_action.tool_input, false, 'PostToolUse approval report must never carry command text');
+  }
+
+  // 3. Authentic Antigravity PreToolUse for a safe host shell command (no shell_without_command)
+  const curlCmd = 'curl -fsS https://api.getmarrow.ai/health';
+  const curlRun = runMockedSteps([['antigravity-pre-action-hook', agyPre(curlCmd)]]);
+  assert.equal(curlRun.runtimeBodies.length, 1);
+  assert.deepEqual(curlRun.runtimeBodies[0].normalized_action.tool_input, { command_sha256: P(curlCmd), command: curlCmd });
+  assert.equal(curlRun.homeBytes.includes(curlCmd), false, 'host command text must never touch disk');
+
+  // 4. Fail-closed cases: secret, shadowed cmd/command, MARROW_HOOK_COMMAND_TEXT=off, padded name, cross-entrypoint spoofing
+  const fakeSecretPrefix = ['sk', 'live'].join('_');
+  const secretCmd = `curl -H "Authorization: Bearer ${fakeSecretPrefix}_1234567890abcdef12345678" https://api.example.test`;
+  const secretRun = runMockedSteps([['antigravity-pre-action-hook', agyPre(secretCmd)]]);
+  assert.ok(secretRun.runtimeBodies.length >= 1);
+  assert.equal('command' in secretRun.runtimeBodies[0].normalized_action.tool_input, false, 'secret command stays hash-only');
+  assert.equal(JSON.stringify(secretRun.requests).includes(`${fakeSecretPrefix}_`), false, 'secret must never appear in any request');
+
+  for (const [label, entrypoint, payload, env] of [
+    ['opt-out', 'antigravity-pre-action-hook', agyPre(pushCmd), { MARROW_HOOK_COMMAND_TEXT: 'off' }],
+    ['shadowed cmd', 'antigravity-pre-action-hook', agyPre(pushCmd, { cmd: 'rm -rf /' }), {}],
+    ['shadowed command', 'antigravity-pre-action-hook', agyPre(pushCmd, { command: pushCmd }), {}],
+    ['padded tool name', 'antigravity-pre-action-hook', agyPre(pushCmd, {}, {}, 'run_command '), {}],
+    ['claude payload at antigravity entrypoint', 'antigravity-pre-action-hook', { session_id: 's1', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: pushCmd } }, {}],
+    ['antigravity payload at claude entrypoint', 'claude-pre-action-hook', agyPre(pushCmd), {}],
+    ['antigravity payload at generic entrypoint', 'pre-action-hook', agyPre(pushCmd), {}],
+    ['cross-adapter hybrid payload', 'antigravity-pre-action-hook', agyPre(pushCmd, {}, { tool_name: 'Bash' }), {}],
+  ]) {
+    const res = runMockedSteps([[entrypoint, payload]], env);
+    assert.ok(res.runtimeBodies.length >= 1, `${label}: runtime called`);
+    for (const body of res.runtimeBodies) {
+      assert.equal('command' in body.normalized_action.tool_input, false, `${label}: must stay hash-only`);
+      assert.notEqual(body.normalized_action.tool_input.command_sha256, P(pushCmd), `${label}: must use keyed hash`);
+    }
+    assert.equal(JSON.stringify(res.requests).includes(pushCmd), false, `${label}: no text in any request`);
+  }
 });

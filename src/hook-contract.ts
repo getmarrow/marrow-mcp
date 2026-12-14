@@ -428,6 +428,61 @@ function normalizeCursorExecutionEvent(source: Record<string, unknown>): Record<
 
 const ANTIGRAVITY_EVENT_NAMES = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'PreInvocation', 'PostInvocation', 'SessionStart']);
 
+function isStrictPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function ownDataProperty(obj: Record<string, unknown>, key: string): { present: boolean; isData: boolean; value: unknown } {
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc) return { present: false, isData: false, value: undefined };
+  if (!('value' in desc)) return { present: true, isData: false, value: undefined };
+  return { present: true, isData: true, value: desc.value };
+}
+
+/**
+ * True only for an authentic raw Antigravity `run_command` hook event (PreToolUse or PostToolUse/PostToolUseFailure)
+ * with an unshadowed string `CommandLine` that normalized 1-to-1 into `{ tool_name: 'Bash', tool_input: { command } }`
+ * with zero truncation, zero getter/accessor execution, and no cross-adapter routing fields. Fail-closed on every other shape.
+ */
+export function isVerifiedAntigravityRunCommandEvent(
+  rawEvent: unknown,
+  normalizedSource: Record<string, unknown> | null | undefined,
+  stage: 'pre' | 'post',
+): boolean {
+  if (!isStrictPlainObject(rawEvent) || !isStrictPlainObject(normalizedSource)) return false;
+  for (const foreignKey of ['agent_action_name', 'hook_event_name', 'tool_name', 'toolName', 'toolInput', 'tool_input', 'preToolUse', 'postToolUse', 'hookName', 'eventName']) {
+    if (foreignKey in rawEvent) return false;
+  }
+  const hookEventProp = ownDataProperty(rawEvent, 'hookEventName');
+  if (!hookEventProp.isData) return false;
+  const expectedEvent = stage === 'pre'
+    ? hookEventProp.value === 'PreToolUse'
+    : hookEventProp.value === 'PostToolUse' || hookEventProp.value === 'PostToolUseFailure';
+  if (!expectedEvent) return false;
+  const toolCallProp = ownDataProperty(rawEvent, 'toolCall');
+  if (!toolCallProp.isData || !isStrictPlainObject(toolCallProp.value)) return false;
+  const toolNameProp = ownDataProperty(toolCallProp.value, 'name');
+  if (!toolNameProp.isData || toolNameProp.value !== 'run_command') return false;
+  const rawArgsProp = ownDataProperty(toolCallProp.value, 'args');
+  if (!rawArgsProp.isData || !isStrictPlainObject(rawArgsProp.value)) return false;
+  if ('cmd' in rawArgsProp.value || 'command' in rawArgsProp.value) return false;
+  const cmdLineProp = ownDataProperty(rawArgsProp.value, 'CommandLine');
+  if (!cmdLineProp.isData || typeof cmdLineProp.value !== 'string' || cmdLineProp.value.length === 0 || cmdLineProp.value.length > 65_536) {
+    return false;
+  }
+  if ('input_truncated' in normalizedSource) return false;
+  const sourceToolNameProp = ownDataProperty(normalizedSource, 'tool_name');
+  if (!sourceToolNameProp.isData || sourceToolNameProp.value !== 'Bash') return false;
+  const sourceInputProp = ownDataProperty(normalizedSource, 'tool_input');
+  if (!sourceInputProp.isData || !isStrictPlainObject(sourceInputProp.value)) return false;
+  const sourceInput = sourceInputProp.value;
+  if (Object.getOwnPropertySymbols(sourceInput).length !== 0) return false;
+  const sourceKeys = Object.getOwnPropertyNames(sourceInput);
+  if (sourceKeys.length !== 1 || sourceKeys[0] !== 'command') return false;
+  const sourceCmdProp = ownDataProperty(sourceInput, 'command');
+  return sourceCmdProp.isData && sourceCmdProp.value === cmdLineProp.value;
+}
+
 function isAntigravityHookPayload(source: Record<string, unknown>): boolean {
   const hookEventName = typeof source.hookEventName === 'string' ? source.hookEventName.trim() : '';
   if (!ANTIGRAVITY_EVENT_NAMES.has(hookEventName)) return false;

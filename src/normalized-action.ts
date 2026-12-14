@@ -1927,7 +1927,7 @@ export function keyedTargetHash(parts: unknown): string | null {
  * `MARROW_HOOK_COMMAND_TEXT=off` in the hook's environment gives the keyed hash and no text, as before, and so does
  * `claudeCodeBash: false` (the hook's runtime call for any host event other than a raw Claude Code Bash call).
  */
-export function normalizedHookAction(event: ToolEvent, options: { deadlineAt?: number; salt?: Buffer | null; sendCommandText?: boolean; claudeCodeBash?: boolean } = {}): NormalizedHookAction {
+export function normalizedHookAction(event: ToolEvent, options: { deadlineAt?: number; salt?: Buffer | null; sendCommandText?: boolean; claudeCodeBash?: boolean; hostTextHashOnly?: boolean } = {}): NormalizedHookAction {
   const deadline = options.deadlineAt ?? Date.now() + DEFAULT_NORMALIZE_MS;
   const state = newExactness(deadline);
   const toolName = normalizeHookToolName(event.tool_name) || 'tool';
@@ -1953,15 +1953,19 @@ export function normalizedHookAction(event: ToolEvent, options: { deadlineAt?: n
   let cutPlain: boolean | undefined = false;
   let placeholder = false;
   try {
-    // A caller that knows the call is not a raw Claude Code Bash call (claudeCodeBash false) gets the 3.9.111 action, and
+    // A caller that knows the call is not a verified native Bash/run_command call (claudeCodeBash false) gets the 3.9.111 action, and
     // so does, without that fact, a hook process run as any entrypoint but a Claude Code one (another host's or generic).
+    // PostToolUse for a verified non-Claude native shell host (e.g. Antigravity run_command) passes hostTextHashOnly: true so it
+    // computes the matching plain command_sha256 without ever sending command text.
     const entrypoint = String(process.argv[2] ?? '');
-    const claudeCodeBash = options.claudeCodeBash ?? !(entrypoint.endsWith('hook') && !entrypoint.startsWith('claude-'));
+    const claudeCodeBash = options.claudeCodeBash ?? (options.hostTextHashOnly === true ? true : !(entrypoint.endsWith('hook') && !entrypoint.startsWith('claude-')));
     const commandText = process.env.MARROW_HOOK_COMMAND_TEXT === 'off' || !claudeCodeBash ? 'off'
-      : options.sendCommandText === true ? 'send' : 'hash';
-    // CL-5 (3A): the host's own text of a raw Claude Code Bash call, in a Claude Code hook process only; sent by the one caller
-    // that names the call a raw Claude Code Bash call (the hook's runtime call), the plain hash alone at every other call site.
-    const hostText = commandText === 'off' ? 'off' : options.claudeCodeBash === true ? 'send'
+      : options.sendCommandText === true && options.hostTextHashOnly !== true ? 'send' : 'hash';
+    // CL-5 (3A): the host's own text of a verified raw Claude Code Bash or Antigravity run_command call, sent by the one caller
+    // that verifies the raw event (the hook's runtime call), the plain hash alone at every other call site.
+    const hostText = commandText === 'off' ? 'off'
+      : options.hostTextHashOnly === true ? 'hash'
+      : options.claudeCodeBash === true ? 'send'
       : /^claude-[a-z-]*hook$/.test(entrypoint) ? 'hash' : 'off';
     ({ action, preimage, hashField, plain, cutPlain } = normalizedOfKind(event, kind, hostToolName, state, commandText, hostText));
   } catch (error) {

@@ -26,6 +26,7 @@ import {
   findHookSettingsPath,
   clientReportedHookLifecycleIdentity,
   NATIVE_HOOK_MATCHER,
+  isVerifiedAntigravityRunCommandEvent,
   normalizeHookEventPayload,
   PERMISSION_REQUEST_HOOK_COMMAND,
   privateHookLoopGuardPayload,
@@ -304,13 +305,15 @@ export async function runHookCommand(input?: unknown): Promise<void> {
     const heldContext = holdContextFor(identity, event, sessionId);
     const correlation = stableToolCorrelation({ ...ranWith, session_id: sessionId });
     if (heldContext) {
+      const antigravityPostRunCommand = process.argv[2] === 'antigravity-hook' && identity.harness === 'antigravity'
+        && isVerifiedAntigravityRunCommandEvent(rawEvent, ranWith as Record<string, unknown>, 'post');
       const handoff = await settleAfterTool(heldContext, {
         correlation,
         target: exactHookTarget(ranWith),
         toolUseId: getString(event.tool_use_id) || null,
         generationId: getString(event.generation_id) || null,
         success: outcome.unknown ? null : outcome.success,
-        normalizedAction: () => normalizedHookAction(ranWith),
+        normalizedAction: () => normalizedHookAction(ranWith, antigravityPostRunCommand ? { hostTextHashOnly: true } : undefined),
       }).catch(() => null);
       if (handoff) heldActionContext = handoff;
       // Resend due queued reports only when this call did no held-call work (hook time limits).

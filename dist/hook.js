@@ -250,13 +250,15 @@ async function runHookCommand(input) {
         const heldContext = holdContextFor(identity, event, sessionId);
         const correlation = (0, hook_contract_1.stableToolCorrelation)({ ...ranWith, session_id: sessionId });
         if (heldContext) {
+            const antigravityPostRunCommand = process.argv[2] === 'antigravity-hook' && identity.harness === 'antigravity'
+                && (0, hook_contract_1.isVerifiedAntigravityRunCommandEvent)(rawEvent, ranWith, 'post');
             const handoff = await (0, host_approval_1.settleAfterTool)(heldContext, {
                 correlation,
                 target: (0, hook_contract_1.exactHookTarget)(ranWith),
                 toolUseId: getString(event.tool_use_id) || null,
                 generationId: getString(event.generation_id) || null,
                 success: outcome.unknown ? null : outcome.success,
-                normalizedAction: () => (0, normalized_action_1.normalizedHookAction)(ranWith),
+                normalizedAction: () => (0, normalized_action_1.normalizedHookAction)(ranWith, antigravityPostRunCommand ? { hostTextHashOnly: true } : undefined),
             }).catch(() => null);
             if (handoff)
                 heldActionContext = handoff;

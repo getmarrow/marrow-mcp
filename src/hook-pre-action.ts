@@ -75,6 +75,7 @@ import {
   findHookSettingsPath,
   NATIVE_HOOK_MATCHER,
   PRE_ACTION_HOOK_COMMAND,
+  isVerifiedAntigravityRunCommandEvent,
   normalizeHookEventPayload,
   readHookSettingsForInstall,
   reconcileMarrowCommandHook,
@@ -2098,16 +2099,18 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
   // A plain push or pull request the hook treats as a review on GitHub also sends its text, on the runtime call only, for
   // the source-control quiet of the learned pattern engine; the hold keeps the same plain hash without the text.
   const sendCommandText = classified.action === 'classified Bash action: review on github';
-  // Only a raw Claude Code Bash call keeps that plain hash and text: this hook runs as the Claude Code entrypoint and the
-  // host's own event, before any adapter rename, names the Bash tool with the input no adapter rebuilt. Every other host,
-  // an unknown entrypoint or a renamed call gets the 3.9.111 action (keyed hash, no text).
+  // Only a verified raw Claude Code Bash call or an authentic unshadowed Antigravity run_command call keeps that plain hash and text:
+  // this hook runs as that host's pre-action entrypoint and the raw event matches the normalized Bash tool 1-to-1 with zero truncation
+  // or shadowed keys. Every other host, an unknown entrypoint, or a renamed/shadowed call gets the 3.9.111 action (keyed hash, no text).
   const raw = rawEvent && typeof rawEvent === 'object' && !Array.isArray(rawEvent) ? rawEvent as Record<string, unknown> : null;
   const claudeCodeBash = process.argv[2] === 'claude-pre-action-hook' && identity.harness === 'claude-code' && raw !== null
     && raw.tool_name === 'Bash' && source.tool_name === 'Bash' && raw.tool_input === source.tool_input;
+  const antigravityRunCommand = process.argv[2] === 'antigravity-pre-action-hook' && identity.harness === 'antigravity'
+    && isVerifiedAntigravityRunCommandEvent(raw, source as Record<string, unknown>, 'pre');
   const runtimeAction = normalizedHookAction(source, {
     deadlineAt: Math.min(Date.now() + 750, (holdContext.deadlineAt ?? Number.POSITIVE_INFINITY) - 1_000),
     sendCommandText,
-    claudeCodeBash,
+    claudeCodeBash: claudeCodeBash || antigravityRunCommand,
   });
   const { command: _sentText, ...heldInput } = runtimeAction.tool_input as Record<string, unknown>;
   // CL-6: script text is not sent in this version; every body is the no-script body (no `scripts`, no `scripts_sha256`).
