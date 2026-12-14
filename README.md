@@ -215,7 +215,7 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.128
+## What's New in v3.9.129
 
 Reliable native passive token usage capture across Antigravity, Claude Code, and Codex, local passive-usage capture observability in `marrow_agent_status`, home-path normalization to prevent `action_text_hidden`, snappier `wait_for_approval_ms` defaults, and faster PostToolUse/Stop hooks.
 
@@ -225,7 +225,7 @@ Reliable native passive token usage capture across Antigravity, Claude Code, and
 - **Passive usage capture observability:** records lightweight, sanitized local capture status (`ok | no_delta | skipped | rejected` + reason code; zero paths, prompts, or secrets) under `~/.marrow/passive-usage-status.json` and surfaces `passive_usage_capture` in `marrow_agent_status`.
 - **Prevent `action_text_hidden` & snappier approval wait default:** normalizes local `$HOME/...` prefixes to `~/...` in `marrow_agent_runtime` action strings before backend redaction, surfaces an actionable rewrite hint when `request_owner_link: true` still receives `reason: 'action_text_hidden'`, and lowers the default `wait_for_approval_ms` from `45000` ms to `15000` ms (explicit caller overrides `0..120000` unchanged).
 - **Hook latency optimizations:** skips eager `normalizedHookAction` and duplicate `stableToolCorrelation` work on non-held `PostToolUse` calls, and runs `Stop` hook network tasks concurrently across harnesses.
-- Version 3.9.128 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+- Version 3.9.129 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
 
 These behaviors shipped in 3.9.127 and still apply.
 

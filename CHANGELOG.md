@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.9.128
+## 3.9.129
 
 Reliable native passive token usage capture across Antigravity, Claude Code, and Codex, local passive-usage capture observability in `marrow_agent_status`, home-path normalization to prevent `action_text_hidden`, snappier `wait_for_approval_ms` defaults, and faster PostToolUse/Stop hooks while preserving all fail-closed security invariants.
 
@@ -10,7 +10,7 @@ Reliable native passive token usage capture across Antigravity, Claude Code, and
 - **Passive usage capture observability (`src/passive-usage-status.ts`, `src/cli.ts`):** persists lightweight, sanitized per-harness capture status (`ok | no_delta | skipped | rejected`, sanitized reason token, timestamp, count — zero paths, prompts, or secrets) to `~/.marrow/passive-usage-status.json` and surfaces `passive_usage_capture` in `marrow_agent_status`.
 - **Prevent `action_text_hidden` & snappier approval wait default (`src/redact.ts`, `src/index.ts`, `src/cli.ts`, `src/tool-catalog.ts`):** normalizes local `$HOME/...` prefixes to `~/...` in `marrow_agent_runtime` actions so home-directory script paths do not trigger `[redacted-path]` / `action_text_hidden`, adds a clear rewrite hint when the backend still returns `reason: 'action_text_hidden'`, and lowers default `wait_for_approval_ms` when `request_owner_link: true` sends a link from `45000` to `15000` ms (keeping explicit `0..120000` overrides intact).
 - **Hook latency optimizations (`src/hook.ts`, `src/host-approval.ts`, `src/hook-session.ts`):** makes `normalizedAction` lazy in `settleAfterTool` (skipping shell/path normalization on non-held `PostToolUse` calls), eliminates duplicate `stableToolCorrelation` calls in `runHookCommand`, and runs non-Antigravity `Stop` hook tasks concurrently.
-- Version 3.9.128 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+- Version 3.9.129 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
 
 ## 3.9.127
 
