@@ -4071,6 +4071,10 @@ export declare const TOOLS: ({
                 description: string;
                 enum?: undefined;
             };
+            target: {
+                type: string;
+                description: string;
+            };
             type: {
                 type: string;
                 description: string;
@@ -4143,7 +4147,6 @@ export declare const TOOLS: ({
             arbitration_receipt_id?: undefined;
             owner_approval_receipt_id?: undefined;
             failure_cause_code?: undefined;
-            target?: undefined;
             auto_gate?: undefined;
             visibility?: undefined;
             model_usage?: undefined;

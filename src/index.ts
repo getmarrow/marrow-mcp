@@ -3441,6 +3441,7 @@ export interface OwnerApprovalRequestView {
   expires_at: string | null;
   reason?: string;
   hint?: string;
+  check_call?: string;
   message: string;
 }
 

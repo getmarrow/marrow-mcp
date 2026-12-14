@@ -215,7 +215,16 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.129
+## What's New in v3.9.130
+
+Verified Antigravity `run_command` command-text forwarding with `PostToolUse` hash parity, `target` & Adaptive Production Risk proof forwarding on `marrow_agent_runtime`, structured `owner_approval_request.check_call`, and CI flake hardening while preserving all fail-closed security invariants.
+
+- **Verified Antigravity `run_command` command-text forwarding & `PostToolUse` hash parity:** authentic, unshadowed Antigravity `run_command` hooks now flow through the same secret-redacted, key-withholding command-text pipeline as Claude Code `Bash` on `PreToolUse` (stripping command text before local disk storage) and compute matching plain `command_sha256` hashes on `PostToolUse` without sending command text — eliminating `shell_without_command` false escalations and restoring `reuse_shape_key` learning and JEV upfront quieting on Antigravity while keeping `F1` hosts hash-only.
+- **`marrow_agent_runtime` `target` & Adaptive Risk proof forwarding:** exposes and forwards redacted, home-path-normalized `target` on `marrow_agent_runtime` so clean-ship streaks bind cleanly to `(account_id, target_key)`, alongside `rollback_target` and `ci_status` proof guidance.
+- **Structured `owner_approval_request.check_call`:** adds the exact `marrow_agent_runtime({ check_approval_receipt_id: "..." })` call to `owner_approval_request` responses.
+- Version 3.9.130 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.129 and still apply.
 
 Reliable native passive token usage capture across Antigravity, Claude Code, and Codex, local passive-usage capture observability in `marrow_agent_status`, home-path normalization to prevent `action_text_hidden`, snappier `wait_for_approval_ms` defaults, and faster PostToolUse/Stop hooks.
 

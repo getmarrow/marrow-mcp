@@ -32,7 +32,7 @@ function run(rawCommand) {
     mkdirSync(join(home, 'w'));
     const capture = join(home, 'cap.jsonl');
     writeFileSync(capture, '');
-    const env = { HOME: home, PATH: process.env.PATH, CAPTURE_FILE: capture, FETCH_STATUS: '503', TMPDIR: home, MARROW_API_KEY: KEY };
+    const env = { HOME: home, PATH: process.env.PATH, CAPTURE_FILE: capture, FETCH_STATUS: '503', TMPDIR: home, MARROW_API_KEY: KEY, MARROW_HOOK_BACKGROUND_NUDGE: 'false' };
     const command = rawCommand.replaceAll('$H', home);
     const event = { hook_event_name: 'PreToolUse', session_id: 'sess-n2', tool_name: 'Bash', tool_input: { command }, cwd: join(home, 'w'), permission_mode: 'default' };
     const result = spawnSync(process.execPath, ['--require', FETCH, '--require', GUARD, CLI, 'claude-pre-action-hook'], { input: JSON.stringify(event), env, encoding: 'utf8', timeout: 30000 });

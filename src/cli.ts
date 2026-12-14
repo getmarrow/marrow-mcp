@@ -3153,8 +3153,12 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
           return;
         }
         const action = requireString(args, 'action');
+        const rawTarget = typeof args.target === 'string' && args.target.trim()
+          ? normalizeHomePathsInAction(redactSensitiveText(args.target.trim()))
+          : undefined;
         const runtimeInput = {
             action: normalizeHomePathsInAction(redactSensitiveText(action)),
+            ...(rawTarget ? { target: rawTarget } : {}),
             type: args.type as string | undefined,
             role: args.role as string | undefined,
             agent_id: explicitAgentId || FLEET_AGENT_ID,
@@ -3199,6 +3203,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             ...(linkState === 'not_sent' && chatLink.state.reason === 'action_text_hidden'
               ? { hint: 'Rewrite the action in plain words using ~/... or relative paths (no absolute paths or credentials) and call marrow_agent_runtime again with request_owner_link: true.' }
               : {}),
+            check_call: `marrow_agent_runtime({ check_approval_receipt_id: "${held.gateReceiptId}" })`,
             message: `${chatLinkSentence(chatLink.state)} Marrow records the owner's tap on gate receipt ${held.gateReceiptId}; read it at ${held.statusPath} after about ${Math.ceil(held.pollAfterMs / 1000)} s, and run the action only after it shows the owner's approval. Never write or claim an approval yourself.`,
           };
           const defaultWaitMs = chatLink.state.sent && args.request_owner_link === true ? OWNER_APPROVAL_WAIT_DEFAULT_MS : 0;

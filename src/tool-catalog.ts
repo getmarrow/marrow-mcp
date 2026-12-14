@@ -532,6 +532,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         action: { type: 'string', description: 'What the agent is about to do (required unless check_approval_receipt_id is set).' },
+        target: { type: 'string', description: 'Optional canonical target surface (e.g. worker:marrow-api, site:getmarrow.ai, repo:getmarrow/marrow) for streak and risk binding.' },
         type: { type: 'string', description: 'Decision type (e.g. deploy, audit, patch, review).' },
         role: { type: 'string', description: 'Role playbook: deploy, audit, patch, review, or general.' },
         agentId: { type: 'string', description: 'Optional agent_id filter.' },
@@ -541,8 +542,8 @@ export const TOOLS = [
           items: { type: 'string' },
           description: 'Surfaces affected (e.g. github, npm, docs, production, secrets).',
         },
-        context: { type: 'object', description: 'Optional non-sensitive metadata.' },
-        proof: { type: 'object', description: 'Optional proof fields already collected.' },
+        context: { type: 'object', description: 'Optional non-sensitive metadata (e.g. rollback_target, ci_status, pr, sha).' },
+        proof: { type: 'object', description: 'Optional proof fields already collected (e.g. rollback_target, ci_status, checks, summary).' },
         period: { type: 'number', description: 'Lookback days (default 7, max 90).' },
         request_owner_link: { type: 'boolean', description: 'When held and a person is present, ask Marrow to send the owner a one-tap approval link.' },
         check_approval_receipt_id: { type: 'string', description: 'Check owner approval status for a held gate_receipt_id without creating a new decision.' },

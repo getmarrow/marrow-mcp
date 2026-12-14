@@ -146,6 +146,10 @@ test('tool catalog exposes wait_for_approval_ms on marrow_agent_runtime', () => 
   assert.equal(prop.type, 'number');
   assert.match(prop.description, /0/);
   assert.match(prop.description, /request_owner_link/);
+  const targetProp = runtime.inputSchema.properties.target;
+  assert.ok(targetProp, 'target must be present in marrow_agent_runtime inputSchema');
+  assert.equal(targetProp.type, 'string');
+  assert.match(runtime.inputSchema.properties.proof.description, /rollback_target/);
 });
 
 test('approval wait and poll interval clamping enforce exact bounds', () => {
@@ -477,7 +481,7 @@ test('CLI marrow_agent_runtime: wait_for_approval_ms: 0 skips polling, already_s
   }`;
 
   const { byId, requests, stdout, stderr } = runMcpCallsWithScript([
-    { name: 'marrow_agent_runtime', arguments: { action: 'Deploy 1', request_owner_link: true, wait_for_approval_ms: 0 } },
+    { name: 'marrow_agent_runtime', arguments: { action: 'Deploy 1', target: 'worker:marrow-api', request_owner_link: true, wait_for_approval_ms: 0 } },
     { name: 'marrow_agent_runtime', arguments: { action: 'Deploy 2', request_owner_link: true, wait_for_approval_ms: 5_000 } },
     { name: 'marrow_agent_runtime', arguments: { action: 'Deploy 3', request_owner_link: true, wait_for_approval_ms: 120 } },
     { name: 'marrow_agent_runtime', arguments: { action: 'Deploy 4', request_owner_link: true } },
@@ -491,7 +495,10 @@ test('CLI marrow_agent_runtime: wait_for_approval_ms: 0 skips polling, already_s
   // 1. wait_for_approval_ms: 0 -> immediate return, no status poll, no approval_wait.
   const zeroRes = JSON.parse(byId.get(2).result.content[0].text);
   assert.equal(zeroRes.owner_approval_request.state, 'sent');
+  assert.equal(zeroRes.owner_approval_request.check_call, 'marrow_agent_runtime({ check_approval_receipt_id: "gate-zero" })');
   assert.equal(zeroRes.approval_wait, undefined);
+  const firstRuntimeReq = requests.find((r) => r.pathname === '/v1/agent/runtime');
+  assert.equal(firstRuntimeReq?.body?.target, 'worker:marrow-api');
   assert.equal(requests.some((r) => r.pathname === '/v1/agent/gate-receipts/gate-zero/owner-approval'), false);
 
   // 2. already_sent + approved -> auto-detected immediately.
