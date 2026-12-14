@@ -3154,7 +3154,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         }
         const action = requireString(args, 'action');
         const runtimeInput = {
-            action: redactSensitiveText(normalizeHomePathsInAction(action)),
+            action: normalizeHomePathsInAction(redactSensitiveText(action)),
             type: args.type as string | undefined,
             role: args.role as string | undefined,
             agent_id: explicitAgentId || FLEET_AGENT_ID,

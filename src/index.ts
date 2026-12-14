@@ -564,7 +564,8 @@ function runtimeGateMatchesCommitScope(
   sessionId?: string,
   agentId?: string,
 ): boolean {
-  const action = redactSensitiveText(params.action);
+  // Match the exact runtime action sent over the wire: secret redaction first, then $HOME -> ~ normalization.
+  const action = normalizeHomePathsInAction(redactSensitiveText(params.action));
   const observationOnly = isOutcomeObservationOnlyRuntime(runtime);
   const runtimeDecisionId = observationOnly
     ? runtime.runtime_authorization?.decision_id || runtime.decision_id
@@ -2116,7 +2117,7 @@ async function marrowAutoWithTrace(
   const ordinaryApprovalDeclared = Boolean(ordinaryGuidance);
   if (runtimeGate && !runtimeGate.arbitration && (runtimeGate.decision_id || ordinaryApprovalDeclared)) {
     if (!runtimeDecisionMatchesAutoScope(runtimeGate, {
-      action: redactSensitiveText(params.action_for_gate || params.action), agentId, sessionId,
+      action: normalizeHomePathsInAction(redactSensitiveText(params.action_for_gate || params.action)), agentId, sessionId,
     }) || (params.gate_receipt_id && params.gate_receipt_id !== gateReceiptId)) throw invalidResponseError();
     const runtimeDecisionId = runtimeGate.decision_id!;
     if (decisionId && decisionId !== runtimeDecisionId) {
@@ -3296,8 +3297,8 @@ export async function marrowAgentRuntime(
     signal,
   });
   const runtime = requireRuntimeResult(json.data);
-  if (!runtime.action && typeof input.action === 'string' && input.action.trim()) {
-    runtime.action = input.action;
+  if (!runtime.action && typeof normalizedAction === 'string' && normalizedAction.trim()) {
+    runtime.action = normalizedAction;
   }
   return runtime;
 }

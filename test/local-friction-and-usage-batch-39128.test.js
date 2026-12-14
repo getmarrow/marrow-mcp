@@ -8,7 +8,13 @@ const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 
 const { normalizeHomePathsInAction, redactSensitiveText } = require('../dist/redact.js');
-const { chatLinkSentence, OWNER_APPROVAL_WAIT_DEFAULT_MS } = require('../dist/index.js');
+const {
+  chatLinkSentence,
+  marrowAgentRuntime,
+  marrowAuto,
+  marrowCommit,
+  OWNER_APPROVAL_WAIT_DEFAULT_MS,
+} = require('../dist/index.js');
 const { TOOLS } = require('../dist/tool-catalog.js');
 const {
   recordPassiveUsageStatus,
@@ -111,12 +117,21 @@ test('normalizeHomePathsInAction rewrites $HOME prefixes to ~/ safely while pres
     normalizeHomePathsInAction('Run /etc/passwd', '/'),
     'Run /etc/passwd',
   );
-  // Secret redaction still applies after home normalization
+  // Secret redaction runs BEFORE home-path normalization so credential values shaped like $HOME/... stay redacted
   const dummyToken = ['ghp', '1234567890abcdef123456'].join('_');
-  const combined = redactSensitiveText(
-    normalizeHomePathsInAction(`Run /home/alice/scripts/ship.py --token ${dummyToken}`, '/home/alice'),
+  const combined = normalizeHomePathsInAction(
+    redactSensitiveText(`Run /home/alice/scripts/ship.py --token ${dummyToken}`),
+    '/home/alice',
   );
   assert.equal(combined, 'Run ~/scripts/ship.py --token [REDACTED]');
+  assert.equal(
+    normalizeHomePathsInAction(redactSensitiveText('API_KEY=/home/alice/key'), '/home/alice'),
+    'API_KEY=[REDACTED]',
+  );
+  assert.equal(
+    normalizeHomePathsInAction(redactSensitiveText('Bearer /home/alice/my_secret_token'), '/home/alice'),
+    'Bearer [REDACTED]',
+  );
 });
 
 test('chatLinkSentence and MCP marrow_agent_runtime normalize $HOME paths and surface a clear hint on action_text_hidden', () => {
@@ -286,5 +301,164 @@ test('settleAfterTool skips lazy normalizedAction computation when no open hold 
     assert.equal(called, false, 'normalizedAction thunk must not be called when there is no open hold');
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('MCP marrow_agent_runtime redacts secrets BEFORE normalizing $HOME (API_KEY=$HOME/key and Bearer $HOME/token stay redacted)', () => {
+  const customHome = fs.mkdtempSync(join(tmpdir(), 'marrow-redact-order-'));
+  const handler = `({ pathname, body }) => {
+    if (pathname === '/v1/agent/runtime') {
+      return {
+        body: {
+          data: {
+            ok: true, action: body.action, decision_id: 'dec-red-1', agent_id: 'agent-batch', session_id: 'sess-batch',
+            runtime_authorization: { id: 'gate-red-1', kind: 'durable_gate_receipt', durable: true, decision_state: 'created', decision_creation_required: false, decision_id: 'dec-red-1' },
+            gate_receipt_id: 'gate-red-1',
+            gate_receipt: { id: 'gate-red-1', decision: 'allow', required: false, owner_approval_required: false },
+            risk_gate: { allow: true, decision: 'allow', enforcement_decision: 'allow', enforced: false, gate_required: false, gate_receipt_id: 'gate-red-1', risk_level: 'low', reasons: [] },
+            status: {}, decision_brief: {}, relevant_lessons: [], deployment_playbooks: [], template_suggestion: {}, before_you_act: null,
+            exact_next_action: 'Proceed.', auto_outcome_closure: null,
+          },
+        },
+      };
+    }
+    return { body: { data: {} } };
+  }`;
+  const ctx = runMcpWithHandler(
+    [
+      { name: 'marrow_agent_runtime', arguments: { action: `API_KEY=${customHome}/key` } },
+      { name: 'marrow_agent_runtime', arguments: { action: `Bearer ${customHome}/my_secret_token` } },
+    ],
+    handler,
+    { HOME: customHome },
+  );
+  try {
+    const rtReqs = ctx.requests.filter((r) => r.pathname === '/v1/agent/runtime');
+    assert.equal(rtReqs.length, 2);
+    assert.equal(rtReqs[0].body.action, 'API_KEY=[REDACTED]');
+    assert.equal(rtReqs[1].body.action, 'Bearer [REDACTED]');
+    assert.equal(rtReqs[0].body.action.includes('~/key'), false);
+    assert.equal(rtReqs[1].body.action.includes('~/my_secret_token'), false);
+  } finally {
+    ctx.close();
+    fs.rmSync(customHome, { recursive: true, force: true });
+  }
+});
+
+test('marrowAgentRuntime fallback, marrowCommit auto_gate, and marrowAuto scope binding handle $HOME actions consistently', async () => {
+  const savedHome = process.env.HOME;
+  const savedFetch = globalThis.fetch;
+  const customHome = '/home/alice-scope-test';
+  const rawAction = `Deploy ${customHome}/scripts/marrow-ship.py abc123`;
+  const expectedNormalized = 'Deploy ~/scripts/marrow-ship.py abc123';
+  const seenRuntimeActions = [];
+
+  try {
+    process.env.HOME = customHome;
+
+    // 1. marrowAgentRuntime fallback when server omits runtime.action uses normalizedAction
+    globalThis.fetch = async (url, init = {}) => {
+      const pathname = new URL(String(url)).pathname;
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      if (pathname === '/v1/agent/runtime') {
+        seenRuntimeActions.push(body.action);
+        return Response.json({
+          data: {
+            ok: true,
+            // Deliberately omit `action` to test fallback assignment
+            decision_id: 'dec-scope-1',
+            agent_id: 'agent-scope',
+            session_id: 'sess-scope',
+            fresh_runtime_response: true,
+            guidance_obtained: true,
+            runtime_authorization: {
+              id: 'gate-scope-1',
+              kind: 'durable_gate_receipt',
+              durable: true,
+              decision_state: 'created',
+              decision_creation_required: false,
+              decision_id: 'dec-scope-1',
+            },
+            gate_receipt_id: 'gate-scope-1',
+            gate_receipt: { id: 'gate-scope-1', decision: 'allow', required: true, owner_approval_required: false },
+            risk_gate: { allow: true, decision: 'allow', enforcement_decision: 'allow', enforced: true, gate_required: true, gate_receipt_id: 'gate-scope-1', risk_level: 'low', reasons: [] },
+            proof_pack: { required: false, enforced: false, fields: [], missing: [], complete: true, commit_endpoint: '/v1/agent/commit', rule: 'outcome_commit_required' },
+            completion_contract: {
+              decision_id: 'dec-scope-1',
+              decision_creation_required: false,
+              decision_state: 'created',
+              owner_approval_required: false,
+              arbitration_receipt_required: false,
+              gate_receipt_required: true,
+              must_commit_outcome: true,
+              commit_endpoint: '/v1/agent/commit',
+              gate_receipt_id: 'gate-scope-1',
+              required_commit_fields: ['decision_id', 'success', 'outcome', 'gate_receipt_id'],
+            },
+            status: {},
+            decision_brief: {},
+            relevant_lessons: [],
+            deployment_playbooks: [],
+            template_suggestion: {},
+            before_you_act: null,
+            exact_next_action: 'Proceed and commit.',
+            auto_outcome_closure: null,
+          },
+        });
+      }
+      if (pathname === '/v1/agent/commit') {
+        return Response.json({
+          data: {
+            ok: true,
+            committed: true,
+            decision_id: body.decision_id || 'dec-scope-1',
+            gate_receipt_id: body.gate_receipt_id || 'gate-scope-1',
+            outcome_state: 'committed',
+          },
+        });
+      }
+      return Response.json({ data: { ok: true } });
+    };
+
+    const rt = await marrowAgentRuntime('fixture-key', 'https://api.example.test', { action: rawAction }, 'sess-scope', 'agent-scope');
+    assert.equal(rt.action, expectedNormalized, 'marrowAgentRuntime fallback must use normalizedAction');
+
+    // 2. marrowCommit auto_gate matches scope when server returns normalized action (or omits it)
+    const committed = await marrowCommit(
+      'fixture-key',
+      'https://api.example.test',
+      {
+        decision_id: 'dec-scope-1',
+        action: rawAction,
+        success: true,
+        outcome: 'Shipped cleanly',
+        auto_gate: true,
+      },
+      'sess-scope',
+      'agent-scope',
+    );
+    assert.equal(committed.committed, true);
+
+    // 3. marrowAuto matches runtimeDecisionMatchesAutoScope when action contains $HOME
+    const autoRes = await marrowAuto(
+      'fixture-key',
+      'https://api.example.test',
+      {
+        action: rawAction,
+        outcome: 'Shipped cleanly via auto',
+        success: true,
+        auto_gate: true,
+        proof: { summary: 'Verified deploy' },
+      },
+      'sess-scope',
+      'agent-scope',
+    );
+    assert.equal(autoRes.committed, true);
+    assert.equal(autoRes.decision_id, 'dec-scope-1');
+    assert.equal(seenRuntimeActions.length, 3);
+    assert.ok(seenRuntimeActions.every((a) => a === expectedNormalized), 'every runtime call must send normalized ~/... action');
+  } finally {
+    if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
+    globalThis.fetch = savedFetch;
   }
 });

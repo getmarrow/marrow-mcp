@@ -536,7 +536,8 @@ function runtimeGateCanSubmitOutcomeObservation(runtime) {
         && runtime.guidance_obtained === true);
 }
 function runtimeGateMatchesCommitScope(runtime, params, sessionId, agentId) {
-    const action = (0, redact_1.redactSensitiveText)(params.action);
+    // Match the exact runtime action sent over the wire: secret redaction first, then $HOME -> ~ normalization.
+    const action = (0, redact_1.normalizeHomePathsInAction)((0, redact_1.redactSensitiveText)(params.action));
     const observationOnly = (0, runtime_contract_1.isOutcomeObservationOnlyRuntime)(runtime);
     const runtimeDecisionId = observationOnly
         ? runtime.runtime_authorization?.decision_id || runtime.decision_id
@@ -1692,7 +1693,7 @@ async function marrowAutoWithTrace(apiKey, baseUrl, params, sessionId, agentId, 
     const ordinaryApprovalDeclared = Boolean(ordinaryGuidance);
     if (runtimeGate && !runtimeGate.arbitration && (runtimeGate.decision_id || ordinaryApprovalDeclared)) {
         if (!(0, runtime_contract_1.runtimeDecisionMatchesAutoScope)(runtimeGate, {
-            action: (0, redact_1.redactSensitiveText)(params.action_for_gate || params.action), agentId, sessionId,
+            action: (0, redact_1.normalizeHomePathsInAction)((0, redact_1.redactSensitiveText)(params.action_for_gate || params.action)), agentId, sessionId,
         }) || (params.gate_receipt_id && params.gate_receipt_id !== gateReceiptId))
             throw (0, request_reliability_1.invalidResponseError)();
         const runtimeDecisionId = runtimeGate.decision_id;
@@ -2725,8 +2726,8 @@ async function marrowAgentRuntime(apiKey, baseUrl, input, sessionId, agentId, si
         signal,
     });
     const runtime = requireRuntimeResult(json.data);
-    if (!runtime.action && typeof input.action === 'string' && input.action.trim()) {
-        runtime.action = input.action;
+    if (!runtime.action && typeof normalizedAction === 'string' && normalizedAction.trim()) {
+        runtime.action = normalizedAction;
     }
     return runtime;
 }
