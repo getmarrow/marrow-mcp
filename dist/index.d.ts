@@ -1,5 +1,7 @@
 import type { ThinkResult, CommitResult, StatusResult, AgentPatternsResult, OrientResult, MarrowAskResult, WorkflowResult, MarrowDashboardResult, MarrowDecisionBriefRequest, MarrowDecisionBriefResult, MarrowAgentRuntimeRequest, MarrowAgentRuntimeResult, MarrowArbitrationRequest, MarrowFirstValueRequest, MarrowFirstValueResult, MarrowWorkflowGateRequest, MarrowWorkflowGateResult, MarrowDigestResult, MarrowAgentStatusResult, MarrowValueReportResult, MarrowModelUsageInput, MarrowModelUsageResult, MarrowNudgeResult, MarrowEnforcementRequest, MarrowEnforcementResult, MarrowApprovalLinkResult, MarrowApprovalWaitSummary, MarrowHostApprovalReport, MarrowHostApprovalResult, MarrowOwnerApprovalStatus, MarrowOwnerApprovalStatusResult } from './types';
 import { type CreateApiKeyParams, type CreateApiKeyResult, type GetKeyAuditParams, type GetKeyAuditResult, type ListApiKeysResult, type MarrowApiKey, type RevokeApiKeyResult, type RotateApiKeyResult } from '@getmarrow/sdk';
+import { normalizeHomePathsInAction } from './redact';
+export { normalizeHomePathsInAction };
 import { type LifecycleEvent } from './lifecycle-spool';
 import { type OrdinaryApprovalGuidance } from './runtime-contract';
 export type { Narrative, CommitResult, CommitInput, MarrowAuditBundleParams } from './types';
@@ -362,7 +364,7 @@ export declare function marrowAgentRuntime(apiKey: string, baseUrl: string, inpu
  * session, answers not_found. Never authorizes anything by itself.
  */
 export declare function marrowOwnerApprovalStatus(apiKey: string, baseUrl: string, gateReceiptId: string, sessionId?: string, agentId?: string, signal?: AbortSignal): Promise<MarrowOwnerApprovalStatusResult>;
-export declare const OWNER_APPROVAL_WAIT_DEFAULT_MS = 45000;
+export declare const OWNER_APPROVAL_WAIT_DEFAULT_MS = 15000;
 export declare const OWNER_APPROVAL_WAIT_MAX_MS = 120000;
 export declare const OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS = 3000;
 export declare const OWNER_APPROVAL_WAIT_POLL_MIN_MS = 2000;
@@ -399,6 +401,7 @@ export interface OwnerApprovalRequestView {
     channel: string | null;
     expires_at: string | null;
     reason?: string;
+    hint?: string;
     message: string;
 }
 /**

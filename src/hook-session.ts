@@ -1,4 +1,5 @@
 import { ANTIGRAVITY_USAGE_LIMITS, captureAntigravityNativeUsage } from './antigravity-native-usage';
+import { captureClaudeNativeUsage } from './claude-native-usage';
 import { captureCodexNativeUsage } from './codex-native-usage';
 import { payloadBoundEvent, recordLifecycleEvent } from './lifecycle-spool';
 import { marrowModelUsage, marrowSessionEnd, validateBaseUrl } from './index';
@@ -255,26 +256,38 @@ export async function runSessionHookCommand(
       return;
     }
 
-    await recordLifecycleEvent(lifecycleEventInput);
-    try {
-      await boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId);
-    } catch {
-      // The pending lifecycle receipt remains durable for later reconciliation.
-    }
-    await flushHoldOutbox(holdContext, 2, 2_000).catch(() => undefined);
+    const tasks: Array<Promise<unknown>> = [
+      recordLifecycleEvent(lifecycleEventInput),
+      boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => {
+        // The pending lifecycle receipt remains durable for later reconciliation.
+      }),
+      flushHoldOutbox(holdContext, 2, 2_000).catch(() => undefined),
+    ];
 
     if (!['windsurf', 'gemini', 'grok'].includes(identity.harness) && process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
       const usage = extractModelUsageFromUnknown(payload, { ...modelUsageCaptureContextFromEnv(), usage_kind: 'cumulative' });
       if (usage) {
-        await marrowModelUsage(resolved.apiKey, baseUrl, {
-          ...usage,
-          source: 'mcp_session_end',
-          marrow_intervention: 'passive_model_usage_capture',
-          action_type: 'session',
-        }, sessionId, agentId).catch(() => undefined);
+        tasks.push(
+          marrowModelUsage(resolved.apiKey, baseUrl, {
+            ...usage,
+            source: 'mcp_session_end',
+            marrow_intervention: 'passive_model_usage_capture',
+            action_type: 'session',
+          }, sessionId, agentId).catch(() => undefined),
+        );
       } else if (identity.harness === 'codex') {
-        await captureCodexNativeUsage(payload, resolved.apiKey, baseUrl, agentId);
+        tasks.push(
+          captureCodexNativeUsage(payload, resolved.apiKey, baseUrl, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined),
+        );
+      } else if (identity.harness === 'claude-code') {
+        tasks.push(
+          captureClaudeNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined),
+        );
       }
+    }
+    const settled = await Promise.allSettled(tasks);
+    if (settled[0].status === 'rejected') {
+      throw settled[0].reason;
     }
   } catch (error) {
     if (!['gemini', 'grok', 'antigravity'].includes(identity.harness)) throw error;

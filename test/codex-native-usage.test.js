@@ -170,3 +170,42 @@ test('captureCodexNativeUsage works without explicit agentId and isolates checkp
     f.close();
   }
 });
+
+test('Codex native usage tolerates Linux UPG 0o775/0o664 permissions, skips malformed JSONL lines, rejects world-writable, and proves single-response turns via checkpoint', () => {
+  const f = fixture({ cli_version: '0.162.1' });
+  try {
+    // Simulate Ubuntu UPG permissions on sessions root (0o775) and transcript file (0o664)
+    fs.chmodSync(f.root, 0o775);
+    fs.chmodSync(f.file, 0o664);
+    f.rows.splice(2, 0, '{truncated-malformed-json');
+    fs.writeFileSync(f.file, f.rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n', { mode: 0o664 });
+    fs.chmodSync(f.file, 0o664);
+
+    const turn1 = observe(f.input, undefined, { sessionsRoot: f.root });
+    assert.equal(turn1.reason, 'observed_delta');
+    assert.equal(turn1.usage.total_tokens, 58);
+
+    // Turn 2 has a single token_count event: proved against Turn 1's checkpoint!
+    const turn2Id = '44444444-4444-4444-8444-444444444444';
+    f.rows.push(
+      { type: 'turn_context', payload: { turn_id: turn2Id, model } },
+      token(counts(210, 26, 40, 7), counts(60, 8, 10, 2)),
+    );
+    fs.writeFileSync(f.file, f.rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n', { mode: 0o664 });
+    fs.chmodSync(f.file, 0o664);
+
+    const turn2 = observe({ ...f.input, turn_id: turn2Id }, turn1.checkpoint, { sessionsRoot: f.root });
+    assert.equal(turn2.reason, 'observed_delta');
+    assert.equal(turn2.usage.input_tokens, 60);
+    assert.equal(turn2.usage.output_tokens, 8);
+    assert.equal(turn2.usage.cached_tokens, 10);
+    assert.equal(turn2.usage.total_tokens, 68);
+
+    // World-writable transcript file is still strictly rejected
+    fs.chmodSync(f.file, 0o666);
+    assert.equal(observe({ ...f.input, turn_id: turn2Id }, turn1.checkpoint, { sessionsRoot: f.root }).reason, 'transcript_path_rejected');
+    fs.chmodSync(f.file, 0o664);
+  } finally {
+    f.close();
+  }
+});

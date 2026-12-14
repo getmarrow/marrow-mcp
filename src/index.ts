@@ -50,7 +50,8 @@ import {
   type RevokeApiKeyResult,
   type RotateApiKeyResult,
 } from '@getmarrow/sdk';
-import { redactSensitiveStrings, redactSensitiveText, redactSensitiveValue } from './redact';
+import { normalizeHomePathsInAction, redactSensitiveStrings, redactSensitiveText, redactSensitiveValue } from './redact';
+export { normalizeHomePathsInAction };
 import { recordLifecycleEvent, type LifecycleEvent } from './lifecycle-spool';
 import { MCP_ADAPTER_VERSION } from './hook-contract';
 import { invalidResponseError, MarrowRequestError, type PendingWriteReceipt, privacySafeIdempotencyKey, normalizeRequestError, reliableFetch, requestErrorFromResponse, responseRetryAfter } from './request-reliability';
@@ -1802,6 +1803,9 @@ export function chatLinkSentence(state: ChatOwnerLinkState): string {
   if (state.unsure) {
     return 'Marrow got no answer in time when it asked to send the account owner a one-tap approval, so it may have been sent. This hold waits for them: a person approves it with that tap if it arrived, or at their next interactive session, where the host asks them. Do not run it; carry on with low-risk work.';
   }
+  if (state.reason === 'action_text_hidden') {
+    return 'Nothing was sent to the account owner because Marrow hid redacted or absolute-path text in the action description (reason: action_text_hidden). Rewrite the action in plain words using ~/... or relative paths (no absolute paths or credentials) and call marrow_agent_runtime again with request_owner_link: true. Do not run it until approved.';
+  }
   return 'Nothing was sent to the account owner, so this hold waits for them: a person approves it at their next interactive session, where the host asks them. Do not run it; carry on with low-risk work.';
 }
 
@@ -3274,8 +3278,10 @@ export async function marrowAgentRuntime(
   signal?: AbortSignal,
   idempotencyKeyOverride?: string,
 ): Promise<MarrowAgentRuntimeResult> {
+  const normalizedAction = typeof input.action === 'string' ? normalizeHomePathsInAction(input.action) : input.action;
   const body = {
     ...input,
+    ...(normalizedAction !== undefined ? { action: normalizedAction } : {}),
     agent_id: input.agent_id || agentId,
     session_id: input.session_id || sessionId,
   };
@@ -3374,7 +3380,7 @@ export async function marrowOwnerApprovalStatus(
   });
 }
 
-export const OWNER_APPROVAL_WAIT_DEFAULT_MS = 45_000;
+export const OWNER_APPROVAL_WAIT_DEFAULT_MS = 15_000;
 export const OWNER_APPROVAL_WAIT_MAX_MS = 120_000;
 export const OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS = 3_000;
 export const OWNER_APPROVAL_WAIT_POLL_MIN_MS = 2_000;
@@ -3433,6 +3439,7 @@ export interface OwnerApprovalRequestView {
   channel: string | null;
   expires_at: string | null;
   reason?: string;
+  hint?: string;
   message: string;
 }
 

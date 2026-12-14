@@ -1210,7 +1210,7 @@ async function settleAfterTool(ctx, input) {
             asked_at: lateMarker ? hold.asked_at : (hold.dialog_at || hold.asked_at),
             answered_at: answeredAt,
             ...(hold.decision_id ? { decision_id: hold.decision_id } : {}),
-            ...reportAction(ctx, hold.normalized_action ?? input.normalizedAction),
+            ...reportAction(ctx, hold.normalized_action ?? (typeof input.normalizedAction === 'function' ? input.normalizedAction() : input.normalizedAction)),
         }
         : null;
     if (!report && !commit) {

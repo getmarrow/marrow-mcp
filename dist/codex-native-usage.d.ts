@@ -5,6 +5,7 @@ export declare const CODEX_USAGE_LIMITS: {
     readonly lineBytes: number;
     readonly lines: 2048;
     readonly readMs: 50;
+    readonly submitTimeoutMs: 3000;
 };
 type Counters = [number, number, number, number, number, number | null];
 export interface CodexUsageCheckpoint {
@@ -25,5 +26,8 @@ export declare function observeCodexNativeUsage(input: unknown, previous?: Codex
     sessionsRoot?: string;
 }): CodexUsageObservation;
 /** Compact private checkpoint avoids duplicate uploads across native hook processes. */
-export declare function captureCodexNativeUsage(input: unknown, apiKey: string, baseUrl: string, agentId?: string): Promise<void>;
+export declare function captureCodexNativeUsage(input: unknown, apiKey: string, baseUrl: string, agentId?: string, options?: {
+    submitTimeoutMs?: number;
+    homeDir?: string;
+}): Promise<void>;
 export {};

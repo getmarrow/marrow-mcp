@@ -19,6 +19,7 @@
  * live key.
  */
 
+import { homedir } from 'node:os';
 import { keyClassOf } from './key-class';
 
 export const AMBIGUOUS_REDACTION_MARKER = '[REDACTED_AMBIGUOUS]';
@@ -237,6 +238,26 @@ function curlUserRedactor(text: string): string {
     CURL_PROGRAM.lastIndex = end > CURL_PROGRAM.lastIndex ? end : CURL_PROGRAM.lastIndex;
   }
   return out + text.slice(copied);
+}
+
+export function normalizeHomePathsInAction(value: string, homeDir?: string): string {
+  if (!value) return value;
+  const rawHome = (homeDir ?? process.env.HOME ?? homedir() ?? '').trim();
+  if (!rawHome) return value;
+  let out = value;
+  const posixHome = rawHome.replace(/\/+$/, '');
+  if (posixHome.length > 1 && posixHome.startsWith('/')) {
+    const escaped = posixHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[\\s=:'"(,])${escaped}(?=/|[\\s'";&|),]|$)`, 'g');
+    out = out.replace(re, '$1~');
+  }
+  const winHome = rawHome.replace(/[\\/]+$/, '');
+  if (/^[A-Za-z]:\\/.test(winHome) && winHome.length > 3) {
+    const escaped = winHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[\\s=:'"(,])${escaped}(?=\\\\|/|[\\s'";&|),]|$)`, 'gi');
+    out = out.replace(re, '$1~');
+  }
+  return out;
 }
 
 export function redactSensitiveText(value: string): string {

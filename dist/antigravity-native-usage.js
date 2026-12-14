@@ -10,7 +10,9 @@ const node_path_1 = require("node:path");
 const node_perf_hooks_1 = require("node:perf_hooks");
 const index_1 = require("./index");
 const model_usage_1 = require("./model-usage");
+const passive_usage_status_1 = require("./passive-usage-status");
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const EMBEDDED_UUID = /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/gi;
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
 const MAX_SUBMITTED_HISTORY = 16;
 exports.ANTIGRAVITY_USAGE_LIMITS = {
@@ -65,7 +67,61 @@ function safeTranscript(path, root) {
         }
         current = (0, node_path_1.dirname)(current);
     }
+    try {
+        const realRoot = (0, node_fs_1.realpathSync)(root);
+        const realFile = (0, node_fs_1.realpathSync)(path);
+        const realRel = (0, node_path_1.relative)(realRoot, realFile);
+        if (!realRel || realRel.startsWith('..') || (0, node_path_1.isAbsolute)(realRel))
+            return false;
+    }
+    catch {
+        return false;
+    }
     return true;
+}
+function resolveAntigravityTranscriptPath(rawPath, brainRoot, conversationId) {
+    const logsDir = (0, node_path_1.join)(brainRoot, conversationId, '.system_generated', 'logs');
+    const expected = (0, node_path_1.join)(logsDir, 'transcript.jsonl');
+    const expectedFull = (0, node_path_1.join)(logsDir, 'transcript_full.jsonl');
+    if (rawPath === undefined || rawPath === null)
+        return expected;
+    if (typeof rawPath !== 'string')
+        return null;
+    if (rawPath.trim() === '')
+        return expected;
+    if (rawPath !== rawPath.trim() || rawPath.includes('\0'))
+        return null;
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(rawPath))
+        return null;
+    if (!(0, node_path_1.isAbsolute)(rawPath) || rawPath !== (0, node_path_1.resolve)(rawPath))
+        return null;
+    if (rawPath === expected)
+        return expected;
+    if (rawPath === expectedFull)
+        return expectedFull;
+    // Reject any other path inside brainRoot (e.g. another file or another conversation).
+    const relToBrain = (0, node_path_1.relative)(brainRoot, rawPath);
+    if (!relToBrain || (!relToBrain.startsWith('..') && !(0, node_path_1.isAbsolute)(relToBrain)))
+        return null;
+    // Reject paths that resemble another brain/conversation transcript even under a different root.
+    if (/[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i.test(rawPath) || /[\\/]\.system_generated[\\/]logs[\\/]/i.test(rawPath)) {
+        return null;
+    }
+    const embeddedUuids = rawPath.match(EMBEDDED_UUID);
+    if (embeddedUuids && embeddedUuids.some((id) => id.toLowerCase() !== conversationId.toLowerCase())) {
+        return null;
+    }
+    if (!rawPath.endsWith('.jsonl'))
+        return null;
+    // Never silently fall back if the caller-supplied path is itself a symlink.
+    try {
+        if ((0, node_fs_1.lstatSync)(rawPath).isSymbolicLink())
+            return null;
+    }
+    catch {
+        /* Non-existent benign workspace path (e.g. <workspace>/.gemini/antigravity/transcript.jsonl) is expected. */
+    }
+    return expected;
 }
 function extractConversationId(hook) {
     const candidate = hook.conversationId ?? hook.conversation_id ?? hook.session_id;
@@ -97,12 +153,9 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
         if (!conversationId)
             return { reason: 'transcript_identity_unproven' };
         const brainRoot = (0, node_path_1.resolve)(options.brainRoot || (0, node_path_1.join)((0, node_os_1.homedir)(), '.gemini', 'antigravity-cli', 'brain'));
-        const expected = (0, node_path_1.join)(brainRoot, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
         const rawPath = hook.transcriptPath ?? hook.transcript_path;
-        const file = rawPath !== undefined ? rawPath : expected;
-        if (typeof file !== 'string' || file !== expected)
-            return { reason: 'transcript_path_rejected' };
-        if (!safeTranscript(file, brainRoot))
+        const file = resolveAntigravityTranscriptPath(rawPath, brainRoot, conversationId);
+        if (!file || !safeTranscript(file, brainRoot))
             return { reason: 'transcript_path_rejected' };
         const started = node_perf_hooks_1.performance.now();
         const fd = (0, node_fs_1.openSync)(file, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW | (node_fs_1.constants.O_NONBLOCK ?? 0));
@@ -150,7 +203,13 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
                 return { reason: 'transcript_line_limit' };
             if (!line || !line.includes('"PLANNER_RESPONSE"'))
                 continue;
-            const parsed = asRecord(JSON.parse(line));
+            let parsed;
+            try {
+                parsed = asRecord(JSON.parse(line));
+            }
+            catch {
+                continue;
+            }
             if (!parsed)
                 continue;
             if (parsed.type !== 'PLANNER_RESPONSE')
@@ -317,14 +376,29 @@ function writeCheckpointAtomic(file, checkpoint) {
 /** Compact private checkpointing and bounded submission for Antigravity CLI Stop hooks. */
 async function captureAntigravityNativeUsage(input, apiKey, baseUrl, sessionId, agentId, options = {}) {
     const hook = asRecord(input);
-    if (!hook || hook.subagent_transcript_path !== undefined)
+    const recordStatus = (reason, usagesSubmitted = 0, status = (0, passive_usage_status_1.classifyPassiveUsageReason)(reason)) => {
+        (0, passive_usage_status_1.recordPassiveUsageStatus)({ harness: 'antigravity', status, reason, usagesSubmitted, homeDir: options.homeDir });
+    };
+    if (!hook) {
+        recordStatus('unsupported_shape');
         return;
+    }
+    if (hook.subagent_transcript_path !== undefined) {
+        recordStatus('subagent_binding_unproven');
+        return;
+    }
     const conversationId = extractConversationId(hook);
-    if (!apiKey || !conversationId)
+    if (!apiKey)
         return;
+    if (!conversationId) {
+        recordStatus('transcript_identity_unproven');
+        return;
+    }
     const file = checkpointPath(conversationId, apiKey, agentId, options.homeDir);
-    if (!file)
+    if (!file) {
+        recordStatus('checkpoint_unavailable');
         return;
+    }
     let previous;
     try {
         if (ownedPath(file, false) && (0, node_fs_1.lstatSync)(file).size <= 8192) {
@@ -361,8 +435,10 @@ async function captureAntigravityNativeUsage(input, apiKey, baseUrl, sessionId, 
         brainRoot: options.brainRoot,
         sessionId,
     });
-    if (!result.checkpoint || !result.usages || result.usages.length === 0)
+    if (!result.checkpoint || !result.usages || result.usages.length === 0) {
+        recordStatus(result.reason);
         return;
+    }
     const priorSubmitted = previous?.submitted ?? [];
     const submittedSet = new Set(priorSubmitted);
     const pending = result.usages.filter((usage) => usage.usage_event_id && !submittedSet.has(usage.usage_event_id));
@@ -376,6 +452,7 @@ async function captureAntigravityNativeUsage(input, apiKey, baseUrl, sessionId, 
                 submitted: priorSubmitted.slice(-MAX_SUBMITTED_HISTORY),
             });
         }
+        recordStatus('already_submitted');
         return;
     }
     const timeoutMs = typeof options.submitTimeoutMs === 'number' && Number.isFinite(options.submitTimeoutMs) && options.submitTimeoutMs > 0
@@ -426,6 +503,7 @@ async function captureAntigravityNativeUsage(input, apiKey, baseUrl, sessionId, 
             last_step_index: result.checkpoint.last_step_index,
             submitted: [...priorSubmitted, ...newlySubmitted].slice(-MAX_SUBMITTED_HISTORY),
         });
+        recordStatus('observed_delta', newlySubmitted.length, 'ok');
     }
     else if (newlySubmitted.length > 0) {
         // Preserve prior last_step_index so failed groups retry on next Stop while
@@ -436,5 +514,9 @@ async function captureAntigravityNativeUsage(input, apiKey, baseUrl, sessionId, 
             last_step_index: previous?.last_step_index ?? -1,
             submitted: [...priorSubmitted, ...newlySubmitted].slice(-MAX_SUBMITTED_HISTORY),
         });
+        recordStatus(timedOut ? 'submit_timeout' : 'submit_failed', newlySubmitted.length, 'rejected');
+    }
+    else {
+        recordStatus(timedOut ? 'submit_timeout' : 'submit_failed', 0, 'rejected');
     }
 }

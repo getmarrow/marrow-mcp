@@ -21,9 +21,11 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AMBIGUOUS_REDACTION_MARKER = void 0;
+exports.normalizeHomePathsInAction = normalizeHomePathsInAction;
 exports.redactSensitiveText = redactSensitiveText;
 exports.redactSensitiveValue = redactSensitiveValue;
 exports.redactSensitiveStrings = redactSensitiveStrings;
+const node_os_1 = require("node:os");
 const key_class_1 = require("./key-class");
 exports.AMBIGUOUS_REDACTION_MARKER = '[REDACTED_AMBIGUOUS]';
 const COMMAND_STRUCTURE = /[\s'"`;&|<>()#,?]|\$\(/;
@@ -259,6 +261,27 @@ function curlUserRedactor(text) {
         CURL_PROGRAM.lastIndex = end > CURL_PROGRAM.lastIndex ? end : CURL_PROGRAM.lastIndex;
     }
     return out + text.slice(copied);
+}
+function normalizeHomePathsInAction(value, homeDir) {
+    if (!value)
+        return value;
+    const rawHome = (homeDir ?? process.env.HOME ?? (0, node_os_1.homedir)() ?? '').trim();
+    if (!rawHome)
+        return value;
+    let out = value;
+    const posixHome = rawHome.replace(/\/+$/, '');
+    if (posixHome.length > 1 && posixHome.startsWith('/')) {
+        const escaped = posixHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(^|[\\s=:'"(,])${escaped}(?=/|[\\s'";&|),]|$)`, 'g');
+        out = out.replace(re, '$1~');
+    }
+    const winHome = rawHome.replace(/[\\/]+$/, '');
+    if (/^[A-Za-z]:\\/.test(winHome) && winHome.length > 3) {
+        const escaped = winHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(^|[\\s=:'"(,])${escaped}(?=\\\\|/|[\\s'";&|),]|$)`, 'gi');
+        out = out.replace(re, '$1~');
+    }
+    return out;
 }
 function redactSensitiveText(value) {
     // The 3.9.102 rules first, in their 3.9.102 order (with linear scans and context-aware markers), so

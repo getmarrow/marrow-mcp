@@ -5,6 +5,7 @@ exports.installSessionEndHook = installSessionEndHook;
 exports.sessionEndAutoCommitOpen = sessionEndAutoCommitOpen;
 exports.runSessionHookCommand = runSessionHookCommand;
 const antigravity_native_usage_1 = require("./antigravity-native-usage");
+const claude_native_usage_1 = require("./claude-native-usage");
 const codex_native_usage_1 = require("./codex-native-usage");
 const lifecycle_spool_1 = require("./lifecycle-spool");
 const index_1 = require("./index");
@@ -239,27 +240,33 @@ async function runSessionHookCommand(input, options) {
             }
             return;
         }
-        await (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput);
-        try {
-            await boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId);
-        }
-        catch {
-            // The pending lifecycle receipt remains durable for later reconciliation.
-        }
-        await (0, host_approval_1.flushHoldOutbox)(holdContext, 2, 2_000).catch(() => undefined);
+        const tasks = [
+            (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput),
+            boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => {
+                // The pending lifecycle receipt remains durable for later reconciliation.
+            }),
+            (0, host_approval_1.flushHoldOutbox)(holdContext, 2, 2_000).catch(() => undefined),
+        ];
         if (!['windsurf', 'gemini', 'grok'].includes(identity.harness) && process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
             const usage = (0, habit_loop_copy_1.extractModelUsageFromUnknown)(payload, { ...(0, habit_loop_copy_1.modelUsageCaptureContextFromEnv)(), usage_kind: 'cumulative' });
             if (usage) {
-                await (0, index_1.marrowModelUsage)(resolved.apiKey, baseUrl, {
+                tasks.push((0, index_1.marrowModelUsage)(resolved.apiKey, baseUrl, {
                     ...usage,
                     source: 'mcp_session_end',
                     marrow_intervention: 'passive_model_usage_capture',
                     action_type: 'session',
-                }, sessionId, agentId).catch(() => undefined);
+                }, sessionId, agentId).catch(() => undefined));
             }
             else if (identity.harness === 'codex') {
-                await (0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId);
+                tasks.push((0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined));
             }
+            else if (identity.harness === 'claude-code') {
+                tasks.push((0, claude_native_usage_1.captureClaudeNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined));
+            }
+        }
+        const settled = await Promise.allSettled(tasks);
+        if (settled[0].status === 'rejected') {
+            throw settled[0].reason;
         }
     }
     catch (error) {

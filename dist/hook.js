@@ -248,15 +248,15 @@ async function runHookCommand(input) {
         // A held call that ran: the operator allowed it in the host prompt, or a
         // waited hold was approved and retried. Report and close, or hand off.
         const heldContext = holdContextFor(identity, event, sessionId);
+        const correlation = (0, hook_contract_1.stableToolCorrelation)({ ...ranWith, session_id: sessionId });
         if (heldContext) {
-            const correlation = (0, hook_contract_1.stableToolCorrelation)({ ...ranWith, session_id: sessionId });
             const handoff = await (0, host_approval_1.settleAfterTool)(heldContext, {
                 correlation,
                 target: (0, hook_contract_1.exactHookTarget)(ranWith),
                 toolUseId: getString(event.tool_use_id) || null,
                 generationId: getString(event.generation_id) || null,
                 success: outcome.unknown ? null : outcome.success,
-                normalizedAction: (0, normalized_action_1.normalizedHookAction)(ranWith),
+                normalizedAction: () => (0, normalized_action_1.normalizedHookAction)(ranWith),
             }).catch(() => null);
             if (handoff)
                 heldActionContext = handoff;
@@ -282,7 +282,7 @@ async function runHookCommand(input) {
         const eventType = toolName === 'bash'
             ? success ? 'command_completed' : 'command_failed'
             : success ? 'tool_completed' : 'tool_failed';
-        const lifecycleCorrelation = (0, hook_contract_1.stableToolCorrelation)({ ...ranWith, session_id: sessionId });
+        const lifecycleCorrelation = correlation;
         // One record per attempt: its id names its payload, so the same action run again is a new record.
         // Spool only: PostToolUse runs on every tool call, so it must add ~no latency.
         // cli.ts launches a detached background nudge that delivers the spooled event.

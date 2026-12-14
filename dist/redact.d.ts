@@ -19,6 +19,7 @@
  * live key.
  */
 export declare const AMBIGUOUS_REDACTION_MARKER = "[REDACTED_AMBIGUOUS]";
+export declare function normalizeHomePathsInAction(value: string, homeDir?: string): string;
 export declare function redactSensitiveText(value: string): string;
 export declare function redactSensitiveValue(value: unknown, depth?: number): unknown;
 /**

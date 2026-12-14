@@ -113,7 +113,8 @@ import { localClientUpdate, MarrowRequestError, RECEIPT_OR_AGENT_ID_FORMAT, stru
 import { MCP_ADAPTER_VERSION, resolveNativeHookIdentity } from './hook-contract';
 import { resolvePingTimeoutMs, updatePingState } from './ping-state';
 import { controlPathStats, recordControlPathSample } from './control-path-state';
-import { redactSensitiveText, redactSensitiveValue } from './redact';
+import { normalizeHomePathsInAction, redactSensitiveText, redactSensitiveValue } from './redact';
+import { compactPassiveUsageStatus, readPassiveUsageStatus } from './passive-usage-status';
 import { cachedStatusPayload, readStatusCache, writeStatusCache } from './status-cache';
 import { formatHabitLoopCopy } from './habit-loop-copy';
 import { hostCapabilityInstructions, hostLabelFromClientInfoName, resolveHostCapability } from './host-capability';
@@ -2964,11 +2965,13 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         const toolProfileStatus = mcpToolProfileStatus(result);
         const localControl = localControlEvidence(Boolean(API_KEY));
         const fullHostCap = mcpHostCapability() as unknown as Record<string, unknown>;
+        const passiveUsage = readPassiveUsageStatus();
         const output: Record<string, unknown> = {
           ...result,
           host_capability: verbose ? fullHostCap : compactHostCapability(fullHostCap),
           local_control: verbose ? localControl : compactLocalControl(localControl),
           mcp_tool_profile: toolProfileStatus,
+          ...(passiveUsage ? { passive_usage_capture: verbose ? passiveUsage : compactPassiveUsageStatus(passiveUsage) } : {}),
         };
         if (!verbose) {
           if (output.primary_tool_availability !== undefined) {
@@ -3151,7 +3154,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         }
         const action = requireString(args, 'action');
         const runtimeInput = {
-            action: redactSensitiveText(action),
+            action: redactSensitiveText(normalizeHomePathsInAction(action)),
             type: args.type as string | undefined,
             role: args.role as string | undefined,
             agent_id: explicitAgentId || FLEET_AGENT_ID,
@@ -3193,6 +3196,9 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             channel: chatLink.state.channel,
             expires_at: chatLink.state.expiresAt,
             ...(linkState === 'not_sent' && chatLink.state.reason ? { reason: chatLink.state.reason } : {}),
+            ...(linkState === 'not_sent' && chatLink.state.reason === 'action_text_hidden'
+              ? { hint: 'Rewrite the action in plain words using ~/... or relative paths (no absolute paths or credentials) and call marrow_agent_runtime again with request_owner_link: true.' }
+              : {}),
             message: `${chatLinkSentence(chatLink.state)} Marrow records the owner's tap on gate receipt ${held.gateReceiptId}; read it at ${held.statusPath} after about ${Math.ceil(held.pollAfterMs / 1000)} s, and run the action only after it shows the owner's approval. Never write or claim an approval yourself.`,
           };
           const defaultWaitMs = chatLink.state.sent && args.request_owner_link === true ? OWNER_APPROVAL_WAIT_DEFAULT_MS : 0;

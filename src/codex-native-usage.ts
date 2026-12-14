@@ -1,4 +1,4 @@
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -6,11 +6,12 @@ import { performance } from 'node:perf_hooks';
 import { marrowModelUsage } from './index';
 import { modelUsageCaptureContextFromEnv } from './habit-loop-copy';
 import { normalizeModelUsage } from './model-usage';
+import { classifyPassiveUsageReason, recordPassiveUsageStatus } from './passive-usage-status';
 import type { MarrowModelUsageInput } from './types';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
-export const CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 50 } as const;
+export const CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 50, submitTimeoutMs: 3_000 } as const;
 const MIN_TRANSCRIPT_VERSION = [0, 157, 1] as const;
 
 /** Accepts strict semver `major.minor.patch` with `>= 0.157.1` and `< 1.0.0`. */
@@ -52,8 +53,25 @@ function ownedPath(path: string, directory: boolean): boolean {
   } catch { return false; }
 }
 
+/**
+ * Validates ownership and permissions on Codex's session transcript tree.
+ * Rejects symlinks, foreign owners, world-writable paths, and foreign-group-writable
+ * paths while tolerating Linux User Private Group permissions (0o775/0o770/0o664 where gid === process.getgid()).
+ */
+function ownedTranscriptPath(path: string, directory: boolean): boolean {
+  try {
+    const s = lstatSync(path);
+    if (s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile())) return false;
+    if (typeof process.getuid === 'function' && s.uid !== process.getuid()) return false;
+    if ((s.mode & 0o002) !== 0) return false;
+    if ((s.mode & 0o020) !== 0 && (typeof process.getgid !== 'function' || s.gid !== process.getgid())) return false;
+    return true;
+  } catch { return false; }
+}
+
 function safeTranscript(path: string, root: string): boolean {
   if (!isAbsolute(path) || !isAbsolute(root)) return false;
+  if (path.includes('\0')) return false;
   // The opened spelling must be the same path whose ancestors we validate.
   // In particular, a symlink followed by /.. has different filesystem semantics.
   if (path !== resolve(path)) return false;
@@ -63,14 +81,33 @@ function safeTranscript(path: string, root: string): boolean {
   let current = resolve(path);
   while (current !== dirname(current)) {
     if (current === root || relative(root, current).startsWith('..') === false) {
-      if (!ownedPath(current, current !== resolve(path))) return false;
+      if (!ownedTranscriptPath(current, current !== resolve(path))) return false;
     } else {
-      const stat = lstatSync(current);
+      let stat;
+      try { stat = lstatSync(current); } catch { return false; }
       if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+      if ((stat.mode & 0o002) !== 0 && (stat.mode & 0o1000) === 0) return false;
     }
     current = dirname(current);
   }
+  try {
+    const realRoot = realpathSync(root);
+    const realFile = realpathSync(path);
+    const realRel = relative(realRoot, realFile);
+    if (!realRel || realRel.startsWith('..') || isAbsolute(realRel)) return false;
+  } catch { return false; }
   return true;
+}
+
+function readRange(fd: number, start: number, size: number): string {
+  const buf = Buffer.alloc(size);
+  let pos = 0;
+  while (pos < size) {
+    const n = readSync(fd, buf, pos, size - pos, start + pos);
+    if (n <= 0) break;
+    pos += n;
+  }
+  return buf.subarray(0, pos).toString('utf8');
 }
 
 function delta(total: Counters, last: Counters, previous?: Counters): boolean {
@@ -129,15 +166,19 @@ export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageChe
     const file = hook.transcript_path;
     if (!safeTranscript(file, root)) return { reason: 'transcript_path_rejected' };
     const started = performance.now();
-    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
     let head: string, tail: string, offset: number;
     try {
       const stat = fstatSync(fd);
-      if (!stat.isFile() || (typeof process.getuid === 'function' && stat.uid !== process.getuid()) || (stat.mode & 0o022) || stat.size > CODEX_USAGE_LIMITS.fileBytes) return { reason: 'transcript_size_limit' };
-      const read = (start: number, size: number) => { const b = Buffer.alloc(size); return b.subarray(0, readSync(fd, b, 0, size, start)).toString('utf8'); };
-      head = read(0, Math.min(stat.size, CODEX_USAGE_LIMITS.lineBytes));
+      if (!stat.isFile() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())
+        || (stat.mode & 0o002) !== 0
+        || ((stat.mode & 0o020) !== 0 && (typeof process.getgid !== 'function' || stat.gid !== process.getgid()))) {
+        return { reason: 'transcript_path_rejected' };
+      }
+      if (stat.size > CODEX_USAGE_LIMITS.fileBytes) return { reason: 'transcript_size_limit' };
+      head = readRange(fd, 0, Math.min(stat.size, CODEX_USAGE_LIMITS.lineBytes));
       offset = Math.max(0, stat.size - CODEX_USAGE_LIMITS.tailBytes);
-      tail = read(offset, stat.size - offset);
+      tail = readRange(fd, offset, stat.size - offset);
       if (fstatSync(fd).size !== stat.size) return { reason: 'transcript_changed_during_read' };
     } finally { closeSync(fd); }
     if (performance.now() - started > CODEX_USAGE_LIMITS.readMs) return { reason: 'transcript_time_limit' };
@@ -149,13 +190,16 @@ export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageChe
     const lines = tail.split('\n');
     if (offset) lines.shift();
     if (lines.length > CODEX_USAGE_LIMITS.lines) return { reason: 'transcript_line_limit' };
+    const previousThreadTotal = previous?.thread === hook.session_id ? previous.total : undefined;
     let turn: string | undefined, model: string | undefined, prior: Counters | undefined;
     let found: CodexUsageObservation = { reason: 'current_turn_delta_unavailable' };
     for (const line of lines) {
       if (performance.now() - started > CODEX_USAGE_LIMITS.readMs) return { reason: 'transcript_time_limit' };
       if (Buffer.byteLength(line) > CODEX_USAGE_LIMITS.lineBytes) return { reason: 'transcript_line_limit' };
       if (!line || (!line.includes('"turn_context"') && !line.includes('"token_count"'))) continue;
-      const event = record(JSON.parse(line)), p = record(event?.payload);
+      let event: Record<string, unknown> | null;
+      try { event = record(JSON.parse(line)); } catch { continue; }
+      const p = record(event?.payload);
       if (event?.type === 'turn_context') {
         turn = typeof p?.turn_id === 'string' && UUID.test(p.turn_id) ? p.turn_id : undefined;
         model = typeof p?.model === 'string' && MODEL.test(p.model) ? p.model : undefined;
@@ -169,8 +213,11 @@ export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageChe
         }
         const time = event?.timestamp;
         if (typeof time !== 'string' || !Number.isFinite(Date.parse(time))) return { reason: 'timestamp_missing' };
+        // On single-response turns after Turn 1, the turn has only one token_count row;
+        // prove the delta against the persisted same-thread checkpoint if exact counter subtraction holds.
+        const baseline = prior ?? (previousThreadTotal && delta(total, last, previousThreadTotal) ? previousThreadTotal : undefined);
         found = observation(hook.session_id, turn, model, meta?.model_provider === 'openai' ? 'openai' : undefined,
-          total, last, prior, new Date(time).toISOString());
+          total, last, baseline, new Date(time).toISOString());
         prior = total;
       }
     }
@@ -178,10 +225,14 @@ export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageChe
   } catch { return { reason: 'native_usage_unavailable' }; }
 }
 
-function checkpointPath(thread: string, apiKey: string, agentId?: string): string | null {
-  const home = homedir(), parent = join(home, '.marrow'), root = join(parent, 'codex-native-usage');
+function checkpointPath(thread: string, apiKey: string, agentId?: string, homeDir?: string): string | null {
+  const home = resolve(homeDir || process.env.HOME || homedir());
+  const parent = join(home, '.marrow');
+  const root = join(parent, 'codex-native-usage');
   try {
-    if (!ownedPath(home, true)) return null;
+    const homeStat = lstatSync(home);
+    if (homeStat.isSymbolicLink() || !homeStat.isDirectory()) return null;
+    if ((homeStat.mode & 0o002) !== 0 && (homeStat.mode & 0o1000) === 0) return null;
     for (const dir of [parent, root]) {
       try { mkdirSync(dir, { mode: 0o700 }); } catch { /* Validate existing directory below. */ }
       if (!ownedPath(dir, true)) return null;
@@ -192,16 +243,33 @@ function checkpointPath(thread: string, apiKey: string, agentId?: string): strin
 }
 
 /** Compact private checkpoint avoids duplicate uploads across native hook processes. */
-export async function captureCodexNativeUsage(input: unknown, apiKey: string, baseUrl: string, agentId?: string): Promise<void> {
+export async function captureCodexNativeUsage(
+  input: unknown,
+  apiKey: string,
+  baseUrl: string,
+  agentId?: string,
+  options: { submitTimeoutMs?: number; homeDir?: string } = {},
+): Promise<void> {
   const hook = record(input), params = record(hook?.params);
+  const recordStatus = (reason: string, usagesSubmitted = 0, status = classifyPassiveUsageReason(reason)): void => {
+    recordPassiveUsageStatus({ harness: 'codex', status, reason, usagesSubmitted, homeDir: options.homeDir });
+  };
   const thread = hook?.method === 'thread/tokenUsage/updated' ? params?.threadId : hook?.session_id;
-  if (hook?.subagent_transcript_path !== undefined || hook?.agent_id !== undefined) return;
-  if (!apiKey || typeof thread !== 'string' || !UUID.test(thread)) return;
-  const file = checkpointPath(thread, apiKey, agentId); if (!file) return;
+  if (hook?.subagent_transcript_path !== undefined || hook?.agent_id !== undefined) {
+    recordStatus('subagent_binding_unproven');
+    return;
+  }
+  if (!apiKey) return;
+  if (typeof thread !== 'string' || !UUID.test(thread)) {
+    recordStatus('transcript_identity_unproven');
+    return;
+  }
+  const file = checkpointPath(thread, apiKey, agentId, options.homeDir);
+  if (!file) { recordStatus('checkpoint_unavailable'); return; }
   let previous: CodexUsageCheckpoint | undefined;
   try {
     if (ownedPath(file, false) && lstatSync(file).size <= 2048) {
-      const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
       let saved;
       try {
         if (fstatSync(fd).size > 2048) return;
@@ -213,14 +281,52 @@ export async function captureCodexNativeUsage(input: unknown, apiKey: string, ba
     }
   } catch { /* An invalid checkpoint proves no delta. */ }
   const result = observeCodexNativeUsage(input, previous);
-  if (!result.checkpoint) return;
+  if (!result.checkpoint) {
+    recordStatus(result.reason);
+    return;
+  }
+  let submittedNow = false;
   if (result.usage) {
-    if (previous?.submitted === result.usage.usage_event_id) return;
-    try { await marrowModelUsage(apiKey, baseUrl, result.usage, result.checkpoint.thread, agentId); }
-    catch { return; } // Keep the prior checkpoint so the same observation can retry unchanged.
+    if (previous?.submitted === result.usage.usage_event_id) {
+      recordStatus('already_submitted');
+      return;
+    }
+    const timeoutMs = typeof options.submitTimeoutMs === 'number' && Number.isFinite(options.submitTimeoutMs) && options.submitTimeoutMs > 0
+      ? Math.min(CODEX_USAGE_LIMITS.submitTimeoutMs, Math.round(options.submitTimeoutMs))
+      : CODEX_USAGE_LIMITS.submitTimeoutMs;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const abortPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+        reject(new Error('codex usage submit timeout'));
+      }, timeoutMs);
+    });
+    abortPromise.catch(() => undefined);
+    try {
+      await Promise.race([
+        marrowModelUsage(apiKey, baseUrl, result.usage, result.checkpoint.thread, agentId, controller.signal),
+        abortPromise,
+      ]);
+      submittedNow = true;
+    } catch {
+      recordStatus(timedOut ? 'submit_timeout' : 'submit_failed', 0, 'rejected');
+      return; // Keep the prior checkpoint so the same observation can retry unchanged.
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     result.checkpoint.submitted = result.usage.usage_event_id;
   } else result.checkpoint.submitted = previous?.submitted;
-  const temporary = `${file}.${process.pid}.${hash(Date.now()).slice(0, 8)}.tmp`;
-  try { writeFileSync(temporary, JSON.stringify(result.checkpoint), { mode: 0o600, flag: 'wx' }); renameSync(temporary, file); }
-  catch { try { unlinkSync(temporary); } catch { /* Best effort checkpoint only. */ } }
+  const temporary = `${file}.${process.pid}.${hash([Date.now(), Math.random()]).slice(0, 8)}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(result.checkpoint), { mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, file);
+    chmodSync(file, 0o600);
+  } catch {
+    try { unlinkSync(temporary); } catch { /* Best effort checkpoint only. */ }
+  }
+  recordStatus(submittedNow ? 'observed_delta' : result.reason, submittedNow ? 1 : 0, submittedNow ? 'ok' : classifyPassiveUsageReason(result.reason));
 }

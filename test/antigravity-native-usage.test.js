@@ -293,3 +293,67 @@ test('captureAntigravityNativeUsage enforces AbortSignal timeout cap and preserv
     f.close();
   }
 });
+
+test('Antigravity Stop handles empty transcriptPath, transcript_full.jsonl, and benign workspace path fallback while still rejecting traversal, symlinks, and non-jsonl', () => {
+  const f = makeTranscriptFixture(CONV_A);
+  try {
+    f.rows.push(
+      '{malformed-truncated-json-line',
+      plannerRow({ step_index: 1, input_tokens: 200, cache_read_tokens: 800, output_tokens: 60, created_at: '2026-12-14T01:00:00Z' }),
+    );
+    f.write();
+
+    // Empty string transcriptPath falls back safely to brain transcript.jsonl
+    const emptyRes = observe({ conversationId: CONV_A, transcriptPath: '' }, undefined, { brainRoot: f.brainRoot });
+    assert.equal(emptyRes.reason, 'observed_delta');
+    assert.equal(emptyRes.usages[0].total_tokens, 1060);
+
+    // Benign non-brain workspace path falls back safely to brain transcript.jsonl
+    const wsRes = observe(
+      { conversationId: CONV_A, transcriptPath: '/workspace/my-repo/.gemini/antigravity/transcript.jsonl' },
+      undefined,
+      { brainRoot: f.brainRoot },
+    );
+    assert.equal(wsRes.reason, 'observed_delta');
+    assert.equal(wsRes.usages[0].total_tokens, 1060);
+
+    // transcript_full.jsonl inside the same conversation's brain logs dir is explicitly allowed
+    const fullFile = join(f.brainRoot, CONV_A, '.system_generated', 'logs', 'transcript_full.jsonl');
+    fs.writeFileSync(
+      fullFile,
+      JSON.stringify(plannerRow({ step_index: 2, input_tokens: 300, cache_read_tokens: 100, output_tokens: 40, created_at: '2026-12-14T01:01:00Z' })) + '\n',
+      { mode: 0o644 },
+    );
+    fs.chmodSync(fullFile, 0o644);
+    const fullRes = observe({ conversationId: CONV_A, transcriptPath: fullFile }, undefined, { brainRoot: f.brainRoot });
+    assert.equal(fullRes.reason, 'observed_delta');
+    assert.equal(fullRes.usages[0].total_tokens, 440);
+
+    // Reject traversal in workspace path
+    assert.equal(
+      observe({ conversationId: CONV_A, transcriptPath: '/workspace/.gemini/antigravity/../../etc/passwd.jsonl' }, undefined, { brainRoot: f.brainRoot }).reason,
+      'transcript_path_rejected',
+    );
+    // Reject non-jsonl arbitrary file path
+    assert.equal(
+      observe({ conversationId: CONV_A, transcriptPath: '/etc/passwd' }, undefined, { brainRoot: f.brainRoot }).reason,
+      'transcript_path_rejected',
+    );
+    // Reject another file inside brainRoot
+    const otherInsideBrain = join(f.brainRoot, CONV_A, '.system_generated', 'logs', 'other.jsonl');
+    fs.writeFileSync(otherInsideBrain, JSON.stringify(plannerRow()) + '\n', { mode: 0o644 });
+    assert.equal(
+      observe({ conversationId: CONV_A, transcriptPath: otherInsideBrain }, undefined, { brainRoot: f.brainRoot }).reason,
+      'transcript_path_rejected',
+    );
+    // Reject symlinked external path passed as transcriptPath
+    const externalLink = join(f.base, 'sneaky.jsonl');
+    fs.symlinkSync(f.file, externalLink);
+    assert.equal(
+      observe({ conversationId: CONV_A, transcriptPath: externalLink }, undefined, { brainRoot: f.brainRoot }).reason,
+      'transcript_path_rejected',
+    );
+  } finally {
+    f.close();
+  }
+});

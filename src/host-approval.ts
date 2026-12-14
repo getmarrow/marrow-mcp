@@ -1281,8 +1281,8 @@ export async function settleAfterTool(ctx: HoldContext, input: {
   success: boolean | null;
   /** Test seam: how long to wait for a late dialog marker. */
   markerWaitMs?: number;
-  /** The exact action from this hook event, for the report (never stored). */
-  normalizedAction?: Record<string, unknown> | null;
+  /** The exact action from this hook event, for the report (never stored). May be lazy so non-held calls skip normalization. */
+  normalizedAction?: Record<string, unknown> | (() => Record<string, unknown> | null) | null;
 }): Promise<string | null> {
   const scope = scopeOf(ctx);
   let holds: HoldRecord[];
@@ -1332,7 +1332,7 @@ export async function settleAfterTool(ctx: HoldContext, input: {
       asked_at: lateMarker ? hold.asked_at : (hold.dialog_at || hold.asked_at),
       answered_at: answeredAt,
       ...(hold.decision_id ? { decision_id: hold.decision_id } : {}),
-      ...reportAction(ctx, hold.normalized_action ?? input.normalizedAction),
+      ...reportAction(ctx, hold.normalized_action ?? (typeof input.normalizedAction === 'function' ? input.normalizedAction() : input.normalizedAction)),
     }
     : null;
   if (!report && !commit) {

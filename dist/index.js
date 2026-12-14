@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AGENT_APPROVAL_SETTINGS_PATH = exports.HELD_ACTIONS_PATH = exports.OWNER_APPROVAL_WAIT_POLL_MAX_MS = exports.OWNER_APPROVAL_WAIT_POLL_MIN_MS = exports.OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS = exports.OWNER_APPROVAL_WAIT_MAX_MS = exports.OWNER_APPROVAL_WAIT_DEFAULT_MS = exports.ELICITATION_HOOK_EVENT = exports.MARROW_AUTO_RESPONSE_BUDGET_MAX_MS = void 0;
+exports.AGENT_APPROVAL_SETTINGS_PATH = exports.HELD_ACTIONS_PATH = exports.OWNER_APPROVAL_WAIT_POLL_MAX_MS = exports.OWNER_APPROVAL_WAIT_POLL_MIN_MS = exports.OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS = exports.OWNER_APPROVAL_WAIT_MAX_MS = exports.OWNER_APPROVAL_WAIT_DEFAULT_MS = exports.ELICITATION_HOOK_EVENT = exports.MARROW_AUTO_RESPONSE_BUDGET_MAX_MS = exports.normalizeHomePathsInAction = void 0;
 exports.writeReconciliationDelayMs = writeReconciliationDelayMs;
 exports.validatePathParam = validatePathParam;
 exports.validateBaseUrl = validateBaseUrl;
@@ -87,6 +87,7 @@ const model_usage_1 = require("./model-usage");
 const node_crypto_1 = require("node:crypto");
 const sdk_1 = require("@getmarrow/sdk");
 const redact_1 = require("./redact");
+Object.defineProperty(exports, "normalizeHomePathsInAction", { enumerable: true, get: function () { return redact_1.normalizeHomePathsInAction; } });
 const lifecycle_spool_1 = require("./lifecycle-spool");
 const hook_contract_1 = require("./hook-contract");
 const request_reliability_1 = require("./request-reliability");
@@ -1424,6 +1425,9 @@ function chatLinkSentence(state) {
     if (state.unsure) {
         return 'Marrow got no answer in time when it asked to send the account owner a one-tap approval, so it may have been sent. This hold waits for them: a person approves it with that tap if it arrived, or at their next interactive session, where the host asks them. Do not run it; carry on with low-risk work.';
     }
+    if (state.reason === 'action_text_hidden') {
+        return 'Nothing was sent to the account owner because Marrow hid redacted or absolute-path text in the action description (reason: action_text_hidden). Rewrite the action in plain words using ~/... or relative paths (no absolute paths or credentials) and call marrow_agent_runtime again with request_owner_link: true. Do not run it until approved.';
+    }
     return 'Nothing was sent to the account owner, so this hold waits for them: a person approves it at their next interactive session, where the host asks them. Do not run it; carry on with low-risk work.';
 }
 /** What happened to the owner's one-tap link in this operation. Never claims a send that did not happen. */
@@ -2703,8 +2707,10 @@ async function marrowWorkflowGate(apiKey, baseUrl, input, sessionId, agentId) {
     return json.data;
 }
 async function marrowAgentRuntime(apiKey, baseUrl, input, sessionId, agentId, signal, idempotencyKeyOverride) {
+    const normalizedAction = typeof input.action === 'string' ? (0, redact_1.normalizeHomePathsInAction)(input.action) : input.action;
     const body = {
         ...input,
+        ...(normalizedAction !== undefined ? { action: normalizedAction } : {}),
         agent_id: input.agent_id || agentId,
         session_id: input.session_id || sessionId,
     };
@@ -2793,7 +2799,7 @@ async function marrowOwnerApprovalStatus(apiKey, baseUrl, gateReceiptId, session
         },
     });
 }
-exports.OWNER_APPROVAL_WAIT_DEFAULT_MS = 45_000;
+exports.OWNER_APPROVAL_WAIT_DEFAULT_MS = 15_000;
 exports.OWNER_APPROVAL_WAIT_MAX_MS = 120_000;
 exports.OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS = 3_000;
 exports.OWNER_APPROVAL_WAIT_POLL_MIN_MS = 2_000;

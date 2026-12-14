@@ -11,9 +11,10 @@ const node_perf_hooks_1 = require("node:perf_hooks");
 const index_1 = require("./index");
 const habit_loop_copy_1 = require("./habit-loop-copy");
 const model_usage_1 = require("./model-usage");
+const passive_usage_status_1 = require("./passive-usage-status");
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
-exports.CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 50 };
+exports.CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 50, submitTimeoutMs: 3_000 };
 const MIN_TRANSCRIPT_VERSION = [0, 157, 1];
 /** Accepts strict semver `major.minor.patch` with `>= 0.157.1` and `< 1.0.0`. */
 function isSupportedTranscriptVersion(value) {
@@ -60,8 +61,32 @@ function ownedPath(path, directory) {
         return false;
     }
 }
+/**
+ * Validates ownership and permissions on Codex's session transcript tree.
+ * Rejects symlinks, foreign owners, world-writable paths, and foreign-group-writable
+ * paths while tolerating Linux User Private Group permissions (0o775/0o770/0o664 where gid === process.getgid()).
+ */
+function ownedTranscriptPath(path, directory) {
+    try {
+        const s = (0, node_fs_1.lstatSync)(path);
+        if (s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile()))
+            return false;
+        if (typeof process.getuid === 'function' && s.uid !== process.getuid())
+            return false;
+        if ((s.mode & 0o002) !== 0)
+            return false;
+        if ((s.mode & 0o020) !== 0 && (typeof process.getgid !== 'function' || s.gid !== process.getgid()))
+            return false;
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
 function safeTranscript(path, root) {
     if (!(0, node_path_1.isAbsolute)(path) || !(0, node_path_1.isAbsolute)(root))
+        return false;
+    if (path.includes('\0'))
         return false;
     // The opened spelling must be the same path whose ancestors we validate.
     // In particular, a symlink followed by /.. has different filesystem semantics.
@@ -74,17 +99,46 @@ function safeTranscript(path, root) {
     let current = (0, node_path_1.resolve)(path);
     while (current !== (0, node_path_1.dirname)(current)) {
         if (current === root || (0, node_path_1.relative)(root, current).startsWith('..') === false) {
-            if (!ownedPath(current, current !== (0, node_path_1.resolve)(path)))
+            if (!ownedTranscriptPath(current, current !== (0, node_path_1.resolve)(path)))
                 return false;
         }
         else {
-            const stat = (0, node_fs_1.lstatSync)(current);
+            let stat;
+            try {
+                stat = (0, node_fs_1.lstatSync)(current);
+            }
+            catch {
+                return false;
+            }
             if (stat.isSymbolicLink() || !stat.isDirectory())
+                return false;
+            if ((stat.mode & 0o002) !== 0 && (stat.mode & 0o1000) === 0)
                 return false;
         }
         current = (0, node_path_1.dirname)(current);
     }
+    try {
+        const realRoot = (0, node_fs_1.realpathSync)(root);
+        const realFile = (0, node_fs_1.realpathSync)(path);
+        const realRel = (0, node_path_1.relative)(realRoot, realFile);
+        if (!realRel || realRel.startsWith('..') || (0, node_path_1.isAbsolute)(realRel))
+            return false;
+    }
+    catch {
+        return false;
+    }
     return true;
+}
+function readRange(fd, start, size) {
+    const buf = Buffer.alloc(size);
+    let pos = 0;
+    while (pos < size) {
+        const n = (0, node_fs_1.readSync)(fd, buf, pos, size - pos, start + pos);
+        if (n <= 0)
+            break;
+        pos += n;
+    }
+    return buf.subarray(0, pos).toString('utf8');
 }
 function delta(total, last, previous) {
     return !!previous && total.every((value, i) => {
@@ -150,16 +204,20 @@ function observeCodexNativeUsage(input, previous, options = {}) {
         if (!safeTranscript(file, root))
             return { reason: 'transcript_path_rejected' };
         const started = node_perf_hooks_1.performance.now();
-        const fd = (0, node_fs_1.openSync)(file, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW);
+        const fd = (0, node_fs_1.openSync)(file, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW | (node_fs_1.constants.O_NONBLOCK ?? 0));
         let head, tail, offset;
         try {
             const stat = (0, node_fs_1.fstatSync)(fd);
-            if (!stat.isFile() || (typeof process.getuid === 'function' && stat.uid !== process.getuid()) || (stat.mode & 0o022) || stat.size > exports.CODEX_USAGE_LIMITS.fileBytes)
+            if (!stat.isFile() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())
+                || (stat.mode & 0o002) !== 0
+                || ((stat.mode & 0o020) !== 0 && (typeof process.getgid !== 'function' || stat.gid !== process.getgid()))) {
+                return { reason: 'transcript_path_rejected' };
+            }
+            if (stat.size > exports.CODEX_USAGE_LIMITS.fileBytes)
                 return { reason: 'transcript_size_limit' };
-            const read = (start, size) => { const b = Buffer.alloc(size); return b.subarray(0, (0, node_fs_1.readSync)(fd, b, 0, size, start)).toString('utf8'); };
-            head = read(0, Math.min(stat.size, exports.CODEX_USAGE_LIMITS.lineBytes));
+            head = readRange(fd, 0, Math.min(stat.size, exports.CODEX_USAGE_LIMITS.lineBytes));
             offset = Math.max(0, stat.size - exports.CODEX_USAGE_LIMITS.tailBytes);
-            tail = read(offset, stat.size - offset);
+            tail = readRange(fd, offset, stat.size - offset);
             if ((0, node_fs_1.fstatSync)(fd).size !== stat.size)
                 return { reason: 'transcript_changed_during_read' };
         }
@@ -181,6 +239,7 @@ function observeCodexNativeUsage(input, previous, options = {}) {
             lines.shift();
         if (lines.length > exports.CODEX_USAGE_LIMITS.lines)
             return { reason: 'transcript_line_limit' };
+        const previousThreadTotal = previous?.thread === hook.session_id ? previous.total : undefined;
         let turn, model, prior;
         let found = { reason: 'current_turn_delta_unavailable' };
         for (const line of lines) {
@@ -190,7 +249,14 @@ function observeCodexNativeUsage(input, previous, options = {}) {
                 return { reason: 'transcript_line_limit' };
             if (!line || (!line.includes('"turn_context"') && !line.includes('"token_count"')))
                 continue;
-            const event = record(JSON.parse(line)), p = record(event?.payload);
+            let event;
+            try {
+                event = record(JSON.parse(line));
+            }
+            catch {
+                continue;
+            }
+            const p = record(event?.payload);
             if (event?.type === 'turn_context') {
                 turn = typeof p?.turn_id === 'string' && UUID.test(p.turn_id) ? p.turn_id : undefined;
                 model = typeof p?.model === 'string' && MODEL.test(p.model) ? p.model : undefined;
@@ -214,7 +280,10 @@ function observeCodexNativeUsage(input, previous, options = {}) {
                 const time = event?.timestamp;
                 if (typeof time !== 'string' || !Number.isFinite(Date.parse(time)))
                     return { reason: 'timestamp_missing' };
-                found = observation(hook.session_id, turn, model, meta?.model_provider === 'openai' ? 'openai' : undefined, total, last, prior, new Date(time).toISOString());
+                // On single-response turns after Turn 1, the turn has only one token_count row;
+                // prove the delta against the persisted same-thread checkpoint if exact counter subtraction holds.
+                const baseline = prior ?? (previousThreadTotal && delta(total, last, previousThreadTotal) ? previousThreadTotal : undefined);
+                found = observation(hook.session_id, turn, model, meta?.model_provider === 'openai' ? 'openai' : undefined, total, last, baseline, new Date(time).toISOString());
                 prior = total;
             }
         }
@@ -224,10 +293,15 @@ function observeCodexNativeUsage(input, previous, options = {}) {
         return { reason: 'native_usage_unavailable' };
     }
 }
-function checkpointPath(thread, apiKey, agentId) {
-    const home = (0, node_os_1.homedir)(), parent = (0, node_path_1.join)(home, '.marrow'), root = (0, node_path_1.join)(parent, 'codex-native-usage');
+function checkpointPath(thread, apiKey, agentId, homeDir) {
+    const home = (0, node_path_1.resolve)(homeDir || process.env.HOME || (0, node_os_1.homedir)());
+    const parent = (0, node_path_1.join)(home, '.marrow');
+    const root = (0, node_path_1.join)(parent, 'codex-native-usage');
     try {
-        if (!ownedPath(home, true))
+        const homeStat = (0, node_fs_1.lstatSync)(home);
+        if (homeStat.isSymbolicLink() || !homeStat.isDirectory())
+            return null;
+        if ((homeStat.mode & 0o002) !== 0 && (homeStat.mode & 0o1000) === 0)
             return null;
         for (const dir of [parent, root]) {
             try {
@@ -245,20 +319,31 @@ function checkpointPath(thread, apiKey, agentId) {
     }
 }
 /** Compact private checkpoint avoids duplicate uploads across native hook processes. */
-async function captureCodexNativeUsage(input, apiKey, baseUrl, agentId) {
+async function captureCodexNativeUsage(input, apiKey, baseUrl, agentId, options = {}) {
     const hook = record(input), params = record(hook?.params);
+    const recordStatus = (reason, usagesSubmitted = 0, status = (0, passive_usage_status_1.classifyPassiveUsageReason)(reason)) => {
+        (0, passive_usage_status_1.recordPassiveUsageStatus)({ harness: 'codex', status, reason, usagesSubmitted, homeDir: options.homeDir });
+    };
     const thread = hook?.method === 'thread/tokenUsage/updated' ? params?.threadId : hook?.session_id;
-    if (hook?.subagent_transcript_path !== undefined || hook?.agent_id !== undefined)
+    if (hook?.subagent_transcript_path !== undefined || hook?.agent_id !== undefined) {
+        recordStatus('subagent_binding_unproven');
         return;
-    if (!apiKey || typeof thread !== 'string' || !UUID.test(thread))
+    }
+    if (!apiKey)
         return;
-    const file = checkpointPath(thread, apiKey, agentId);
-    if (!file)
+    if (typeof thread !== 'string' || !UUID.test(thread)) {
+        recordStatus('transcript_identity_unproven');
         return;
+    }
+    const file = checkpointPath(thread, apiKey, agentId, options.homeDir);
+    if (!file) {
+        recordStatus('checkpoint_unavailable');
+        return;
+    }
     let previous;
     try {
         if (ownedPath(file, false) && (0, node_fs_1.lstatSync)(file).size <= 2048) {
-            const fd = (0, node_fs_1.openSync)(file, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW);
+            const fd = (0, node_fs_1.openSync)(file, node_fs_1.constants.O_RDONLY | node_fs_1.constants.O_NOFOLLOW | (node_fs_1.constants.O_NONBLOCK ?? 0));
             let saved;
             try {
                 if ((0, node_fs_1.fstatSync)(fd).size > 2048)
@@ -276,25 +361,55 @@ async function captureCodexNativeUsage(input, apiKey, baseUrl, agentId) {
     }
     catch { /* An invalid checkpoint proves no delta. */ }
     const result = observeCodexNativeUsage(input, previous);
-    if (!result.checkpoint)
+    if (!result.checkpoint) {
+        recordStatus(result.reason);
         return;
+    }
+    let submittedNow = false;
     if (result.usage) {
-        if (previous?.submitted === result.usage.usage_event_id)
+        if (previous?.submitted === result.usage.usage_event_id) {
+            recordStatus('already_submitted');
             return;
+        }
+        const timeoutMs = typeof options.submitTimeoutMs === 'number' && Number.isFinite(options.submitTimeoutMs) && options.submitTimeoutMs > 0
+            ? Math.min(exports.CODEX_USAGE_LIMITS.submitTimeoutMs, Math.round(options.submitTimeoutMs))
+            : exports.CODEX_USAGE_LIMITS.submitTimeoutMs;
+        const controller = new AbortController();
+        let timer;
+        let timedOut = false;
+        const abortPromise = new Promise((_resolve, reject) => {
+            timer = setTimeout(() => {
+                timedOut = true;
+                controller.abort();
+                reject(new Error('codex usage submit timeout'));
+            }, timeoutMs);
+        });
+        abortPromise.catch(() => undefined);
         try {
-            await (0, index_1.marrowModelUsage)(apiKey, baseUrl, result.usage, result.checkpoint.thread, agentId);
+            await Promise.race([
+                (0, index_1.marrowModelUsage)(apiKey, baseUrl, result.usage, result.checkpoint.thread, agentId, controller.signal),
+                abortPromise,
+            ]);
+            submittedNow = true;
         }
         catch {
-            return;
-        } // Keep the prior checkpoint so the same observation can retry unchanged.
+            recordStatus(timedOut ? 'submit_timeout' : 'submit_failed', 0, 'rejected');
+            return; // Keep the prior checkpoint so the same observation can retry unchanged.
+        }
+        finally {
+            if (timer)
+                clearTimeout(timer);
+        }
         result.checkpoint.submitted = result.usage.usage_event_id;
     }
     else
         result.checkpoint.submitted = previous?.submitted;
-    const temporary = `${file}.${process.pid}.${hash(Date.now()).slice(0, 8)}.tmp`;
+    const temporary = `${file}.${process.pid}.${hash([Date.now(), Math.random()]).slice(0, 8)}.tmp`;
     try {
         (0, node_fs_1.writeFileSync)(temporary, JSON.stringify(result.checkpoint), { mode: 0o600, flag: 'wx' });
+        (0, node_fs_1.chmodSync)(temporary, 0o600);
         (0, node_fs_1.renameSync)(temporary, file);
+        (0, node_fs_1.chmodSync)(file, 0o600);
     }
     catch {
         try {
@@ -302,4 +417,5 @@ async function captureCodexNativeUsage(input, apiKey, baseUrl, agentId) {
         }
         catch { /* Best effort checkpoint only. */ }
     }
+    recordStatus(submittedNow ? 'observed_delta' : result.reason, submittedNow ? 1 : 0, submittedNow ? 'ok' : (0, passive_usage_status_1.classifyPassiveUsageReason)(result.reason));
 }

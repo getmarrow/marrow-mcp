@@ -1,13 +1,15 @@
-import { chmodSync, constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { marrowModelUsage } from './index';
 import { normalizeModelUsage } from './model-usage';
+import { classifyPassiveUsageReason, recordPassiveUsageStatus } from './passive-usage-status';
 import type { MarrowModelUsageInput } from './types';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const EMBEDDED_UUID = /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/gi;
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
 const MAX_SUBMITTED_HISTORY = 16;
 
@@ -77,7 +79,54 @@ function safeTranscript(path: string, root: string): boolean {
     }
     current = dirname(current);
   }
+  try {
+    const realRoot = realpathSync(root);
+    const realFile = realpathSync(path);
+    const realRel = relative(realRoot, realFile);
+    if (!realRel || realRel.startsWith('..') || isAbsolute(realRel)) return false;
+  } catch {
+    return false;
+  }
   return true;
+}
+
+function resolveAntigravityTranscriptPath(rawPath: unknown, brainRoot: string, conversationId: string): string | null {
+  const logsDir = join(brainRoot, conversationId, '.system_generated', 'logs');
+  const expected = join(logsDir, 'transcript.jsonl');
+  const expectedFull = join(logsDir, 'transcript_full.jsonl');
+
+  if (rawPath === undefined || rawPath === null) return expected;
+  if (typeof rawPath !== 'string') return null;
+  if (rawPath.trim() === '') return expected;
+  if (rawPath !== rawPath.trim() || rawPath.includes('\0')) return null;
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(rawPath)) return null;
+  if (!isAbsolute(rawPath) || rawPath !== resolve(rawPath)) return null;
+
+  if (rawPath === expected) return expected;
+  if (rawPath === expectedFull) return expectedFull;
+
+  // Reject any other path inside brainRoot (e.g. another file or another conversation).
+  const relToBrain = relative(brainRoot, rawPath);
+  if (!relToBrain || (!relToBrain.startsWith('..') && !isAbsolute(relToBrain))) return null;
+
+  // Reject paths that resemble another brain/conversation transcript even under a different root.
+  if (/[\\/]\.gemini[\\/]antigravity-cli[\\/]brain[\\/]/i.test(rawPath) || /[\\/]\.system_generated[\\/]logs[\\/]/i.test(rawPath)) {
+    return null;
+  }
+  const embeddedUuids = rawPath.match(EMBEDDED_UUID);
+  if (embeddedUuids && embeddedUuids.some((id) => id.toLowerCase() !== conversationId.toLowerCase())) {
+    return null;
+  }
+  if (!rawPath.endsWith('.jsonl')) return null;
+
+  // Never silently fall back if the caller-supplied path is itself a symlink.
+  try {
+    if (lstatSync(rawPath).isSymbolicLink()) return null;
+  } catch {
+    /* Non-existent benign workspace path (e.g. <workspace>/.gemini/antigravity/transcript.jsonl) is expected. */
+  }
+
+  return expected;
 }
 
 function extractConversationId(hook: Record<string, unknown>): string | null {
@@ -113,11 +162,9 @@ export function observeAntigravityNativeUsage(
     if (!conversationId) return { reason: 'transcript_identity_unproven' };
 
     const brainRoot = resolve(options.brainRoot || join(homedir(), '.gemini', 'antigravity-cli', 'brain'));
-    const expected = join(brainRoot, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
     const rawPath = hook.transcriptPath ?? hook.transcript_path;
-    const file = rawPath !== undefined ? rawPath : expected;
-    if (typeof file !== 'string' || file !== expected) return { reason: 'transcript_path_rejected' };
-    if (!safeTranscript(file, brainRoot)) return { reason: 'transcript_path_rejected' };
+    const file = resolveAntigravityTranscriptPath(rawPath, brainRoot, conversationId);
+    if (!file || !safeTranscript(file, brainRoot)) return { reason: 'transcript_path_rejected' };
 
     const started = performance.now();
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
@@ -159,7 +206,8 @@ export function observeAntigravityNativeUsage(
       if (performance.now() - started > ANTIGRAVITY_USAGE_LIMITS.readMs) return { reason: 'transcript_time_limit' };
       if (Buffer.byteLength(line, 'utf8') > ANTIGRAVITY_USAGE_LIMITS.lineBytes) return { reason: 'transcript_line_limit' };
       if (!line || !line.includes('"PLANNER_RESPONSE"')) continue;
-      const parsed = asRecord(JSON.parse(line));
+      let parsed: Record<string, unknown> | null;
+      try { parsed = asRecord(JSON.parse(line)); } catch { continue; }
       if (!parsed) continue;
       if (parsed.type !== 'PLANNER_RESPONSE') continue;
       if (parsed.status !== 'DONE' && parsed.status !== 'ERROR') continue;
@@ -315,11 +363,16 @@ export async function captureAntigravityNativeUsage(
   options: { brainRoot?: string; homeDir?: string; submitTimeoutMs?: number } = {},
 ): Promise<void> {
   const hook = asRecord(input);
-  if (!hook || hook.subagent_transcript_path !== undefined) return;
+  const recordStatus = (reason: string, usagesSubmitted = 0, status = classifyPassiveUsageReason(reason)): void => {
+    recordPassiveUsageStatus({ harness: 'antigravity', status, reason, usagesSubmitted, homeDir: options.homeDir });
+  };
+  if (!hook) { recordStatus('unsupported_shape'); return; }
+  if (hook.subagent_transcript_path !== undefined) { recordStatus('subagent_binding_unproven'); return; }
   const conversationId = extractConversationId(hook);
-  if (!apiKey || !conversationId) return;
+  if (!apiKey) return;
+  if (!conversationId) { recordStatus('transcript_identity_unproven'); return; }
   const file = checkpointPath(conversationId, apiKey, agentId, options.homeDir);
-  if (!file) return;
+  if (!file) { recordStatus('checkpoint_unavailable'); return; }
 
   let previous: AntigravityUsageCheckpoint | undefined;
   try {
@@ -355,7 +408,10 @@ export async function captureAntigravityNativeUsage(
     brainRoot: options.brainRoot,
     sessionId,
   });
-  if (!result.checkpoint || !result.usages || result.usages.length === 0) return;
+  if (!result.checkpoint || !result.usages || result.usages.length === 0) {
+    recordStatus(result.reason);
+    return;
+  }
 
   const priorSubmitted = previous?.submitted ?? [];
   const submittedSet = new Set(priorSubmitted);
@@ -370,6 +426,7 @@ export async function captureAntigravityNativeUsage(
         submitted: priorSubmitted.slice(-MAX_SUBMITTED_HISTORY),
       });
     }
+    recordStatus('already_submitted');
     return;
   }
 
@@ -419,6 +476,7 @@ export async function captureAntigravityNativeUsage(
       last_step_index: result.checkpoint.last_step_index,
       submitted: [...priorSubmitted, ...newlySubmitted].slice(-MAX_SUBMITTED_HISTORY),
     });
+    recordStatus('observed_delta', newlySubmitted.length, 'ok');
   } else if (newlySubmitted.length > 0) {
     // Preserve prior last_step_index so failed groups retry on next Stop while
     // already-submitted groups are deduplicated via `submitted`.
@@ -428,5 +486,8 @@ export async function captureAntigravityNativeUsage(
       last_step_index: previous?.last_step_index ?? -1,
       submitted: [...priorSubmitted, ...newlySubmitted].slice(-MAX_SUBMITTED_HISTORY),
     });
+    recordStatus(timedOut ? 'submit_timeout' : 'submit_failed', newlySubmitted.length, 'rejected');
+  } else {
+    recordStatus(timedOut ? 'submit_timeout' : 'submit_failed', 0, 'rejected');
   }
 }

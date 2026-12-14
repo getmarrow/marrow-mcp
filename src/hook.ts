@@ -302,15 +302,15 @@ export async function runHookCommand(input?: unknown): Promise<void> {
     // A held call that ran: the operator allowed it in the host prompt, or a
     // waited hold was approved and retried. Report and close, or hand off.
     const heldContext = holdContextFor(identity, event, sessionId);
+    const correlation = stableToolCorrelation({ ...ranWith, session_id: sessionId });
     if (heldContext) {
-      const correlation = stableToolCorrelation({ ...ranWith, session_id: sessionId });
       const handoff = await settleAfterTool(heldContext, {
         correlation,
         target: exactHookTarget(ranWith),
         toolUseId: getString(event.tool_use_id) || null,
         generationId: getString(event.generation_id) || null,
         success: outcome.unknown ? null : outcome.success,
-        normalizedAction: normalizedHookAction(ranWith),
+        normalizedAction: () => normalizedHookAction(ranWith),
       }).catch(() => null);
       if (handoff) heldActionContext = handoff;
       // Resend due queued reports only when this call did no held-call work (hook time limits).
@@ -338,7 +338,7 @@ export async function runHookCommand(input?: unknown): Promise<void> {
     const eventType = toolName === 'bash'
       ? success ? 'command_completed' : 'command_failed'
       : success ? 'tool_completed' : 'tool_failed';
-    const lifecycleCorrelation = stableToolCorrelation({ ...ranWith, session_id: sessionId });
+    const lifecycleCorrelation = correlation;
     // One record per attempt: its id names its payload, so the same action run again is a new record.
     // Spool only: PostToolUse runs on every tool call, so it must add ~no latency.
     // cli.ts launches a detached background nudge that delivers the spooled event.

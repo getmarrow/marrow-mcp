@@ -149,18 +149,19 @@ test('tool catalog exposes wait_for_approval_ms on marrow_agent_runtime', () => 
 });
 
 test('approval wait and poll interval clamping enforce exact bounds', () => {
-  assert.equal(OWNER_APPROVAL_WAIT_DEFAULT_MS, 45_000);
+  assert.equal(OWNER_APPROVAL_WAIT_DEFAULT_MS, 15_000);
   assert.equal(OWNER_APPROVAL_WAIT_MAX_MS, 120_000);
   assert.equal(OWNER_APPROVAL_WAIT_POLL_DEFAULT_MS, 3_000);
   assert.equal(OWNER_APPROVAL_WAIT_POLL_MIN_MS, 2_000);
   assert.equal(OWNER_APPROVAL_WAIT_POLL_MAX_MS, 10_000);
 
-  assert.equal(resolveApprovalWaitMs(undefined, 45_000), 45_000);
-  assert.equal(resolveApprovalWaitMs(0, 45_000), 0);
-  assert.equal(resolveApprovalWaitMs(-500, 45_000), 0);
-  assert.equal(resolveApprovalWaitMs(15_000, 45_000), 15_000);
-  assert.equal(resolveApprovalWaitMs(999_999, 45_000), 120_000);
-  assert.equal(resolveApprovalWaitMs(NaN, 45_000), 45_000);
+  assert.equal(resolveApprovalWaitMs(undefined, 15_000), 15_000);
+  assert.equal(resolveApprovalWaitMs(0, 15_000), 0);
+  assert.equal(resolveApprovalWaitMs(-500, 15_000), 0);
+  assert.equal(resolveApprovalWaitMs(45_000, 15_000), 45_000);
+  assert.equal(resolveApprovalWaitMs(120_000, 15_000), 120_000);
+  assert.equal(resolveApprovalWaitMs(999_999, 15_000), 120_000);
+  assert.equal(resolveApprovalWaitMs(NaN, 15_000), 15_000);
   assert.equal(resolveApprovalWaitMs('1000', 0), 0);
 
   assert.equal(clampApprovalWaitPollMs(undefined), 3_000);

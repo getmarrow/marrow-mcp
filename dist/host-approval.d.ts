@@ -409,8 +409,8 @@ export declare function settleAfterTool(ctx: HoldContext, input: {
     success: boolean | null;
     /** Test seam: how long to wait for a late dialog marker. */
     markerWaitMs?: number;
-    /** The exact action from this hook event, for the report (never stored). */
-    normalizedAction?: Record<string, unknown> | null;
+    /** The exact action from this hook event, for the report (never stored). May be lazy so non-held calls skip normalization. */
+    normalizedAction?: Record<string, unknown> | (() => Record<string, unknown> | null) | null;
 }): Promise<string | null>;
 /**
  * The decision of the held call that just ran, for its PostToolUse record: read only from this key's
