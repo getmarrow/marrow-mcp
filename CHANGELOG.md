@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.9.130
+## 3.9.131
 
 Verified Antigravity `run_command` command-text forwarding with `PostToolUse` hash parity (unlocking real AST shell classification, `reuse_shape_key` host-approval learning, JEV upfront quieting, and Adaptive Production Risk Tiers), `target` & Adaptive Risk proof forwarding on `marrow_agent_runtime`, structured `owner_approval_request.check_call`, and deterministic CI flake hardening while preserving all fail-closed security invariants.
 
@@ -8,7 +8,7 @@ Verified Antigravity `run_command` command-text forwarding with `PostToolUse` ha
 - **`marrow_agent_runtime` `target` & Adaptive Production Risk proof support (`src/tool-catalog.ts`, `src/cli.ts`):** exposes optional `target` in `marrow_agent_runtime`'s input schema and forwards redacted, home-path-normalized `target` to `/v1/agent/runtime` (aligning with `marrow_commit` and enabling Adaptive Production Risk clean-ship streak binding on `(account_id, target_key)`), plus documents `rollback_target` and `ci_status` in `proof`/`context` descriptions.
 - **Structured approval check call (`src/index.ts`, `src/cli.ts`):** includes `check_call: 'marrow_agent_runtime({ check_approval_receipt_id: "..." })'` on `owner_approval_request` so MCP clients immediately see the exact MCP call for checking owner approval status.
 - **CI test isolation (`test/mcp-109-n2-rows.test.js`):** sets `MARROW_HOOK_BACKGROUND_NUDGE: 'false'` in temporary-home subprocess fixtures to prevent detached background-nudge `ENOTEMPTY` races on `rmSync`.
-- Version 3.9.130 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
+- Version 3.9.131 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.8.1; dist/ rebuilt from src/.
 
 ## 3.9.129
 
