@@ -26,6 +26,7 @@ const lifecycle_spool_1 = require("./lifecycle-spool");
 const guidance_cache_1 = require("./guidance-cache");
 const hook_contract_1 = require("./hook-contract");
 const control_state_1 = require("./control-state");
+const hook_activity_1 = require("./hook-activity");
 const owner_bypass_1 = require("./owner-bypass");
 const keyless_notice_1 = require("./keyless-notice");
 const session_id_1 = require("./session-id");
@@ -787,6 +788,7 @@ async function runContextHookCommand() {
             return;
         }
         const baseUrl = (0, index_1.validateBaseUrl)(resolvedEnv.baseUrl || 'https://api.getmarrow.ai');
+        (0, hook_activity_1.recordLocalHookActivity)({ host: identity.harness, stage: 'native_hooks:prompt' });
         const passiveBriefInput = inferPassiveBriefInput(prompt);
         const runtimeInput = passiveBriefInput || defaultRuntimeInput(prompt);
         const requestCorrelation = (0, hook_contract_1.stablePromptCorrelation)({ session_id: sessionId, prompt_id: event.prompt_id, turn_id: event.turn_id, generation_id: event.generation_id });

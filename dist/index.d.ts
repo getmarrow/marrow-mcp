@@ -1,5 +1,5 @@
 import type { ThinkResult, CommitResult, StatusResult, AgentPatternsResult, OrientResult, MarrowAskResult, WorkflowResult, MarrowDashboardResult, MarrowDecisionBriefRequest, MarrowDecisionBriefResult, MarrowAgentRuntimeRequest, MarrowAgentRuntimeResult, MarrowArbitrationRequest, MarrowFirstValueRequest, MarrowFirstValueResult, MarrowWorkflowGateRequest, MarrowWorkflowGateResult, MarrowDigestResult, MarrowAgentStatusResult, MarrowValueReportResult, MarrowModelUsageInput, MarrowModelUsageResult, MarrowNudgeResult, MarrowEnforcementRequest, MarrowEnforcementResult, MarrowApprovalLinkResult, MarrowApprovalWaitSummary, MarrowHostApprovalReport, MarrowHostApprovalResult, MarrowOwnerApprovalStatus, MarrowOwnerApprovalStatusResult } from './types';
-import { type CreateApiKeyParams, type CreateApiKeyResult, type GetKeyAuditParams, type GetKeyAuditResult, type ListApiKeysResult, type MarrowApiKey, type RevokeApiKeyResult, type RotateApiKeyResult } from '@getmarrow/sdk';
+import type { CreateApiKeyParams, CreateApiKeyResult, GetKeyAuditParams, GetKeyAuditResult, ListApiKeysResult, MarrowApiKey, RevokeApiKeyResult, RotateApiKeyResult } from '@getmarrow/sdk';
 import { normalizeHomePathsInAction } from './redact';
 export { normalizeHomePathsInAction };
 import { type LifecycleEvent } from './lifecycle-spool';

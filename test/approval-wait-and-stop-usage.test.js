@@ -225,6 +225,12 @@ test('waitForOwnerApproval auto-detects approval with fake clock in <50ms and up
 
   const merged = applyOwnerApprovalWaitToRuntime(sampleHeldRuntime(), sampleRequestView(), waitResult);
   assert.equal(merged.authorization_state, 'approved_by_owner');
+  assert.equal(merged.risk_gate.allow, true);
+  assert.equal(merged.risk_gate.decision, 'allow');
+  assert.equal(merged.risk_gate.enforcement_decision, 'allow');
+  assert.equal(merged.completion_contract.owner_approval_required, false);
+  assert.equal(merged.gate_receipt.decision, 'allow');
+  assert.equal(merged.gate_receipt.owner_approval_required, false);
   assert.equal(merged.owner_approval_request.state, 'approved');
   assert.equal(merged.owner_approval_status.state, 'approved');
   assert.equal(merged.owner_approval_status.terminal, true);
@@ -733,7 +739,7 @@ test('Antigravity Stop hook runs captureAntigravityNativeUsage concurrently even
     globalThis.fetch = async (url, init = {}) => {
       const path = new URL(String(url)).pathname;
       if (path === '/v1/agent/session/end') {
-        // Deliberately hang until boundedSessionEnd's 900ms AbortSignal aborts it.
+        // Deliberately hang until boundedSessionEnd's 2500ms AbortSignal aborts it.
         return await new Promise((_resolve, reject) => {
           init.signal?.addEventListener('abort', () => {
             timestamps.sessionEndAbortedAt = Date.now();
@@ -774,7 +780,7 @@ test('Antigravity Stop hook runs captureAntigravityNativeUsage concurrently even
       timestamps.modelUsageAt < timestamps.sessionEndAbortedAt,
       `model-usage (${timestamps.modelUsageAt}) must run concurrently before session-end aborts (${timestamps.sessionEndAbortedAt})`,
     );
-    assert.ok(elapsed < 2_500, `concurrent Stop hook should finish well inside budget, took ${elapsed}ms`);
+    assert.ok(elapsed < 3_500, `concurrent Stop hook should finish well inside budget, took ${elapsed}ms`);
 
     const cpDir = join(fixture.home, '.marrow', 'antigravity-native-usage');
     const cpFiles = fs.readdirSync(cpDir).filter((f) => f.endsWith('.json'));

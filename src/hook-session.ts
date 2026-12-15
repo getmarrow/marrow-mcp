@@ -21,12 +21,20 @@ import { armKeylessNotice } from './keyless-notice';
 import { marrowSessionId } from './session-id';
 import { clearSessionLoopGuard } from './session-loop-guard';
 import { approvalHostFor, flushHoldOutbox, hostSessionIdFor, noteCursorSession, settleAtPrompt, type HoldContext } from './host-approval';
+import { recordLocalHookActivity } from './hook-activity';
+import { flushPendingCommitRetries } from './pending-decisions';
 
 export const SESSION_HOOK_COMMAND = SESSION_END_HOOK_COMMAND;
 export const ANTIGRAVITY_STOP_BUDGET_MS = 4_500;
 const MAX_HOOK_INPUT_BYTES = 64 * 1024;
-const SESSION_END_TIMEOUT_MS = 900;
+export const SESSION_END_TIMEOUT_MS = 2_500;
 const completedGrokTurns = new Set<string>();
+let spooledSessionLifecycleEvent = false;
+
+/** True when the latest runSessionHookCommand spooled a lifecycle event for background delivery. */
+export function sessionHookSpooledLifecycleEvent(): boolean {
+  return spooledSessionLifecycleEvent;
+}
 
 type StopHookSource = {
   session_id?: string;
@@ -76,6 +84,7 @@ async function boundedSessionEnd(
   baseUrl: string,
   sessionId?: string,
   agentId?: string,
+  timeoutMs = SESSION_END_TIMEOUT_MS,
 ): Promise<void> {
   const controller = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -86,7 +95,7 @@ async function boundedSessionEnd(
         timeout = setTimeout(() => {
           controller.abort();
           reject(new Error('session end timeout'));
-        }, SESSION_END_TIMEOUT_MS);
+        }, Math.max(50, Math.min(SESSION_END_TIMEOUT_MS, Math.round(timeoutMs))));
       }),
     ]);
   } finally {
@@ -119,6 +128,7 @@ export async function runSessionHookCommand(
   input?: unknown,
   options?: { antigravityStopBudgetMs?: number },
 ): Promise<void> {
+  spooledSessionLifecycleEvent = false;
   const startedAt = Date.now();
   const identity = resolveNativeHookIdentity(process.argv[2]);
   try {
@@ -168,7 +178,8 @@ export async function runSessionHookCommand(
     };
     // SessionStart and Stop: a declined dialog can end the turn before PostToolBatch. The session's still-open
     // asked calls are decided from the Claude Code transcript as at UserPromptSubmit; an expired one closes unanswered.
-    await settleAtPrompt(holdContext, raw.transcript_path, raw.hook_event_name === 'SessionStart' ? 'SessionStart' : 'Stop').catch(() => 0);
+    recordLocalHookActivity({ host: identity.harness, stage: 'native_hooks:session_end' });
+    await settleAtPrompt(holdContext, source.transcript_path, source.hook_event_name === 'SessionStart' ? 'SessionStart' : 'Stop').catch(() => 0);
     const workflowId = stableSessionWorkflowId(
       sessionId,
       identity.harness === 'cursor'
@@ -217,9 +228,12 @@ export async function runSessionHookCommand(
         : ANTIGRAVITY_STOP_BUDGET_MS;
       const remainingStopBudgetMs = Math.max(50, configuredStopBudgetMs - (Date.now() - startedAt));
       const tasks: Array<Promise<unknown>> = [
-        recordLifecycleEvent(lifecycleEventInput).catch(() => undefined),
-        boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => undefined),
+        recordLifecycleEvent(lifecycleEventInput)
+          .then((receipt) => { if (receipt.queued) spooledSessionLifecycleEvent = true; })
+          .catch(() => undefined),
+        boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId, remainingStopBudgetMs).catch(() => undefined),
         flushHoldOutbox(holdContext, 2, Math.min(2_000, remainingStopBudgetMs)).catch(() => undefined),
+        flushPendingCommitRetries({ apiKey: resolved.apiKey, baseUrl, agentId }, 2, Math.min(1_500, remainingStopBudgetMs)).catch(() => 0),
       ];
       if (process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
         const usage = extractModelUsageFromUnknown(payload, { ...modelUsageCaptureContextFromEnv(), usage_kind: 'cumulative' });
@@ -257,11 +271,15 @@ export async function runSessionHookCommand(
     }
 
     const tasks: Array<Promise<unknown>> = [
-      recordLifecycleEvent(lifecycleEventInput),
+      recordLifecycleEvent(lifecycleEventInput).then((receipt) => {
+        if (receipt.queued) spooledSessionLifecycleEvent = true;
+        return receipt;
+      }),
       boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => {
         // The pending lifecycle receipt remains durable for later reconciliation.
       }),
       flushHoldOutbox(holdContext, 2, 2_000).catch(() => undefined),
+      flushPendingCommitRetries({ apiKey: resolved.apiKey, baseUrl, agentId }, 2, 1_500).catch(() => 0),
     ];
 
     if (!['windsurf', 'gemini', 'grok'].includes(identity.harness) && process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {

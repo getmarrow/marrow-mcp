@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { marrowModelUsage } from './index';
+import { modelUsageCaptureContextFromEnv } from './habit-loop-copy';
 import { normalizeModelUsage } from './model-usage';
 import { classifyPassiveUsageReason, recordPassiveUsageStatus } from './passive-usage-status';
 import type { MarrowModelUsageInput } from './types';
@@ -18,9 +19,28 @@ export const ANTIGRAVITY_USAGE_LIMITS = {
   tailBytes: 512 * 1024,
   lineBytes: 64 * 1024,
   lines: 2048,
-  readMs: 50,
+  readMs: 200,
   submitTimeoutMs: 3_000,
 } as const;
+
+function inferAntigravityProvider(model: string): string | undefined {
+  if (/^gemini(?:[-_.]|$)/i.test(model)) return 'google';
+  if (/^claude(?:[-_.]|$)/i.test(model)) return 'anthropic';
+  if (/^(?:gpt|o1|o3|o4)(?:[-_.]|$)/i.test(model)) return 'openai';
+  return undefined;
+}
+
+function verifiedFirstPartyBillingHost(provider: string | undefined, endpoint?: string): 'first_party' | undefined {
+  if (!provider || !endpoint) return undefined;
+  try {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password) return undefined;
+    if (provider === 'google' && parsed.hostname === 'generativelanguage.googleapis.com') return 'first_party';
+    if (provider === 'anthropic' && parsed.hostname === 'api.anthropic.com') return 'first_party';
+    if (provider === 'openai' && parsed.hostname === 'api.openai.com') return 'first_party';
+  } catch { /* Billing host remains unknown without verified endpoint evidence. */ }
+  return undefined;
+}
 
 export interface AntigravityUsageCheckpoint {
   version: 1;
@@ -204,8 +224,8 @@ export function observeAntigravityNativeUsage(
     const byStep = new Map<number, ExtractedStep>();
     for (const line of lines) {
       if (performance.now() - started > ANTIGRAVITY_USAGE_LIMITS.readMs) return { reason: 'transcript_time_limit' };
-      if (Buffer.byteLength(line, 'utf8') > ANTIGRAVITY_USAGE_LIMITS.lineBytes) return { reason: 'transcript_line_limit' };
       if (!line || !line.includes('"PLANNER_RESPONSE"')) continue;
+      if (Buffer.byteLength(line, 'utf8') > ANTIGRAVITY_USAGE_LIMITS.lineBytes) continue;
       let parsed: Record<string, unknown> | null;
       try { parsed = asRecord(JSON.parse(line)); } catch { continue; }
       if (!parsed) continue;
@@ -277,7 +297,9 @@ export function observeAntigravityNativeUsage(
       }
       const totalTokens = sumInput + sumCacheRead + sumOutput;
       if (!Number.isSafeInteger(totalTokens) || totalTokens <= 0) return { reason: 'invalid_counters' };
-      const provider = /^gemini-/i.test(model) ? 'google' : undefined;
+      const provider = inferAntigravityProvider(model);
+      const captureContext = modelUsageCaptureContextFromEnv();
+      const billingHost = verifiedFirstPartyBillingHost(provider, captureContext.endpoint);
       const usageEventId = `antigravity-native:${hash([conversationId, model, minStep, maxStep, sumInput, sumCacheRead, sumOutput])}`;
       const normalized = normalizeModelUsage({
         ...(provider ? { provider } : {}),
@@ -293,6 +315,9 @@ export function observeAntigravityNativeUsage(
         source: 'antigravity_native_usage',
         marrow_intervention: 'passive_model_usage_capture',
         action_type: 'model',
+        ...(billingHost ? { billing_host: billingHost } : {}),
+        ...(captureContext.billing_mode ? { billing_mode: captureContext.billing_mode } : {}),
+        ...(captureContext.pricing_dimensions ? { pricing_dimensions: captureContext.pricing_dimensions } : {}),
         occurred_at: latestIso,
       }) as MarrowModelUsageInput;
       usages.push(normalized);

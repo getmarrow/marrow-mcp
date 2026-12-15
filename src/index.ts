@@ -39,16 +39,16 @@ import type {
   MarrowOwnerApprovalStatus,
   MarrowOwnerApprovalStatusResult,
 } from './types';
-import {
+import type {
   MarrowClient,
-  type CreateApiKeyParams,
-  type CreateApiKeyResult,
-  type GetKeyAuditParams,
-  type GetKeyAuditResult,
-  type ListApiKeysResult,
-  type MarrowApiKey,
-  type RevokeApiKeyResult,
-  type RotateApiKeyResult,
+  CreateApiKeyParams,
+  CreateApiKeyResult,
+  GetKeyAuditParams,
+  GetKeyAuditResult,
+  ListApiKeysResult,
+  MarrowApiKey,
+  RevokeApiKeyResult,
+  RotateApiKeyResult,
 } from '@getmarrow/sdk';
 import { normalizeHomePathsInAction, redactSensitiveStrings, redactSensitiveText, redactSensitiveValue } from './redact';
 export { normalizeHomePathsInAction };
@@ -531,7 +531,9 @@ function buildHeaders(
 }
 
 function createSdkClient(apiKey: string, baseUrl: string, sessionId?: string, agentId?: string): MarrowClient {
-  return new MarrowClient(apiKey, { baseUrl, sessionId, agentId });
+  // Lazy-load @getmarrow/sdk only for key-management calls so hooks avoid eager SDK import overhead.
+  const { MarrowClient: SdkClient } = require('@getmarrow/sdk') as typeof import('@getmarrow/sdk');
+  return new SdkClient(apiKey, { baseUrl, sessionId, agentId });
 }
 
 function runtimeGateReceiptId(runtime: MarrowAgentRuntimeResult | null): string | null {
@@ -3594,9 +3596,33 @@ export function applyOwnerApprovalWaitToRuntime(
     const approvedNextAction = status.exact_next_action
       ? status.exact_next_action
       : `Owner approval recorded for gate receipt ${status.gate_receipt_id}. Proceed and commit with gate_receipt_id ${status.gate_receipt_id}.`;
+    const updatedRiskGate = runtime.risk_gate
+      ? {
+        ...runtime.risk_gate,
+        allow: true,
+        decision: 'allow' as const,
+        ...(runtime.risk_gate.enforcement_decision !== undefined ? { enforcement_decision: 'allow' as const } : {}),
+      }
+      : runtime.risk_gate;
+    const updatedCompletionContract = runtime.completion_contract
+      ? {
+        ...runtime.completion_contract,
+        owner_approval_required: false,
+      }
+      : runtime.completion_contract;
+    const updatedGateReceipt = runtime.gate_receipt
+      ? {
+        ...runtime.gate_receipt,
+        decision: 'allow' as const,
+        ...(runtime.gate_receipt.owner_approval_required !== undefined ? { owner_approval_required: false } : {}),
+      }
+      : runtime.gate_receipt;
     return {
       ...runtime,
       authorization_state: 'approved_by_owner',
+      ...(updatedRiskGate ? { risk_gate: updatedRiskGate } : {}),
+      ...(updatedCompletionContract ? { completion_contract: updatedCompletionContract } : {}),
+      ...(updatedGateReceipt ? { gate_receipt: updatedGateReceipt } : {}),
       owner_approval_request: {
         ...requestView,
         state: 'approved',

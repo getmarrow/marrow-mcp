@@ -40,7 +40,7 @@ test('fixture: the installer 0.1.73 loader carries MCP 3.9.131, its pack integri
   assert.equal(V, '3.9.131');
   assert.equal(CFG.integrity, 'sha512-Zdzs+womqCErgx+hT8bDNCDyzrCyjIMyYr2qwAOgqFqth5Y0+WlLQNok4IihnuH4ctq/uA5H04EjEwz8txScqQ==');
   const lock = require('../package-lock.json').packages['node_modules/@getmarrow/sdk'];
-  assert.deepEqual(CFG.sdk, { version: lock.version, integrity: lock.integrity }, 'A1 F2: the fixture SDK pin is the 3.8.1 pack');
+  assert.deepEqual(CFG.sdk, { version: lock.version, integrity: lock.integrity }, 'A1 F2: the fixture SDK pin matches the lockfile SDK pack');
 });
 
 test('launch check: only the exact own launch is proven; every look-alike is not', () => {

@@ -29,6 +29,7 @@ import {
   stableSessionWorkflowId,
 } from './hook-contract';
 import { readLocalControlState } from './control-state';
+import { recordLocalHookActivity } from './hook-activity';
 import { recordSessionBypass } from './owner-bypass';
 import { armKeylessNotice } from './keyless-notice';
 import { marrowSessionId } from './session-id';
@@ -868,6 +869,7 @@ export async function runContextHookCommand(): Promise<void> {
     }
 
     const baseUrl = validateBaseUrl(resolvedEnv.baseUrl || 'https://api.getmarrow.ai');
+    recordLocalHookActivity({ host: identity.harness, stage: 'native_hooks:prompt' });
 
     const passiveBriefInput = inferPassiveBriefInput(prompt);
     const runtimeInput = passiveBriefInput || defaultRuntimeInput(prompt);

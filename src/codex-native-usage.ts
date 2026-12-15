@@ -11,7 +11,7 @@ import type { MarrowModelUsageInput } from './types';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
-export const CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 50, submitTimeoutMs: 3_000 } as const;
+export const CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 200, submitTimeoutMs: 3_000 } as const;
 const MIN_TRANSCRIPT_VERSION = [0, 157, 1] as const;
 
 /** Accepts strict semver `major.minor.patch` with `>= 0.157.1` and `< 1.0.0`. */
@@ -195,8 +195,8 @@ export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageChe
     let found: CodexUsageObservation = { reason: 'current_turn_delta_unavailable' };
     for (const line of lines) {
       if (performance.now() - started > CODEX_USAGE_LIMITS.readMs) return { reason: 'transcript_time_limit' };
-      if (Buffer.byteLength(line) > CODEX_USAGE_LIMITS.lineBytes) return { reason: 'transcript_line_limit' };
       if (!line || (!line.includes('"turn_context"') && !line.includes('"token_count"'))) continue;
+      if (Buffer.byteLength(line) > CODEX_USAGE_LIMITS.lineBytes) continue;
       let event: Record<string, unknown> | null;
       try { event = record(JSON.parse(line)); } catch { continue; }
       const p = record(event?.payload);

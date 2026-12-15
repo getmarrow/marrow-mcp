@@ -73,7 +73,7 @@
     "scripts/control-path-canary.cjs"
   ],
   "dependencies": {
-    "@getmarrow/sdk": "3.8.1"
+    "@getmarrow/sdk": "3.9.0"
   },
   "devDependencies": {
     "@types/node": "^25.5.2",

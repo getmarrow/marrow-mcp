@@ -133,7 +133,7 @@ test('the complete Stop hook is bounded when every fetch ignores abort', async (
     await withHookEnvironment(async () => {
       const started = Date.now();
       await runSessionHookCommand({ session_id: 'bounded-session', hook_event_name: 'Stop' });
-      assert.ok(Date.now() - started < 2400);
+      assert.ok(Date.now() - started < 3500);
     });
   } finally {
     globalThis.fetch = originalFetch;

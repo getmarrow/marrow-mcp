@@ -69,7 +69,10 @@ test('path escape, symlink, oversized file and line are rejected', () => {
     assert.equal(observe({ ...f.input, transcript_path: link }, undefined, { sessionsRoot: f.root }).reason, 'transcript_path_rejected');
     fs.truncateSync(f.file, CODEX_USAGE_LIMITS.fileBytes + 1);
     assert.equal(observe(f.input, undefined, { sessionsRoot: f.root }).reason, 'transcript_size_limit');
+    // Oversized single lines are skipped instead of aborting the turn; total line count limit still enforces cap
     f.write(); fs.appendFileSync(f.file, 'x'.repeat(CODEX_USAGE_LIMITS.lineBytes + 1) + '\n');
+    assert.equal(observe(f.input, undefined, { sessionsRoot: f.root }).reason, 'observed_delta');
+    fs.writeFileSync(f.file, JSON.stringify(f.rows[0]) + '\n' + '{}\n'.repeat(CODEX_USAGE_LIMITS.lines + 5), { mode: 0o600 });
     assert.equal(observe(f.input, undefined, { sessionsRoot: f.root }).reason, 'transcript_line_limit');
   } finally { f.close(); }
 });

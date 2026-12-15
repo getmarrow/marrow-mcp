@@ -21,6 +21,8 @@ const keyless_notice_1 = require("./keyless-notice");
 const session_id_1 = require("./session-id");
 const hook_tool_policy_1 = require("./hook-tool-policy");
 const own_server_identity_1 = require("./own-server-identity");
+const hook_activity_1 = require("./hook-activity");
+const pending_decisions_1 = require("./pending-decisions");
 const session_loop_guard_1 = require("./session-loop-guard");
 const host_approval_1 = require("./host-approval");
 const hook_contract_1 = require("./hook-contract");
@@ -140,14 +142,20 @@ let lastHookEventName = null;
 function emitHeldActionContext(identity, eventName) {
     const text = heldActionContext;
     heldActionContext = null;
-    if (!text || !['claude-code', 'codex', 'mcp-client'].includes(identity.harness))
-        return;
+    if (!text || !['claude-code', 'codex', 'mcp-client', 'antigravity', 'gemini'].includes(identity.harness))
+        return false;
+    const hookEventName = identity.harness === 'gemini'
+        ? 'AfterTool'
+        : eventName === 'PostToolUseFailure'
+            ? 'PostToolUseFailure'
+            : 'PostToolUse';
     process.stdout.write(JSON.stringify({
         hookSpecificOutput: {
-            hookEventName: eventName === 'PostToolUseFailure' ? 'PostToolUseFailure' : 'PostToolUse',
+            hookEventName,
             additionalContext: text,
         },
     }));
+    return true;
 }
 async function runHookCommand(input) {
     spooledLifecycleEvent = false;
@@ -249,22 +257,51 @@ async function runHookCommand(input) {
         // waited hold was approved and retried. Report and close, or hand off.
         const heldContext = holdContextFor(identity, event, sessionId);
         const correlation = (0, hook_contract_1.stableToolCorrelation)({ ...ranWith, session_id: sessionId });
+        const hookTarget = (0, hook_contract_1.exactHookTarget)(ranWith);
+        let pendingDecision = null;
         if (heldContext) {
+            (0, hook_activity_1.recordLocalHookActivity)({ host: identity.harness, stage: 'native_hooks:action_result' });
             const antigravityPostRunCommand = process.argv[2] === 'antigravity-hook' && identity.harness === 'antigravity'
                 && (0, hook_contract_1.isVerifiedAntigravityRunCommandEvent)(rawEvent, ranWith, 'post');
             const handoff = await (0, host_approval_1.settleAfterTool)(heldContext, {
                 correlation,
-                target: (0, hook_contract_1.exactHookTarget)(ranWith),
+                target: hookTarget,
                 toolUseId: getString(event.tool_use_id) || null,
                 generationId: getString(event.generation_id) || null,
                 success: outcome.unknown ? null : outcome.success,
                 normalizedAction: () => (0, normalized_action_1.normalizedHookAction)(ranWith, antigravityPostRunCommand ? { hostTextHashOnly: true } : undefined),
             }).catch(() => null);
-            if (handoff)
+            if (handoff) {
                 heldActionContext = handoff;
-            // Resend due queued reports only when this call did no held-call work (hook time limits).
-            else
-                await (0, host_approval_1.flushHoldOutbox)(heldContext, 1, 2_000).catch(() => undefined);
+            }
+            else {
+                const pendingScope = { apiKey: heldContext.apiKey, baseUrl: heldContext.baseUrl, agentId: heldContext.agentId };
+                pendingDecision = (0, pending_decisions_1.takePendingDecision)(pendingScope, {
+                    sessionId,
+                    toolUseId: getString(event.tool_use_id) || null,
+                    correlation,
+                    actionHash: hookTarget,
+                });
+                if (pendingDecision && !outcome.unknown) {
+                    if (pendingDecision.proof_required && outcome.success) {
+                        heldActionContext = (0, pending_decisions_1.buildPendingProofHandoffText)(pendingDecision);
+                    }
+                    else {
+                        await (0, pending_decisions_1.commitPendingDecisionOutcome)(pendingScope, pendingDecision, {
+                            success: outcome.success,
+                            harness: identity.harness,
+                            timeoutMs: 1_500,
+                        }).catch(() => undefined);
+                    }
+                }
+                else {
+                    // Resend due queued reports and spooled commits only when this call did no active settlement work.
+                    await Promise.all([
+                        (0, host_approval_1.flushHoldOutbox)(heldContext, 1, 2_000).catch(() => undefined),
+                        (0, pending_decisions_1.flushPendingCommitRetries)(pendingScope, 1, 1_000).catch(() => 0),
+                    ]);
+                }
+            }
         }
         if (shouldSkipAutoLog(ranWith)) {
             debug('[marrow-hook] recorded read-only result locally; skipped network event');
@@ -290,6 +327,12 @@ async function runHookCommand(input) {
         // cli.ts launches a detached background nudge that delivers the spooled event.
         // With the nudge disabled (MARROW_HOOK_BACKGROUND_NUDGE=false) keep bounded inline delivery.
         const deferred = (0, lifecycle_spool_1.backgroundNudgeEnabled)();
+        const holdDecision = (0, host_approval_1.ranHoldDecision)(heldContext, lifecycleCorrelation, getString(event.tool_use_id) || null, getString(event.generation_id) || null);
+        const lifecycleDecision = holdDecision.decision_id
+            ? holdDecision
+            : pendingDecision
+                ? { decision_id: pendingDecision.decision_id }
+                : {};
         const receipt = await (0, lifecycle_spool_1.recordLifecycleEvent)({
             apiKey,
             baseUrl,
@@ -300,8 +343,8 @@ async function runHookCommand(input) {
                 session_id: sessionId,
                 workflow_id: (0, hook_contract_1.stableSessionWorkflowId)(sessionId, event.generation_id || event.tool_use_id || event.task_id),
                 correlation_id: lifecycleCorrelation,
-                // The decision of this call's own local hold (same key, agent, session, correlation and call id); never from the event.
-                ...(0, host_approval_1.ranHoldDecision)(heldContext, lifecycleCorrelation, getString(event.tool_use_id) || null, getString(event.generation_id) || null),
+                // The decision of this call's own local hold or tracked pre-action decision; never from the event.
+                ...lifecycleDecision,
                 action,
                 target: classified.target,
                 surfaces: classified.surfaces,
@@ -333,10 +376,10 @@ async function runHookCommand(input) {
         debug(`[marrow-hook] ${message}`);
     }
     finally {
-        if (identity.harness === 'gemini' || identity.harness === 'antigravity')
+        const emitted = emitHeldActionContext(identity, lastHookEventName);
+        if (!emitted && (identity.harness === 'gemini' || identity.harness === 'antigravity')) {
             process.stdout.write('{}');
-        else
-            emitHeldActionContext(identity, lastHookEventName);
+        }
     }
 }
 /**

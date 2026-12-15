@@ -225,9 +225,13 @@ test('Claude native usage: rejects path traversal, outside projectsRoot, symlink
     fs.truncateSync(f.file, CLAUDE_USAGE_LIMITS.fileBytes + 1);
     assert.equal(observe({ session_id: SESS_A, transcript_path: f.file }, undefined, { projectsRoot: f.projectsRoot }).reason, 'transcript_size_limit');
 
-    // Oversized assistant usage line rejected
+    // Oversized single assistant line is skipped so valid usage lines in the turn are still captured
     f.write();
     fs.appendFileSync(f.file, `{"type":"assistant","usage":{},"pad":"${'x'.repeat(CLAUDE_USAGE_LIMITS.lineBytes + 1)}"}\n`);
+    assert.equal(observe({ session_id: SESS_A, transcript_path: f.file }, undefined, { projectsRoot: f.projectsRoot }).reason, 'observed_delta');
+
+    // Exceeding total line count in tail still returns transcript_line_limit
+    fs.writeFileSync(f.file, '{}\n'.repeat(CLAUDE_USAGE_LIMITS.lines + 5), { mode: 0o600 });
     assert.equal(observe({ session_id: SESS_A, transcript_path: f.file }, undefined, { projectsRoot: f.projectsRoot }).reason, 'transcript_line_limit');
   } finally {
     f.close();

@@ -256,18 +256,18 @@ async function runHook(command, answer, subcommand = 'claude-pre-action-hook', e
 
 const allow = (bya) => ({ runtime: { decision_id: 'decision-runtime', gate_receipt_id: 'gate-one', risk_gate: { allow: true, decision: 'allow', enforced: true, reasons: [] }, before_you_act: bya } });
 
-test('quiet allow: the real hook is quiet for an unprotected read and local append, and keeps the permit line', { skip: !opensslOk }, async () => {
+test('quiet allow: the real hook is quiet for an unprotected routine command and local append, and keeps the permit line', { skip: !opensslOk }, async () => {
   const generic = `${G1} ${G2}`;
-  for (const command of ['git grep -n foo', 'echo note >> log.md']) {
+  for (const command of ['mkdir -p build/quiet-out', 'echo note >> log.md']) {
     const run = await runHook(command, allow(generic));
     assert.deepEqual(JSON.parse(run.stdout), NO_CONTEXT, command);
     assert.deepEqual(run.calls, ['/v1/agent/runtime']);
   }
   const codex = await runHook('', allow(generic), 'codex-pre-action-hook', {
-    hookEventName: 'PreToolUse', sessionId: 'codex-session', toolUseId: 'codex-tool', toolName: 'Bash', toolInput: { command: 'git grep -n foo' },
+    hookEventName: 'PreToolUse', sessionId: 'codex-session', toolUseId: 'codex-tool', toolName: 'Bash', toolInput: { command: 'mkdir -p build/quiet-out' },
   });
   assert.deepEqual(JSON.parse(codex.stdout), NO_CONTEXT);
-  const kept = await runHook('git grep -n foo', allow(`${generic} Avoid: rerun without --force`));
+  const kept = await runHook('mkdir -p build/quiet-out', allow(`${generic} Avoid: rerun without --force`));
   assert.equal(JSON.parse(kept.stdout).hookSpecificOutput.additionalContext, `${generic} Avoid: rerun without --force`);
   const protectedRun = await runHook('git push origin fix/x', allow(generic));
   assert.equal(JSON.parse(protectedRun.stdout).hookSpecificOutput.additionalContext, `${generic}\n${PERMIT_LINE}`);

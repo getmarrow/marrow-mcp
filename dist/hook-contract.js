@@ -649,13 +649,31 @@ function normalizeAntigravityHookEvent(source) {
     const errorText = typeof source.error === 'string' && source.error.trim()
         ? source.error.trim().slice(0, 2048)
         : undefined;
-    const isFailure = hookEventName === 'PostToolUseFailure' || errorText !== undefined;
+    let nonZeroExitCode = null;
+    if (trimmedName === 'run_command') {
+        const resultText = typeof source.result === 'string'
+            ? source.result
+            : source.result && typeof source.result === 'object' && !Array.isArray(source.result) && typeof source.result.output === 'string'
+                ? String(source.result.output)
+                : '';
+        if (resultText) {
+            // Match only the first Antigravity exit-code header in the prefix so stdout echoing
+            // "Command exited with code 1." after "Command exited with code 0." never spoofs failure.
+            const exitMatch = /(?:^|\n)\s*Command exited with code (\d+)\b/.exec(resultText.slice(0, 512));
+            if (exitMatch && exitMatch[1] !== '0') {
+                nonZeroExitCode = exitMatch[1];
+            }
+        }
+    }
+    const isFailure = hookEventName === 'PostToolUseFailure' || errorText !== undefined || nonZeroExitCode !== null;
     normalized.success = !isFailure;
     if (errorText !== undefined)
         normalized.error = errorText;
     return attachPrivateHookLoopGuardPayload(normalized, {
         toolInput: mappedInput,
-        toolResult: isFailure ? { error: errorText ?? 'tool_failed' } : { success: true },
+        toolResult: isFailure
+            ? { error: errorText ?? (nonZeroExitCode ? `exit_code_${nonZeroExitCode}` : 'tool_failed') }
+            : { success: true },
     });
 }
 function normalizeHookEventPayload(value) {

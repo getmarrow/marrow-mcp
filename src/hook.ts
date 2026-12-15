@@ -10,6 +10,14 @@ import { armKeylessNotice } from './keyless-notice';
 import { marrowSessionId } from './session-id';
 import { isOfficialMarrowMcpEvent, isReadOnlyToolEvent, normalizeHookToolName } from './hook-tool-policy';
 import { isOfficialMarrowMcpEventOnHost } from './own-server-identity';
+import { recordLocalHookActivity } from './hook-activity';
+import {
+  buildPendingProofHandoffText,
+  commitPendingDecisionOutcome,
+  flushPendingCommitRetries,
+  takePendingDecision,
+  type PendingDecisionRecord,
+} from './pending-decisions';
 import { recordSessionLoopOutcome, type LoopGuardOperation } from './session-loop-guard';
 import {
   approvalHostFor,
@@ -196,16 +204,22 @@ function holdContextFor(
 let heldActionContext: string | null = null;
 let lastHookEventName: unknown = null;
 
-function emitHeldActionContext(identity: ReturnType<typeof resolveNativeHookIdentity>, eventName: unknown): void {
+function emitHeldActionContext(identity: ReturnType<typeof resolveNativeHookIdentity>, eventName: unknown): boolean {
   const text = heldActionContext;
   heldActionContext = null;
-  if (!text || !['claude-code', 'codex', 'mcp-client'].includes(identity.harness)) return;
+  if (!text || !['claude-code', 'codex', 'mcp-client', 'antigravity', 'gemini'].includes(identity.harness)) return false;
+  const hookEventName = identity.harness === 'gemini'
+    ? 'AfterTool'
+    : eventName === 'PostToolUseFailure'
+      ? 'PostToolUseFailure'
+      : 'PostToolUse';
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
-      hookEventName: eventName === 'PostToolUseFailure' ? 'PostToolUseFailure' : 'PostToolUse',
+      hookEventName,
       additionalContext: text,
     },
   }));
+  return true;
 }
 
 export async function runHookCommand(input?: unknown): Promise<void> {
@@ -304,20 +318,48 @@ export async function runHookCommand(input?: unknown): Promise<void> {
     // waited hold was approved and retried. Report and close, or hand off.
     const heldContext = holdContextFor(identity, event, sessionId);
     const correlation = stableToolCorrelation({ ...ranWith, session_id: sessionId });
+    const hookTarget = exactHookTarget(ranWith);
+    let pendingDecision: PendingDecisionRecord | null = null;
     if (heldContext) {
+      recordLocalHookActivity({ host: identity.harness, stage: 'native_hooks:action_result' });
       const antigravityPostRunCommand = process.argv[2] === 'antigravity-hook' && identity.harness === 'antigravity'
         && isVerifiedAntigravityRunCommandEvent(rawEvent, ranWith as Record<string, unknown>, 'post');
       const handoff = await settleAfterTool(heldContext, {
         correlation,
-        target: exactHookTarget(ranWith),
+        target: hookTarget,
         toolUseId: getString(event.tool_use_id) || null,
         generationId: getString(event.generation_id) || null,
         success: outcome.unknown ? null : outcome.success,
         normalizedAction: () => normalizedHookAction(ranWith, antigravityPostRunCommand ? { hostTextHashOnly: true } : undefined),
       }).catch(() => null);
-      if (handoff) heldActionContext = handoff;
-      // Resend due queued reports only when this call did no held-call work (hook time limits).
-      else await flushHoldOutbox(heldContext, 1, 2_000).catch(() => undefined);
+      if (handoff) {
+        heldActionContext = handoff;
+      } else {
+        const pendingScope = { apiKey: heldContext.apiKey, baseUrl: heldContext.baseUrl, agentId: heldContext.agentId };
+        pendingDecision = takePendingDecision(pendingScope, {
+          sessionId,
+          toolUseId: getString(event.tool_use_id) || null,
+          correlation,
+          actionHash: hookTarget,
+        });
+        if (pendingDecision && !outcome.unknown) {
+          if (pendingDecision.proof_required && outcome.success) {
+            heldActionContext = buildPendingProofHandoffText(pendingDecision);
+          } else {
+            await commitPendingDecisionOutcome(pendingScope, pendingDecision, {
+              success: outcome.success,
+              harness: identity.harness,
+              timeoutMs: 1_500,
+            }).catch(() => undefined);
+          }
+        } else {
+          // Resend due queued reports and spooled commits only when this call did no active settlement work.
+          await Promise.all([
+            flushHoldOutbox(heldContext, 1, 2_000).catch(() => undefined),
+            flushPendingCommitRetries(pendingScope, 1, 1_000).catch(() => 0),
+          ]);
+        }
+      }
     }
 
     if (shouldSkipAutoLog(ranWith)) {
@@ -347,6 +389,12 @@ export async function runHookCommand(input?: unknown): Promise<void> {
     // cli.ts launches a detached background nudge that delivers the spooled event.
     // With the nudge disabled (MARROW_HOOK_BACKGROUND_NUDGE=false) keep bounded inline delivery.
     const deferred = backgroundNudgeEnabled();
+    const holdDecision = ranHoldDecision(heldContext, lifecycleCorrelation, getString(event.tool_use_id) || null, getString(event.generation_id) || null);
+    const lifecycleDecision = holdDecision.decision_id
+      ? holdDecision
+      : pendingDecision
+        ? { decision_id: pendingDecision.decision_id }
+        : {};
     const receipt = await recordLifecycleEvent({
       apiKey,
       baseUrl,
@@ -357,8 +405,8 @@ export async function runHookCommand(input?: unknown): Promise<void> {
         session_id: sessionId,
         workflow_id: stableSessionWorkflowId(sessionId, event.generation_id || event.tool_use_id || event.task_id),
         correlation_id: lifecycleCorrelation,
-        // The decision of this call's own local hold (same key, agent, session, correlation and call id); never from the event.
-        ...ranHoldDecision(heldContext, lifecycleCorrelation, getString(event.tool_use_id) || null, getString(event.generation_id) || null),
+        // The decision of this call's own local hold or tracked pre-action decision; never from the event.
+        ...lifecycleDecision,
         action,
         target: classified.target,
         surfaces: classified.surfaces,
@@ -390,8 +438,10 @@ export async function runHookCommand(input?: unknown): Promise<void> {
     const message = err instanceof Error ? err.message : String(err);
     debug(`[marrow-hook] ${message}`);
   } finally {
-    if (identity.harness === 'gemini' || identity.harness === 'antigravity') process.stdout.write('{}');
-    else emitHeldActionContext(identity, lastHookEventName);
+    const emitted = emitHeldActionContext(identity, lastHookEventName);
+    if (!emitted && (identity.harness === 'gemini' || identity.harness === 'antigravity')) {
+      process.stdout.write('{}');
+    }
   }
 }
 

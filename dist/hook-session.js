@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ANTIGRAVITY_STOP_BUDGET_MS = exports.SESSION_HOOK_COMMAND = void 0;
+exports.SESSION_END_TIMEOUT_MS = exports.ANTIGRAVITY_STOP_BUDGET_MS = exports.SESSION_HOOK_COMMAND = void 0;
+exports.sessionHookSpooledLifecycleEvent = sessionHookSpooledLifecycleEvent;
 exports.installSessionEndHook = installSessionEndHook;
 exports.sessionEndAutoCommitOpen = sessionEndAutoCommitOpen;
 exports.runSessionHookCommand = runSessionHookCommand;
@@ -18,11 +19,18 @@ const keyless_notice_1 = require("./keyless-notice");
 const session_id_1 = require("./session-id");
 const session_loop_guard_1 = require("./session-loop-guard");
 const host_approval_1 = require("./host-approval");
+const hook_activity_1 = require("./hook-activity");
+const pending_decisions_1 = require("./pending-decisions");
 exports.SESSION_HOOK_COMMAND = hook_contract_1.SESSION_END_HOOK_COMMAND;
 exports.ANTIGRAVITY_STOP_BUDGET_MS = 4_500;
 const MAX_HOOK_INPUT_BYTES = 64 * 1024;
-const SESSION_END_TIMEOUT_MS = 900;
+exports.SESSION_END_TIMEOUT_MS = 2_500;
 const completedGrokTurns = new Set();
+let spooledSessionLifecycleEvent = false;
+/** True when the latest runSessionHookCommand spooled a lifecycle event for background delivery. */
+function sessionHookSpooledLifecycleEvent() {
+    return spooledSessionLifecycleEvent;
+}
 function readStopHookInput(input) {
     let value = input;
     if (value === undefined) {
@@ -55,7 +63,7 @@ function readStopHookSource(input) {
         hook_event_name: take('hook_event_name'),
     };
 }
-async function boundedSessionEnd(apiKey, baseUrl, sessionId, agentId) {
+async function boundedSessionEnd(apiKey, baseUrl, sessionId, agentId, timeoutMs = exports.SESSION_END_TIMEOUT_MS) {
     const controller = new AbortController();
     let timeout;
     try {
@@ -65,7 +73,7 @@ async function boundedSessionEnd(apiKey, baseUrl, sessionId, agentId) {
                 timeout = setTimeout(() => {
                     controller.abort();
                     reject(new Error('session end timeout'));
-                }, SESSION_END_TIMEOUT_MS);
+                }, Math.max(50, Math.min(exports.SESSION_END_TIMEOUT_MS, Math.round(timeoutMs))));
             }),
         ]);
     }
@@ -96,6 +104,7 @@ function sessionEndAutoCommitOpen(value) {
     return Boolean(value);
 }
 async function runSessionHookCommand(input, options) {
+    spooledSessionLifecycleEvent = false;
     const startedAt = Date.now();
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
     try {
@@ -156,7 +165,8 @@ async function runSessionHookCommand(input, options) {
         };
         // SessionStart and Stop: a declined dialog can end the turn before PostToolBatch. The session's still-open
         // asked calls are decided from the Claude Code transcript as at UserPromptSubmit; an expired one closes unanswered.
-        await (0, host_approval_1.settleAtPrompt)(holdContext, raw.transcript_path, raw.hook_event_name === 'SessionStart' ? 'SessionStart' : 'Stop').catch(() => 0);
+        (0, hook_activity_1.recordLocalHookActivity)({ host: identity.harness, stage: 'native_hooks:session_end' });
+        await (0, host_approval_1.settleAtPrompt)(holdContext, source.transcript_path, source.hook_event_name === 'SessionStart' ? 'SessionStart' : 'Stop').catch(() => 0);
         const workflowId = (0, hook_contract_1.stableSessionWorkflowId)(sessionId, identity.harness === 'cursor'
             ? [source.conversation_id, source.generation_id, source.tool_use_id]
             : identity.harness === 'cline'
@@ -203,9 +213,13 @@ async function runSessionHookCommand(input, options) {
                 : exports.ANTIGRAVITY_STOP_BUDGET_MS;
             const remainingStopBudgetMs = Math.max(50, configuredStopBudgetMs - (Date.now() - startedAt));
             const tasks = [
-                (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput).catch(() => undefined),
-                boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => undefined),
+                (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput)
+                    .then((receipt) => { if (receipt.queued)
+                    spooledSessionLifecycleEvent = true; })
+                    .catch(() => undefined),
+                boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId, remainingStopBudgetMs).catch(() => undefined),
                 (0, host_approval_1.flushHoldOutbox)(holdContext, 2, Math.min(2_000, remainingStopBudgetMs)).catch(() => undefined),
+                (0, pending_decisions_1.flushPendingCommitRetries)({ apiKey: resolved.apiKey, baseUrl, agentId }, 2, Math.min(1_500, remainingStopBudgetMs)).catch(() => 0),
             ];
             if (process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
                 const usage = (0, habit_loop_copy_1.extractModelUsageFromUnknown)(payload, { ...(0, habit_loop_copy_1.modelUsageCaptureContextFromEnv)(), usage_kind: 'cumulative' });
@@ -241,11 +255,16 @@ async function runSessionHookCommand(input, options) {
             return;
         }
         const tasks = [
-            (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput),
+            (0, lifecycle_spool_1.recordLifecycleEvent)(lifecycleEventInput).then((receipt) => {
+                if (receipt.queued)
+                    spooledSessionLifecycleEvent = true;
+                return receipt;
+            }),
             boundedSessionEnd(resolved.apiKey, baseUrl, sessionId, agentId).catch(() => {
                 // The pending lifecycle receipt remains durable for later reconciliation.
             }),
             (0, host_approval_1.flushHoldOutbox)(holdContext, 2, 2_000).catch(() => undefined),
+            (0, pending_decisions_1.flushPendingCommitRetries)({ apiKey: resolved.apiKey, baseUrl, agentId }, 2, 1_500).catch(() => 0),
         ];
         if (!['windsurf', 'gemini', 'grok'].includes(identity.harness) && process.env.MARROW_PASSIVE_TOKEN_USAGE !== 'false') {
             const usage = (0, habit_loop_copy_1.extractModelUsageFromUnknown)(payload, { ...(0, habit_loop_copy_1.modelUsageCaptureContextFromEnv)(), usage_kind: 'cumulative' });

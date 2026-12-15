@@ -22,7 +22,7 @@ exports.CLAUDE_USAGE_LIMITS = {
     tailBytes: 1024 * 1024,
     lineBytes: 256 * 1024,
     lines: 4096,
-    readMs: 100,
+    readMs: 200,
     submitTimeoutMs: 3_000,
 };
 const asRecord = (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
@@ -215,7 +215,7 @@ function observeClaudeNativeUsage(input, previous, options = {}) {
             if (!line || !line.includes('"assistant"') || !line.includes('"usage"'))
                 continue;
             if (Buffer.byteLength(line, 'utf8') > exports.CLAUDE_USAGE_LIMITS.lineBytes)
-                return { reason: 'transcript_line_limit' };
+                continue;
             let parsed;
             try {
                 parsed = asRecord(JSON.parse(line));

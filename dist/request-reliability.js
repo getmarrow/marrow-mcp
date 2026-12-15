@@ -46,6 +46,7 @@ class MarrowRequestError extends Error {
     currentPlan;
     requiredFeature;
     missingFields;
+    cfRay;
     pendingReceipt;
     allowedAgentIds;
     constructor(input) {
@@ -84,6 +85,10 @@ class MarrowRequestError extends Error {
                 .slice(0, 32)
                 .map((field) => (0, redact_1.redactSensitiveText)(field).slice(0, 128))
             : [];
+        const rawCfRay = typeof input.cfRay === 'string' ? input.cfRay.trim() : '';
+        this.cfRay = rawCfRay && /^[A-Za-z0-9._-]{1,64}$/.test(rawCfRay) && (0, redact_1.redactSensitiveText)(rawCfRay) === rawCfRay
+            ? rawCfRay
+            : null;
         const allowedAgentIds = input.status === 403 && input.backendCode === 'MARROW_AGENT_SCOPE_MISMATCH' ? validAllowedAgentIds(input.allowedAgentIds) : undefined;
         if (allowedAgentIds)
             this.allowedAgentIds = allowedAgentIds; // set only when shown, so every other error keeps its 3.9.115 fields
@@ -135,7 +140,11 @@ function exactFixForStatus(status) {
 function requestErrorFromResponse(response, detail) {
     const status = response.status;
     const retryGuidance = responseRetryAfter(response);
-    const cloudflareEdgeDenial = status === 403 && Boolean(response.headers.get('cf-ray')) && !detail;
+    const rawCfRay = response.headers.get('cf-ray')?.trim() || '';
+    const cfRay = rawCfRay && /^[A-Za-z0-9._-]{1,64}$/.test(rawCfRay) && (0, redact_1.redactSensitiveText)(rawCfRay) === rawCfRay
+        ? rawCfRay
+        : null;
+    const cloudflareEdgeDenial = status === 403 && Boolean(rawCfRay) && !detail;
     const errorObject = detail?.error && typeof detail.error === 'object' && !Array.isArray(detail.error)
         ? detail.error
         : undefined;
@@ -188,12 +197,14 @@ function requestErrorFromResponse(response, detail) {
     return new MarrowRequestError({
         code,
         backendCode,
-        message: `HTTP ${status}: ${apiMessage}`,
+        message: cloudflareEdgeDenial && cfRay ? `HTTP ${status}: ${apiMessage} (cf-ray: ${cfRay})` : `HTTP ${status}: ${apiMessage}`,
         status,
         retryable: !cloudflareEdgeDenial && retryGuidance.valid && RETRYABLE_STATUS.has(status),
         retryAfterMs: retryGuidance.delayMs,
         exactFix: cloudflareEdgeDenial
-            ? 'Marrow was reached, but the Cloudflare edge denied this network client before API authentication. Record the Cloudflare Ray ID, retry from a trusted network, and send the Ray ID to Marrow support; do not rotate the API key.'
+            ? (cfRay
+                ? `Marrow was reached, but the Cloudflare edge denied this network client before API authentication (cf-ray: ${cfRay}). Record the Cloudflare Ray ID (${cfRay}), retry from a trusted network, and send the Ray ID to Marrow support; do not rotate the API key.`
+                : 'Marrow was reached, but the Cloudflare edge denied this network client before API authentication. Record the Cloudflare Ray ID, retry from a trusted network, and send the Ray ID to Marrow support; do not rotate the API key.')
             : !retryGuidance.valid
                 ? 'Retry-After could not be interpreted safely. Check service guidance before explicitly retrying the same operation.'
                 : apiFix,
@@ -201,6 +212,7 @@ function requestErrorFromResponse(response, detail) {
         currentPlan,
         requiredFeature,
         missingFields: code === 'proof_required' ? firstStringArray('missing_fields') : [],
+        cfRay,
         allowedAgentIds: rejectionFields.find((source) => Object.hasOwn(source, 'allowed_agent_ids'))?.allowed_agent_ids,
     });
 }
@@ -390,6 +402,7 @@ function structuredRequestFailure(error) {
             message: normalized.message,
             exact_fix: normalized.exactFix,
             ...(normalized.fixCommand ? { fix_command: normalized.fixCommand } : {}),
+            ...(normalized.cfRay ? { cf_ray: normalized.cfRay } : {}),
             ...(proofRequired ? { missing_fields: normalized.missingFields } : {}),
             ...(normalized.allowedAgentIds ? { allowed_agent_ids: [...normalized.allowedAgentIds] } : {}),
         },

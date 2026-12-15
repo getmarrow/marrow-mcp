@@ -4,7 +4,7 @@ export declare const CLAUDE_USAGE_LIMITS: {
     readonly tailBytes: number;
     readonly lineBytes: number;
     readonly lines: 4096;
-    readonly readMs: 100;
+    readonly readMs: 200;
     readonly submitTimeoutMs: 3000;
 };
 export interface ClaudeUsageCheckpoint {

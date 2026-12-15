@@ -224,7 +224,7 @@ export declare function grokPreActionHookOutput(result: PreActionControlResult):
     decision: 'allow' | 'deny';
     reason?: string;
 };
-export declare function antigravityPreActionHookOutput(result: PreActionControlResult): {
+export declare function antigravityPreActionHookOutput(result: PreActionControlResult, prompt?: OwnerApprovalPrompt): {
     decision: 'allow' | 'deny';
     reason?: string;
 };

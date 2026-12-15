@@ -14,7 +14,7 @@ const model_usage_1 = require("./model-usage");
 const passive_usage_status_1 = require("./passive-usage-status");
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
-exports.CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 50, submitTimeoutMs: 3_000 };
+exports.CODEX_USAGE_LIMITS = { fileBytes: 32 * 1024 * 1024, tailBytes: 256 * 1024, lineBytes: 64 * 1024, lines: 2048, readMs: 200, submitTimeoutMs: 3_000 };
 const MIN_TRANSCRIPT_VERSION = [0, 157, 1];
 /** Accepts strict semver `major.minor.patch` with `>= 0.157.1` and `< 1.0.0`. */
 function isSupportedTranscriptVersion(value) {
@@ -245,9 +245,9 @@ function observeCodexNativeUsage(input, previous, options = {}) {
         for (const line of lines) {
             if (node_perf_hooks_1.performance.now() - started > exports.CODEX_USAGE_LIMITS.readMs)
                 return { reason: 'transcript_time_limit' };
-            if (Buffer.byteLength(line) > exports.CODEX_USAGE_LIMITS.lineBytes)
-                return { reason: 'transcript_line_limit' };
             if (!line || (!line.includes('"turn_context"') && !line.includes('"token_count"')))
+                continue;
+            if (Buffer.byteLength(line) > exports.CODEX_USAGE_LIMITS.lineBytes)
                 continue;
             let event;
             try {

@@ -102,7 +102,7 @@ test('C3: a UserPromptSubmit body then a default-mode hold leave exactly the fil
     assert.equal(decisionOf(held), 'ask', 'the prompt changes no answer: a default-mode hold asks, as master');
     assert.equal(reasonOf(held), DIALOG_TEXT);
     const afterHold = tree();
-    assert.deepEqual(added(afterPrompt, afterHold), ['.marrow/host-approvals', '.marrow/host-approvals/state.json', '.marrow/spool', '.marrow/spool/mcp-<hex>.json'], 'master: the hold leaves its host-approval state and its spooled event, nothing else');
+    assert.deepEqual(added(afterPrompt, afterHold), ['.marrow/hook-activity.json', '.marrow/host-approvals', '.marrow/host-approvals/state.json', '.marrow/spool', '.marrow/spool/mcp-<hex>.json'], 'the hold leaves its hook-activity record, host-approval state and spooled event, nothing else');
     assert.equal(afterHold.some((name) => /attended/i.test(name)), false, 'no attended marker or folder');
   });
 });

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.NATIVE_HOOK_ACTIVITY = void 0;
+exports.ANTIGRAVITY_NATIVE_HOOK_ACTIVITY = exports.NATIVE_HOOK_ACTIVITY = void 0;
+exports.expectedNativeHookStagesForHost = expectedNativeHookStagesForHost;
 exports.hostLabelFromClientInfoName = hostLabelFromClientInfoName;
 exports.resolveHostCapability = resolveHostCapability;
 exports.hostCapabilityInstructions = hostCapabilityInstructions;
@@ -10,6 +11,17 @@ exports.NATIVE_HOOK_ACTIVITY = [
     'native_hooks:action_result',
     'native_hooks:session_end',
 ];
+/** Antigravity installs PreToolUse, PostToolUse, and Stop (no prompt hook or separate PostToolUseFailure). */
+exports.ANTIGRAVITY_NATIVE_HOOK_ACTIVITY = [
+    'native_hooks:pre_action',
+    'native_hooks:action_result',
+    'native_hooks:session_end',
+];
+function expectedNativeHookStagesForHost(host) {
+    if (host === 'antigravity')
+        return exports.ANTIGRAVITY_NATIVE_HOOK_ACTIVITY;
+    return exports.NATIVE_HOOK_ACTIVITY;
+}
 const KNOWN_HOST_LABELS = new Set([
     'grok',
     'claude-code',
@@ -142,7 +154,8 @@ function resolveHostCapability(input = {}) {
     const reported = [...new Set(input.clientSelfReportedActivity || [])]
         .filter((activity) => typeof activity === 'string' && KNOWN_CLIENT_ACTIVITY.has(activity));
     const has = (activity) => reported.includes(activity);
-    const completeNativeHookActivity = exports.NATIVE_HOOK_ACTIVITY.every(has);
+    const expectedStages = expectedNativeHookStagesForHost(identity.host);
+    const completeNativeHookActivity = expectedStages.every(has);
     const sdkActivity = has(SDK_ACTIVE_ACTIVITY);
     const runnerActivity = has(GOVERNED_RUNNER_ACTIVITY);
     const adapterActivity = has(EVENT_ADAPTER_ACTIVITY);
@@ -175,7 +188,7 @@ function resolveHostCapability(input = {}) {
             external_host_hook_state: completeNativeHookActivity ? 'client_activity_reported' : 'unverified',
             observed_by_this_process: false,
             certified_by_marrow: false,
-            client_activity_stages: [...exports.NATIVE_HOOK_ACTIVITY],
+            client_activity_stages: [...expectedStages],
         },
         capability_modes: {
             tools_only: { state: 'available', scope: 'explicit_mcp_tool_calls' },
@@ -193,7 +206,7 @@ function hostCapabilityInstructions(capability) {
         `Current coverage: ${capability.current_mode} (${capability.coverage_scope}).`,
         'MCP tools are on demand. Configured native hooks provide cooperative client-reported control and lifecycle evidence only; createPassiveRuntime().install() is limited to its owned Node process; the governed wrapper is limited to its wrapped command; a custom host needs a bounded event adapter.',
         'A model name, host label, API key, public hook entrypoint, installed configuration, detected hook file, or client-self-reported lifecycle activity never certifies coverage or enforcement.',
-        'Codex, Grok, and Gemini use configured native hooks only after restart and host hook review. The governed wrapper remains an explicit bounded fallback: npx @getmarrow/install run --agent <agent-id> -- -- <command>.',
+        'Codex, Grok, and Gemini use configured native hooks only after restart and host hook review; Antigravity, Cursor, Windsurf, and Cline native hooks likewise require host hook configuration and restart. The governed wrapper remains an explicit bounded fallback: npx @getmarrow/install run --agent <agent-id> -- -- <command>.',
         capability.exact_next_action,
     ].join(' ');
 }

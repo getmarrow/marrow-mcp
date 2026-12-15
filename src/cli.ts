@@ -85,7 +85,7 @@ import { deliverQueuedForReceipt, holdSessionForReceipt, proofFieldsForReceipt, 
 import { delocalizeMarrowHookCommand, installGrokNativeHooks, localHookRepairStatus } from './hook-contract';
 import { updateNoticeLine } from './update-notice';
 import { compactRuntimeContext, installUserPromptSubmitHook, runContextHookCommand } from './hook-context';
-import { installSessionEndHook, runSessionHookCommand, sessionEndAutoCommitOpen } from './hook-session';
+import { installSessionEndHook, runSessionHookCommand, sessionEndAutoCommitOpen, sessionHookSpooledLifecycleEvent } from './hook-session';
 import { controlFailureKind, deferPreActionLifecycleToNudge, installPreActionHook, preActionLifecycleSpooled, runPreActionHookCommand, runSeatbeltStatusCommand } from './hook-pre-action';
 import { agentIdSourceSentence, explainAgentIdSource, explanationLabelJson } from './identity-explain';
 import { spawn } from 'node:child_process';
@@ -118,6 +118,8 @@ import { compactPassiveUsageStatus, readPassiveUsageStatus } from './passive-usa
 import { cachedStatusPayload, readStatusCache, writeStatusCache } from './status-cache';
 import { formatHabitLoopCopy } from './habit-loop-copy';
 import { hostCapabilityInstructions, hostLabelFromClientInfoName, resolveHostCapability } from './host-capability';
+import { readLocalHookActivity } from './hook-activity';
+import { flushPendingCommitRetries } from './pending-decisions';
 import { runSessionLoopGuardSelfTest } from './session-loop-guard';
 import type { MarrowAutoResult } from './index';
 import type { ThinkResult, MarrowMemory } from './types';
@@ -253,6 +255,7 @@ async function runBackgroundNudge(): Promise<void> {
     // Deliver, then re-check once for events spooled while this process held the lock.
     for (let round = 0; round < 3; round += 1) {
       await nudgeLifecycleSpool({ apiKey, baseUrl, agentId, mcpVersion: MCP_ADAPTER_VERSION });
+      await flushPendingCommitRetries({ apiKey, baseUrl, agentId }, 4, 2_000).catch(() => 0);
       if (!hasDueLifecycleEvents({ apiKey, agentId })) break;
     }
     release();
@@ -615,7 +618,7 @@ ${MARROW_BLOCK_END}`;
     process.stdout.write('Older cached package copies are not started by any hook or config this setup wrote.\n');
   }
   if ([hookInstall, contextHookInstall, preActionHookInstall, permissionHookInstall, sessionHookInstall, grokHookInstall].some((step) => step.installed) || matcherRepair.needs_repair) {
-    process.stdout.write('Restart the host (Claude Code, Cursor, Codex, Grok) to finish: running sessions keep the old version until then.\n');
+    process.stdout.write('Restart the host (Claude Code, Cursor, Codex, Antigravity, Gemini, Windsurf, Cline, Grok) to finish: running sessions keep the old version until then.\n');
   }
   process.stdout.write('Setup completed. MCP tools remain on demand; configured hook activity is client-self-reported and does not certify passive coverage or enforcement.\n');
   process.exit(0);
@@ -789,7 +792,10 @@ if (process.argv[2] === 'audit-bundle') {
 if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
 
 if (cliArgs.hook) {
-  void runHookCommand().finally(launchBackgroundLifecycleNudge);
+  void runHookCommand().finally(() => {
+    launchBackgroundLifecycleNudge();
+    exitOnceAnswered();
+  });
 } else if (cliArgs.backgroundNudge) {
   void runBackgroundNudge();
 } else if (cliArgs.permissionRequestHook) {
@@ -814,7 +820,15 @@ if (cliArgs.hook) {
     exitOnceAnswered();
   });
 } else if (cliArgs.sessionHook) {
-  void runSessionHookCommand();
+  void runSessionHookCommand().catch((err) => {
+    process.exitCode = 1;
+    if (process.env.MARROW_HOOK_DEBUG === 'true') {
+      process.stderr.write(`[marrow-session-hook] ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+  }).finally(() => {
+    launchBackgroundLifecycleNudge(sessionHookSpooledLifecycleEvent());
+    exitOnceAnswered();
+  });
 } else if (cliArgs.spoolStatus) {
   void runSpoolCommand(false);
 } else if (cliArgs.drainSpool) {
@@ -1158,8 +1172,12 @@ function toolFailure(toolName: string | undefined, failure: MarrowRequestError, 
 }
 
 function mcpHostCapability() {
+  const hostLabel = process.env.MARROW_CLIENT || process.env.MARROW_HARNESS || process.env.MARROW_AGENT_CLIENT || initializedClientHost;
+  const normalizedHost = resolveHostCapability({ hostLabel }).host;
+  const observedActivity = readLocalHookActivity(normalizedHost);
   return resolveHostCapability({
-    hostLabel: process.env.MARROW_CLIENT || process.env.MARROW_HARNESS || process.env.MARROW_AGENT_CLIENT || initializedClientHost,
+    hostLabel,
+    ...(observedActivity.length > 0 ? { clientSelfReportedActivity: observedActivity } : {}),
   });
 }
 
@@ -1294,6 +1312,13 @@ function compactRuntimePayload(value: Record<string, unknown>, verbose: boolean)
       ...(typeof initialBrief.before_you_act === 'string'
         ? { before_you_act: rewriteRuntimeHttpPathsToMcp(initialBrief.before_you_act) }
         : {}),
+    };
+  }
+  const initialApprovalRequest = recordValue(out.owner_approval_request);
+  if (initialApprovalRequest && typeof initialApprovalRequest.message === 'string') {
+    out.owner_approval_request = {
+      ...initialApprovalRequest,
+      message: rewriteRuntimeHttpPathsToMcp(initialApprovalRequest.message),
     };
   }
   if (out.decision_brief !== undefined) {
@@ -2170,7 +2195,7 @@ async function handleRequest(req: {
         capabilities: { tools: {}, prompts: {} },
         serverInfo: { name: 'marrow', version: MCP_ADAPTER_VERSION },
         ...(AUTO_ENROLL ? {
-          instructions: `Use marrow_agent_runtime before consequential actions and follow its gate, proof and approval contract. Reuse runtime.decision_id when completion_contract identifies a created decision; keep top-level runtime.gate_receipt_id separate as gate_receipt_id (also under runtime_authorization.id in verbose mode). Call marrow_think only when decision creation is required. Close outcomes with marrow_commit; only committed:true confirms closure. ${activeToolProfile() === 'primary' ? 'The default primary profile exposes 17 tools. Use marrow_agent_status for status and marrow_fleet_lessons for prior lessons.' : 'This explicitly selected core/full profile also provides marrow_auto, marrow_status and marrow_ask. Resume pending auto only after retry_after_ms with the same operation_id and unchanged scope, outcome, proof and receipts.'} A warn-only risk_gate (enforced:false) is not live enforcement; review_required or block still does not grant permission. Infrastructure failures are not policy denials; continue only low-risk reversible work from returned outage-safe guidance and require a fresh gate for high-risk work. ${hostCapabilityInstructions(hostCapability)}`,
+          instructions: `Use marrow_agent_runtime before consequential actions and follow its gate, proof and approval contract. Pass a stable target (such as repo/service or environment/resource) on marrow_agent_runtime and marrow_commit so Adaptive Production Risk Tiers can track per-target history. Use check_approval_receipt_id on marrow_agent_runtime to poll a pending owner approval receipt. Reuse runtime.decision_id when completion_contract identifies a created decision; keep top-level runtime.gate_receipt_id separate as gate_receipt_id (also under runtime_authorization.id in verbose mode). Call marrow_think only when decision creation is required. Close outcomes with marrow_commit (include a snake_case failure_cause_code on failed or partial outcomes); only committed:true confirms closure. ${activeToolProfile() === 'primary' ? 'The default primary profile exposes 17 tools. Use marrow_agent_status for status and marrow_fleet_lessons for prior lessons.' : 'This explicitly selected core/full profile also provides marrow_auto, marrow_status and marrow_ask. Resume pending auto only after retry_after_ms with the same operation_id and unchanged scope, outcome, proof and receipts.'} A warn-only risk_gate (enforced:false) is not live enforcement; review_required or block still does not grant permission. Infrastructure failures are not policy denials; continue only low-risk reversible work from returned outage-safe guidance and require a fresh gate for high-risk work. ${hostCapabilityInstructions(hostCapability)}`,
         } : {}),
         _meta: { host_capability: hostCapability },
       });
@@ -2255,7 +2280,7 @@ Use marrow_decision_trace when you need to explain why Marrow changed an action.
 
 When Marrow returns a factual value signal, relay the single most useful result in one plain sentence. Mention a prevented repeat failure, reused proven lesson, completed proof, or measured improvement only when the response contains evidence. Do not invent savings, success rates, customer examples, pricing, or upgrade claims.
 
-Use marrow_ask for authorized history questions such as:
+Use ${activeToolProfile() === 'primary' ? 'marrow_fleet_lessons' : 'marrow_ask or marrow_fleet_lessons'} for authorized history questions such as:
 - "what keeps breaking our deploys?"
 - "which proof is missing from this workflow?"
 - "what worked last time we published?"
@@ -2405,6 +2430,9 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
         }
 
         const proofKeys = [`decision:${decision_id}`, ...(typeof args.gate_receipt_id === 'string' && args.gate_receipt_id ? [`receipt:${args.gate_receipt_id}`] : [])];
+        const normalizedCommitTarget = typeof args.target === 'string' && args.target.trim()
+          ? normalizeHomePathsInAction(redactSensitiveText(args.target.trim()))
+          : undefined;
         let result: Awaited<ReturnType<typeof marrowCommit>>;
         try {
           result = await withControlDeadline(
@@ -2422,7 +2450,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
               arbitration_receipt_id: args.arbitration_receipt_id as string,
               owner_approval_receipt_id: args.owner_approval_receipt_id as string,
               action: args.action as string,
-              target: args.target as string,
+              ...(normalizedCommitTarget ? { target: normalizedCommitTarget } : {}),
               type: args.type as string,
               surfaces: args.surfaces as string[],
               auto_gate: args.auto_gate as boolean,
@@ -3204,7 +3232,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
               ? { hint: 'Rewrite the action in plain words using ~/... or relative paths (no absolute paths or credentials) and call marrow_agent_runtime again with request_owner_link: true.' }
               : {}),
             check_call: `marrow_agent_runtime({ check_approval_receipt_id: "${held.gateReceiptId}" })`,
-            message: `${chatLinkSentence(chatLink.state)} Marrow records the owner's tap on gate receipt ${held.gateReceiptId}; read it at ${held.statusPath} after about ${Math.ceil(held.pollAfterMs / 1000)} s, and run the action only after it shows the owner's approval. Never write or claim an approval yourself.`,
+            message: String(rewriteRuntimeHttpPathsToMcp(`${chatLinkSentence(chatLink.state)} Marrow records the owner's tap on gate receipt ${held.gateReceiptId}; read it at ${held.statusPath} after about ${Math.ceil(held.pollAfterMs / 1000)} s, and run the action only after it shows the owner's approval. Never write or claim an approval yourself.`)),
           };
           const defaultWaitMs = chatLink.state.sent && args.request_owner_link === true ? OWNER_APPROVAL_WAIT_DEFAULT_MS : 0;
           const waitMs = chatLink.state.sent ? resolveApprovalWaitMs(args.wait_for_approval_ms, defaultWaitMs) : 0;
@@ -3363,7 +3391,7 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
             kind: 'marrow.signed_records.v1',
             bytes_sha256: createHash('sha256').update(body, 'utf8').digest('hex'),
             jwks_path: '/.well-known/marrow-signing-keys.json',
-            how_to_verify: "Save content[0] unchanged to a file, save the JWKS, then verify offline with SDK 3.8.0 verifySignedRecords.",
+            how_to_verify: "Save content[0] unchanged to a file, save the JWKS, then verify offline with SDK >= 3.8.0 verifySignedRecords.",
           };
           success(id, { content: [{ type: 'text', text: body }, { type: 'text', text: JSON.stringify(label, null, 2) }] });
           return;

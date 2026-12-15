@@ -90,7 +90,10 @@ const READ_ONLY_TOOLCHAIN_COMMANDS = [
   /^(?:npm|pnpm)\s+(?:view|info|show|ls|list|outdated|explain|why)(?:\s|$)/i,
   /^yarn\s+(?:info|list|why|outdated)(?:\s|$)/i,
 ];
-const READ_ONLY_GIT_SUBCOMMANDS = new Set(['status', 'diff', 'show', 'log', 'branch', 'rev-parse', 'ls-files', 'ls-remote']);
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  'status', 'diff', 'show', 'log', 'branch', 'rev-parse', 'ls-files', 'ls-remote',
+  'grep', 'rev-list', 'cat-file', 'merge-base', 'describe',
+]);
 const READ_ONLY_GH_COMMAND = /^(?:pr\s+(?:view|list|status|diff|checks)|issue\s+(?:view|list|status)|run\s+(?:view|list)|repo\s+view|release\s+(?:view|list)|workflow\s+(?:view|list))(?:\s|$)/i;
 const STANDARD_PROGRAM_PATH = /^\/(?:usr\/)?(?:local\/)?s?bin\/([A-Za-z0-9._-]+)$/;
 
@@ -595,8 +598,9 @@ function readOnlyProgramInvocation(program: string, args: string[]): boolean {
   if (program === 'git') {
     let index = 0;
     while (index < args.length) {
-      if (args[index] === '-C' && args[index + 1] !== undefined) index += 2;
-      else if (args[index] === '--no-pager') index += 1;
+      const arg = args[index];
+      if ((arg === '-C' || arg === '--git-dir' || arg === '--work-tree') && args[index + 1] !== undefined) index += 2;
+      else if (arg === '--no-pager' || arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) index += 1;
       else break;
     }
     const subcommand = args[index] || '';
@@ -604,6 +608,9 @@ function readOnlyProgramInvocation(program: string, args: string[]): boolean {
     if (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand)) return false;
     if (subcommand === 'branch') return gitBranchListsOnly(rest);
     if (subcommand === 'ls-remote') return !rest.some((arg) => longOptionPrefix(arg, ['upload-pack', 'exec']));
+    if (subcommand === 'grep') {
+      return !rest.some((arg) => /^-[A-Za-z]*O/.test(arg) || longOptionPrefix(arg, ['open-files-in-pager', 'output', 'ext-diff']));
+    }
     return !rest.some((arg) => longOptionPrefix(arg, ['output', 'ext-diff']));
   }
   if (program === 'gh') return READ_ONLY_GH_COMMAND.test(args.join(' '));

@@ -271,7 +271,8 @@ test('MB1: a held receipt with a person present (host elicitation) makes exactly
     assert.match(first.json.owner_approval_request.message, SENT_TEXT);
     assert.equal(first.json.owner_approval_request.state, 'sent');
     assert.equal(first.json.owner_approval_request.channel, 'telegram');
-    assert.match(first.json.owner_approval_request.message, /read it at \/v1\/agent\/gate-receipts\/gate-held\/owner-approval after about 1 s/);
+    assert.match(first.json.owner_approval_request.message, /read it at marrow_agent_runtime\(\{ check_approval_receipt_id: "gate-held" \}\) after about 1 s/);
+    assert.equal(first.json.owner_approval_request.message.includes('/v1/agent/gate-receipts/'), false);
     assert.match(first.json.owner_approval_request.message, /Never write or claim an approval yourself\.$/);
     assert.equal(first.json.exact_next_action, 'Obtain explicit owner approval before this action runs.');
     // A repeat call, the status polls and a retry on the same receipt send none.

@@ -21,6 +21,7 @@ export declare class MarrowRequestError extends Error {
     readonly currentPlan: string | null;
     readonly requiredFeature: string | null;
     readonly missingFields: string[];
+    readonly cfRay: string | null;
     readonly pendingReceipt?: PendingWriteReceipt;
     readonly allowedAgentIds?: string[];
     constructor(input: {
@@ -35,6 +36,7 @@ export declare class MarrowRequestError extends Error {
         currentPlan?: string | null;
         requiredFeature?: string | null;
         missingFields?: string[];
+        cfRay?: string | null;
         pendingReceipt?: PendingWriteReceipt;
         allowedAgentIds?: unknown;
     });

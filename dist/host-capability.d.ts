@@ -1,4 +1,7 @@
 export declare const NATIVE_HOOK_ACTIVITY: readonly ["native_hooks:prompt", "native_hooks:pre_action", "native_hooks:action_result", "native_hooks:session_end"];
+/** Antigravity installs PreToolUse, PostToolUse, and Stop (no prompt hook or separate PostToolUseFailure). */
+export declare const ANTIGRAVITY_NATIVE_HOOK_ACTIVITY: readonly ["native_hooks:pre_action", "native_hooks:action_result", "native_hooks:session_end"];
+export declare function expectedNativeHookStagesForHost(host: string): readonly string[];
 export type MarrowCoverageMode = 'tools_only_on_demand';
 export interface HostCapabilityInput {
     /** Display-only hint supplied at the adapter edge. It never grants coverage. */

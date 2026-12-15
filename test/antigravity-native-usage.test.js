@@ -247,9 +247,16 @@ test('rejects subagent, traversal, cross-conversation path, symlink, group-writa
     fs.truncateSync(f.file, ANTIGRAVITY_USAGE_LIMITS.fileBytes + 1);
     assert.equal(observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot }).reason, 'transcript_size_limit');
 
-    // Oversized line rejected
+    // Oversized single lines are skipped instead of aborting the whole turn; total line count limit still enforces cap
     f.write();
     fs.appendFileSync(f.file, 'x'.repeat(ANTIGRAVITY_USAGE_LIMITS.lineBytes + 1) + '\n');
+    fs.appendFileSync(f.file, JSON.stringify(plannerRow({ step_index: 99, content: 'y'.repeat(ANTIGRAVITY_USAGE_LIMITS.lineBytes + 1) })) + '\n');
+    const withOversizedLines = observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot });
+    assert.equal(withOversizedLines.reason, 'observed_delta');
+    assert.equal(withOversizedLines.checkpoint.last_step_index, 1);
+
+    // Exceeding total line count in tail still returns transcript_line_limit
+    fs.writeFileSync(f.file, '{}\n'.repeat(ANTIGRAVITY_USAGE_LIMITS.lines + 5), { mode: 0o644 });
     assert.equal(observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot }).reason, 'transcript_line_limit');
   } finally {
     f.close();

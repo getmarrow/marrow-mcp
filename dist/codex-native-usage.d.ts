@@ -4,7 +4,7 @@ export declare const CODEX_USAGE_LIMITS: {
     readonly tailBytes: number;
     readonly lineBytes: number;
     readonly lines: 2048;
-    readonly readMs: 50;
+    readonly readMs: 200;
     readonly submitTimeoutMs: 3000;
 };
 type Counters = [number, number, number, number, number, number | null];

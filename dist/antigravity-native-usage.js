@@ -9,6 +9,7 @@ const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const node_perf_hooks_1 = require("node:perf_hooks");
 const index_1 = require("./index");
+const habit_loop_copy_1 = require("./habit-loop-copy");
 const model_usage_1 = require("./model-usage");
 const passive_usage_status_1 = require("./passive-usage-status");
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -20,9 +21,35 @@ exports.ANTIGRAVITY_USAGE_LIMITS = {
     tailBytes: 512 * 1024,
     lineBytes: 64 * 1024,
     lines: 2048,
-    readMs: 50,
+    readMs: 200,
     submitTimeoutMs: 3_000,
 };
+function inferAntigravityProvider(model) {
+    if (/^gemini(?:[-_.]|$)/i.test(model))
+        return 'google';
+    if (/^claude(?:[-_.]|$)/i.test(model))
+        return 'anthropic';
+    if (/^(?:gpt|o1|o3|o4)(?:[-_.]|$)/i.test(model))
+        return 'openai';
+    return undefined;
+}
+function verifiedFirstPartyBillingHost(provider, endpoint) {
+    if (!provider || !endpoint)
+        return undefined;
+    try {
+        const parsed = new URL(endpoint);
+        if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password)
+            return undefined;
+        if (provider === 'google' && parsed.hostname === 'generativelanguage.googleapis.com')
+            return 'first_party';
+        if (provider === 'anthropic' && parsed.hostname === 'api.anthropic.com')
+            return 'first_party';
+        if (provider === 'openai' && parsed.hostname === 'api.openai.com')
+            return 'first_party';
+    }
+    catch { /* Billing host remains unknown without verified endpoint evidence. */ }
+    return undefined;
+}
 const asRecord = (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 const hash = (v) => (0, node_crypto_1.createHash)('sha256').update(JSON.stringify(v)).digest('hex');
 const isNonNegInt = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -199,9 +226,9 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
         for (const line of lines) {
             if (node_perf_hooks_1.performance.now() - started > exports.ANTIGRAVITY_USAGE_LIMITS.readMs)
                 return { reason: 'transcript_time_limit' };
-            if (Buffer.byteLength(line, 'utf8') > exports.ANTIGRAVITY_USAGE_LIMITS.lineBytes)
-                return { reason: 'transcript_line_limit' };
             if (!line || !line.includes('"PLANNER_RESPONSE"'))
+                continue;
+            if (Buffer.byteLength(line, 'utf8') > exports.ANTIGRAVITY_USAGE_LIMITS.lineBytes)
                 continue;
             let parsed;
             try {
@@ -285,7 +312,9 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
             const totalTokens = sumInput + sumCacheRead + sumOutput;
             if (!Number.isSafeInteger(totalTokens) || totalTokens <= 0)
                 return { reason: 'invalid_counters' };
-            const provider = /^gemini-/i.test(model) ? 'google' : undefined;
+            const provider = inferAntigravityProvider(model);
+            const captureContext = (0, habit_loop_copy_1.modelUsageCaptureContextFromEnv)();
+            const billingHost = verifiedFirstPartyBillingHost(provider, captureContext.endpoint);
             const usageEventId = `antigravity-native:${hash([conversationId, model, minStep, maxStep, sumInput, sumCacheRead, sumOutput])}`;
             const normalized = (0, model_usage_1.normalizeModelUsage)({
                 ...(provider ? { provider } : {}),
@@ -301,6 +330,9 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
                 source: 'antigravity_native_usage',
                 marrow_intervention: 'passive_model_usage_capture',
                 action_type: 'model',
+                ...(billingHost ? { billing_host: billingHost } : {}),
+                ...(captureContext.billing_mode ? { billing_mode: captureContext.billing_mode } : {}),
+                ...(captureContext.pricing_dimensions ? { pricing_dimensions: captureContext.pricing_dimensions } : {}),
                 occurred_at: latestIso,
             });
             usages.push(normalized);

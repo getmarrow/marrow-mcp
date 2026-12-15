@@ -20,7 +20,7 @@ export const CLAUDE_USAGE_LIMITS = {
   tailBytes: 1024 * 1024,
   lineBytes: 256 * 1024,
   lines: 4096,
-  readMs: 100,
+  readMs: 200,
   submitTimeoutMs: 3_000,
 } as const;
 
@@ -221,7 +221,7 @@ export function observeClaudeNativeUsage(
     for (const line of lines) {
       if (performance.now() - started > CLAUDE_USAGE_LIMITS.readMs) return { reason: 'transcript_time_limit' };
       if (!line || !line.includes('"assistant"') || !line.includes('"usage"')) continue;
-      if (Buffer.byteLength(line, 'utf8') > CLAUDE_USAGE_LIMITS.lineBytes) return { reason: 'transcript_line_limit' };
+      if (Buffer.byteLength(line, 'utf8') > CLAUDE_USAGE_LIMITS.lineBytes) continue;
 
       let parsed: Record<string, unknown> | null;
       try {

@@ -54,6 +54,8 @@ const lifecycle_spool_1 = require("./lifecycle-spool");
 const control_state_1 = require("./control-state");
 const control_notice_1 = require("./control-notice");
 const runtime_contract_1 = require("./runtime-contract");
+const hook_activity_1 = require("./hook-activity");
+const pending_decisions_1 = require("./pending-decisions");
 const host_approval_1 = require("./host-approval");
 const control_routes_1 = require("./control-routes");
 const owner_bypass_1 = require("./owner-bypass");
@@ -464,11 +466,15 @@ function ownerApprovalPrompt(harness, event, env = process.env) {
     }
     return { available: true, unavailableReason: '' };
 }
-/** Claude Code modes and entrypoints in which an "ask" reaches nobody (auto, bypassPermissions, dontAsk; claude -p and the Agent SDKs). */
+/** Claude Code modes and entrypoints, and Antigravity/CI headless flags, in which an "ask" reaches nobody. */
 function noPersonAtPrompt(event, env = process.env) {
     const mode = typeof event.permission_mode === 'string' ? event.permission_mode : '';
     const entrypoint = typeof env.CLAUDE_CODE_ENTRYPOINT === 'string' ? env.CLAUDE_CODE_ENTRYPOINT : '';
-    return mode === 'auto' || mode === 'bypassPermissions' || mode === 'dontAsk' || HEADLESS_CLAUDE_ENTRYPOINTS.has(entrypoint);
+    return mode === 'auto'
+        || mode === 'bypassPermissions'
+        || mode === 'dontAsk'
+        || HEADLESS_CLAUDE_ENTRYPOINTS.has(entrypoint)
+        || antigravityHeadlessMarker(env) !== null;
 }
 function boundedText(value, limit) {
     return String(value ?? '')
@@ -799,6 +805,55 @@ const NARROWED_WORDS = /\bjq\b|\bps\b|\bset\b|proc/i;
 const EXPANSION = /[$`{]/;
 const ONE_NAME_READ = /\bprocess\.env\.(?!(?:items|keys|copy)\b)([A-Za-z_]\w*)/g;
 const PLAIN_GIT = /^\s*git\s[^$`;&|<>(){}\\\n]*$/;
+const PS_VALUE_LONG_FLAGS = new Set([
+    '--format', '--sort', '--pid', '--ppid', '--sid', '--quick-pid',
+    '--user', '--User', '--group', '--Group', '--tty', '--cols', '--columns', '--lines', '--width',
+]);
+function psMayPrintEnvironment(fromPs) {
+    const tokens = fromPs.replace(/[;|&()]/g, ' $& ').split(/\s+/);
+    let inPs = false;
+    let skipNext = false;
+    for (const token of tokens) {
+        if (!token)
+            continue;
+        if (token === ';' || token === '|' || token === '&' || token === '(' || token === ')') {
+            inPs = false;
+            skipNext = false;
+            continue;
+        }
+        if (!inPs) {
+            const lower = token.toLowerCase();
+            if (lower === 'ps' || lower.endsWith('/ps')) {
+                inPs = true;
+                skipNext = false;
+            }
+            continue;
+        }
+        if (skipNext) {
+            skipNext = false;
+            continue;
+        }
+        if (token.startsWith('--')) {
+            if (PS_VALUE_LONG_FLAGS.has(token))
+                skipNext = true;
+            continue;
+        }
+        if (token.startsWith('-')) {
+            if (token.includes('E'))
+                return true;
+            if (/[oCuUgGptFO]$/.test(token))
+                skipNext = true;
+            continue;
+        }
+        if (/^[A-Za-z]+$/.test(token)) {
+            if (/[eE]/.test(token))
+                return true;
+            if (token.endsWith('o') || token.endsWith('O'))
+                skipNext = true;
+        }
+    }
+    return false;
+}
 /** False for a command that cannot print the environment: the keyed hook then never loads the mapper for it. */
 function mayPrintEnvironment(command) {
     // An ANSI-C quote can spell a word in escapes.
@@ -813,9 +868,9 @@ function mayPrintEnvironment(command) {
         return true;
     if (globInFolderPart(words))
         return true;
-    // `ps` with an `e` or `E` anywhere after the first `ps` (an `e` after a later `ps` is after the first one too: one scan, no backtracking).
+    // `ps` with BSD `e` (non-dashed) or `-E` prints environment; POSIX `ps -ef` / `ps -e` does not.
     const ps = /\bps\b/i.exec(words);
-    if (ps && /[eE]/.test(words.slice(ps.index + 2)))
+    if (ps && psMayPrintEnvironment(words.slice(ps.index)))
         return true;
     return EXPANSION.test(text) && NARROWED_WORDS.test(text);
 }
@@ -1329,7 +1384,7 @@ function grokPreActionHookOutput(result) {
         ? { decision: 'deny', reason: 'Marrow blocked this protected action.' }
         : { decision: 'allow' };
 }
-function antigravityPreActionHookOutput(result) {
+function antigravityPreActionHookOutput(result, prompt = NO_OWNER_PROMPT) {
     if (isMarrowOutage(result))
         return { decision: 'allow' };
     const { runtime, permit, protectedRisk } = result;
@@ -1340,7 +1395,10 @@ function antigravityPreActionHookOutput(result) {
             ? runtime.runtime_authorization.id
             : null;
     if (verdict) {
-        return { decision: 'deny', reason: gateDecisionMessage(verdict, false, NO_OWNER_PROMPT, receiptId) };
+        const effectivePrompt = verdict.kind === 'review' && prompt.available
+            ? { available: false, unavailableReason: 'this Marrow service did not offer a chat or terminal approval for this hold' }
+            : prompt;
+        return { decision: 'deny', reason: gateDecisionMessage(verdict, false, effectivePrompt, receiptId) };
     }
     if (protectedRisk && (!runtime || !permit?.verified)) {
         return {
@@ -1411,7 +1469,7 @@ legacyServiceAsk = false) {
     if (harness === 'grok')
         return grokPreActionHookOutput(result);
     if (harness === 'antigravity')
-        return antigravityPreActionHookOutput(result);
+        return antigravityPreActionHookOutput(result, prompt);
     if (isMarrowOutage(result)) {
         return {
             hookSpecificOutput: {
@@ -1470,6 +1528,14 @@ legacyServiceAsk = false) {
         };
     }
     if (!runtime?.risk_gate) {
+        if (result.failure === 'unavailable' && result.enforcementError === EDGE_REFUSAL_TEXT) {
+            return {
+                hookSpecificOutput: {
+                    hookEventName: 'PreToolUse',
+                    additionalContext: "Marrow's network edge refused this request (HTTP 403); continuing unprotected action without live runtime guidance.",
+                },
+            };
+        }
         return {};
     }
     return {
@@ -1781,7 +1847,7 @@ async function runPreActionHook(input, watch) {
             else {
                 const raw = stdin.raw.trim();
                 rawEvent = raw ? JSON.parse(raw) : {};
-                event = (0, hook_contract_1.normalizeHookEventPayload)(rawEvent);
+                event = rawEvent;
             }
         }
         catch {
@@ -1995,6 +2061,7 @@ async function runPreActionHook(input, watch) {
         }, identity.harness);
         return;
     }
+    (0, hook_activity_1.recordLocalHookActivity)({ host: identity.harness, stage: 'native_hooks:pre_action' });
     const holdContext = {
         apiKey: resolved.apiKey,
         baseUrl,
@@ -2093,22 +2160,47 @@ async function runPreActionHook(input, watch) {
     // "offline, allowed". Routine actions keep the outage policy (failure_mode low_risk_behavior).
     const reach = { gateAnswered: false };
     const highRisk = classified.protected || classified.risk === 'high';
+    const stripCommandTextForEdgeRetry = (candidate) => {
+        const stripped = (0, normalized_action_1.withoutSentText)(candidate);
+        if (stripped !== candidate)
+            return stripped;
+        const candidateInput = candidate.tool_input;
+        if (candidateInput && typeof candidateInput === 'object' && typeof candidateInput.command === 'string') {
+            const { command: _cmd, ...rest } = candidateInput;
+            return { ...candidate, tool_input: rest };
+        }
+        return candidate;
+    };
     const control = async (signal) => {
-        const runtime = await (0, script_attach_1.runtimeWithScripts)(runtimeAction, scripts, (action) => timed('runtime', () => (0, index_1.marrowAgentRuntime)(resolved.apiKey, baseUrl, {
-            action: classified.action,
-            target: classified.target,
-            type: classified.type,
-            role: classified.role,
-            surfaces: classified.surfaces,
-            // The correlation this call's PreToolUse record and hold carry, so Marrow can join the call's result to this decision.
-            ...{ correlation_id: correlation },
-            // The exact command or tool call (secrets removed), so Marrow binds the
-            // gate and any approval to this action, not to its coarse class.
-            normalized_action: action,
-            // Without a risk level the runtime may take its low-risk fast path, whose
-            // non-durable fast_gate receipt can never back an action permit.
-            ...(enforcementRequired ? { risk_level: classified.risk } : {}),
-        }, sessionId, agentId, signal)));
+        const runtime = await (0, script_attach_1.runtimeWithScripts)(runtimeAction, scripts, async (initialAction) => {
+            const sendOnce = (action) => timed('runtime', () => (0, index_1.marrowAgentRuntime)(resolved.apiKey, baseUrl, {
+                action: classified.action,
+                target: classified.target,
+                type: classified.type,
+                role: classified.role,
+                surfaces: classified.surfaces,
+                // The correlation this call's PreToolUse record and hold carry, so Marrow can join the call's result to this decision.
+                ...{ correlation_id: correlation },
+                // The exact command or tool call (secrets removed), so Marrow binds the
+                // gate and any approval to this action, not to its coarse class.
+                normalized_action: action,
+                // Without a risk level the runtime may take its low-risk fast path, whose
+                // non-durable fast_gate receipt can never back an action permit.
+                ...(enforcementRequired ? { risk_level: classified.risk } : {}),
+            }, sessionId, agentId, signal));
+            try {
+                return await sendOnce(initialAction);
+            }
+            catch (error) {
+                if (error instanceof request_reliability_1.MarrowRequestError && error.code === 'edge_access_denied') {
+                    const hashOnlyAction = stripCommandTextForEdgeRetry(initialAction);
+                    if (hashOnlyAction !== initialAction) {
+                        return await sendOnce(hashOnlyAction);
+                    }
+                }
+                throw error;
+            }
+        });
         reach.gateAnswered = true;
         const heldIds = [...new Set([runtime.decision_id, runtime.completion_contract?.decision_id, runtime.runtime_authorization?.decision_id]
                 .filter((value) => typeof value === 'string' && SAFE_DECISION_ID.test(value)))];
@@ -2363,5 +2455,29 @@ async function runPreActionHook(input, watch) {
     const emitted = emitDecision(result, identity.harness, claudePrompt);
     if (emitted.denied && !result.outage) {
         await closeDeniedDecision(resolved.apiKey, baseUrl, held, emitted.reason, sessionId, agentId, Math.max(250, Math.min(exports.DENIED_DECISION_CLOSE_TIMEOUT_MS, (0, host_approval_1.remainingMs)(holdContext))));
+    }
+    else if (!emitted.denied && !result.outage && result.runtime && held.decisionId) {
+        // Remember durable allowed/warned PreToolUse decisions locally so PostToolUse / PostToolUseFailure
+        // commits their real terminal outcome instead of leaving ~70% of decisions unclosed.
+        const validGateReceipt = held.gateReceiptId && !(0, runtime_contract_1.isOutcomeObservationOnlyCorrelationId)(held.gateReceiptId)
+            ? held.gateReceiptId
+            : null;
+        const proofRequired = result.runtime.proof_pack?.required === true || result.runtime.proof_pack?.enforced === true;
+        const proofFields = Array.isArray(result.runtime.proof_pack?.fields)
+            ? result.runtime.proof_pack.fields.filter((f) => typeof f === 'string' && f.trim().length > 0).slice(0, 16)
+            : [];
+        (0, pending_decisions_1.recordPendingDecision)({ apiKey: resolved.apiKey, baseUrl, agentId }, {
+            decisionId: held.decisionId,
+            gateReceiptId: validGateReceipt,
+            sessionId,
+            toolUseId,
+            correlation,
+            actionHash: target,
+            action: classified.action,
+            target: classified.target,
+            actionType: classified.type,
+            proofRequired,
+            proofFields,
+        });
     }
 }

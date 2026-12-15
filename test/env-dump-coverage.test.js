@@ -215,7 +215,7 @@ test('the filter words: what it reads closely, and what no spelling can hide', (
   for (const cmd of ['x=; set $x', 'set "$@"', 'jq -n $f', 'a=p; b=s; ps $x', 'echo {p,q}s e; ps']) assert.equal(loads(cmd), true, cmd);
   // ps: an e or E after it
   for (const cmd of ['ps e', 'ps auxe', 'ps -E', 'ps eww', 'sudo ps e', 'docker run x ps e', 'ps aux; ps e']) assert.equal(loads(cmd), true, cmd);
-  for (const cmd of ['ps aux', 'docker ps', 'docker ps -a', 'ps -p 1']) assert.equal(loads(cmd), false, cmd);
+  for (const cmd of ['ps aux', 'ps -ef', 'ps -ef | grep node', 'ps -e', 'docker ps', 'docker ps -a', 'ps -p 1']) assert.equal(loads(cmd), false, cmd);
   // jq: env in the text
   for (const cmd of ['jq -n env', "jq -n '$ENV'", "jq 'env|keys' x.json", 'jq -n env-1', 'jq -f - <<EOF\nenv\nEOF']) assert.equal(loads(cmd), true, cmd);
   for (const cmd of ["jq '.name' package.json", 'jq -r .version package.json', "jq -c '.a | keys' x.json"]) assert.equal(loads(cmd), false, cmd);
@@ -293,7 +293,7 @@ const MUTANTS = [
   { id: 'part B: operand that is a command line holding env', file: 'seatbelt/env-dump.js', edit: text('(/\\s/.test(word) && /\\b(?:env|printenv)\\b/.test(word))', 'false'), killers: ["perl -e 'system(shift)' 'sh -c env'"] },
   { id: 'part B: positional parameters of sh -c', file: 'seatbelt/mapper.js', edit: off('positionalCommands'), killers: ["sh -c '\"$@\"' _ env", "bash -c 'exec \"$@\"' x printenv", "bash -c 'for c; do \"$c\"; done' _ env"], keyedOnly: true },
   { id: 'filter: bare set', file: 'hook-pre-action.js', edit: text('|\\bset\\b(?=', '|\\bsetX\\b(?='), killers: ['set', 'true; set | sort'], keyedOnly: true },
-  { id: 'filter: ps with e', file: 'hook-pre-action.js', edit: text('/[eE]/.test(words.slice(ps.index + 2))', 'false'), killers: ['ps e', 'ps -E'], keyedOnly: true },
+  { id: 'filter: ps with e', file: 'hook-pre-action.js', edit: text('psMayPrintEnvironment(words.slice(ps.index))', 'false'), killers: ['ps e', 'ps -E'], keyedOnly: true },
   { id: 'filter: /proc folder', file: 'hook-pre-action.js', edit: text('|\\bproc\\b|', '|\\bprocX\\b|'), killers: ['grep -ra . /proc/self/'], keyedOnly: true },
   { id: 'filter: computed process name', file: 'hook-pre-action.js', edit: text('|\\bprocess\\s*(?:\\?\\.\\s*)?\\[', ''), killers: ["node -e \"const e = process['en' + 'v']; console.log(e)\""], keyedOnly: true },
   { id: 'keyed asks the mapper', file: 'hook-pre-action.js', edit: text('isSecretMaterialAccessAsNamed)(event, printsEnvironment)', 'isSecretMaterialAccessAsNamed)(event)'), killers: ['bash -c env', 'compgen -e'], keyedOnly: true },

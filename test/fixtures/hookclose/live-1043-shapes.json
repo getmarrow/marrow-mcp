@@ -3,12 +3,12 @@
   "decision_id": "rtdec_57b03c9523ad9f11a2a3db43bfaf60c1c45a805c",
   "gate_receipt_id": "gate-rtdec57b03c95-104309",
   "decline": {
-    "pre": { "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_01LIVE1043090000000000001", "tool_input": { "command": "git merge-base origin/master HEAD", "description": "read the merge base" } },
+    "pre": { "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_01LIVE1043090000000000001", "tool_input": { "command": "git fetch origin master", "description": "fetch latest master" } },
     "transcript_kind": "user-rejected",
     "settle_points": ["Stop", "SessionStart", "UserPromptSubmit"]
   },
   "record": {
-    "pre": { "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_01LIVE1045460000000000001", "tool_input": { "command": "git merge-base origin/master HEAD", "description": "read the merge base" } },
+    "pre": { "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_01LIVE1045460000000000001", "tool_input": { "command": "git fetch origin master", "description": "fetch latest master" } },
     "post": { "hook_event_name": "PostToolUse", "tool_response": { "stdout": "0000000000000000000000000000000000000000", "stderr": "", "interrupted": false, "isImage": false } }
   }
 }
