@@ -24,12 +24,12 @@
       ]
     }
   ],
-  "version": "3.9.131",
+  "version": "3.9.132",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@getmarrow/mcp",
-      "version": "3.9.131",
+      "version": "3.9.132",
       "transport": {
         "type": "stdio"
       },

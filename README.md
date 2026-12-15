@@ -215,7 +215,17 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.131
+## What's New in v3.9.132
+
+Cloudflare edge 403 hash-only fallback with `cf-ray` visibility, `PostToolUse` outcome closure for allowed/warned `PreToolUse` decisions with Antigravity proof-pack handoff and exit-code failure detection, passive token usage resilience across >64 KB lines, `Stop`/`PostToolUse` exit hygiene & 2.5 s timeout, hardened read-only `git` & `ps` guards, truthful `host_capability` alignment, coherent `risk_gate` after owner approval wait, lazy `@getmarrow/sdk@3.9.0`, and Adaptive Production Risk Tiers guidance.
+
+- **Edge HTTP 403 WAF resilience & `cf-ray` visibility:** stores sanitized `cf-ray` on `MarrowRequestError` and `structuredRequestFailure`, retries `PreToolUse` `/v1/agent/runtime` once with hash-only `normalized_action` on `edge_access_denied` for both protected and routine commands, and surfaces a non-blocking notice on persistent unprotected 403.
+- **Allowed/warned `PreToolUse` outcome closure & Antigravity `PostToolUse` parity:** tracks durable `decision_id` + `gate_receipt_id` in a private (`0600`), bounded, key-isolated local store so `PostToolUse` / `PostToolUseFailure` commits real terminal outcomes (with transient retry spooling), detects non-zero exit codes in Antigravity `run_command` `result` as `success: false`, and enables Antigravity and Gemini proof-pack handoff via `hookSpecificOutput.additionalContext`.
+- **Passive token usage resilience & provider normalization:** skips >64 KB lines instead of aborting turns with `transcript_line_limit` across Antigravity, Claude Code, and Codex, raises `readMs` to `200` ms, and maps Gemini/Claude/OpenAI providers with `token_semantics: 'disjoint'` and verified first-party `billing_host` only.
+- **`Stop` & `PostToolUse` exit hygiene, `host_capability`, and hardened guards:** calls `exitOnceAnswered()` after `hook` and `sessionHook`, raises `SESSION_END_TIMEOUT_MS` to `2500` ms, wires `client_self_reported` local hook activity into `mcpHostCapability()` with Antigravity's 3 real hook stages (`PreToolUse`, `PostToolUse`, `Stop`), expands read-only `git` (`--git-dir`/`--work-tree`, `grep`, `rev-list`, `cat-file`, `merge-base`, `describe`) with hardened `-O`/`-f` and `ps` env-dump guards, updates `risk_gate`/`completion_contract` coherently on verified owner approval wait, lazy-loads `@getmarrow/sdk@3.9.0`, normalizes `marrow_commit` `target`, and adds Adaptive Production Risk Tiers guidance.
+- Version 3.9.132 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.9.0; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.131 and still apply.
 
 Verified Antigravity `run_command` command-text forwarding with `PostToolUse` hash parity, `target` & Adaptive Production Risk proof forwarding on `marrow_agent_runtime`, structured `owner_approval_request.check_call`, and CI flake hardening while preserving all fail-closed security invariants.
 
