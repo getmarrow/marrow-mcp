@@ -706,6 +706,7 @@ test('H5: read-only git policy handles --git-dir, --work-tree, and grep/rev-list
     'git --work-tree=/tmp/wt --git-dir=/tmp/repo.git diff --stat',
     'git --work-tree /tmp/wt status',
     'git grep -n "hello" src/',
+    'git grep -f patterns.txt foo',
     'git rev-list --count HEAD',
     'git cat-file -t HEAD',
     'git merge-base HEAD origin/master',
@@ -719,7 +720,12 @@ test('H5: read-only git policy handles --git-dir, --work-tree, and grep/rev-list
 
   const nonReadOnlyCmds = [
     'git grep -O sh pattern',
+    "git grep -1O'sh -c id' pattern",
+    'git grep -0O/bin/sh pattern',
     'git grep --open-files-in-pager=sh pattern',
+    'git grep -f.env foo',
+    'git grep -if.env foo',
+    'git grep -f .env foo',
     'git --git-dir=/tmp/repo.git push origin master',
     'git --work-tree=/tmp/wt checkout -f',
   ];
@@ -727,6 +733,7 @@ test('H5: read-only git policy handles --git-dir, --work-tree, and grep/rev-list
     const c = classifyTool(bash(cmd));
     assert.equal(c.readOnly, false, `expected readOnly=false for: ${cmd}`);
   }
+  assert.equal(classifyTool(bash('git grep -f .env foo')).protected, true);
 });
 
 test('M1 + M2 + M3: antigravityPreActionHookOutput forwards prompt, ps -ef skips seatbelt mapper, and Antigravity headless markers are honored', () => {
@@ -747,12 +754,18 @@ test('M1 + M2 + M3: antigravityPreActionHookOutput forwards prompt, ps -ef skips
   assert.equal(interactiveOut.decision, 'deny');
   assert.equal(interactiveOut.reason.includes('()'), false);
 
-  // M2: Linux ps -ef and pipes do not trigger environment mapper load; BSD ps e / ps -E still do.
-  for (const benign of ['ps -ef', 'ps -ef | grep node', 'ps -e', 'ps -eo pid,args', 'ps aux', 'ps -fp 1']) {
+  // M2: Linux ps -ef and pipes do not trigger environment mapper load; BSD ps e / ps -E and flag edge cases still do.
+  for (const benign of ['ps -ef', 'ps -ef | grep node', 'ps -e', 'ps -eo pid,args', 'ps aux', 'ps -fp 1', 'ps -ef\necho hello']) {
     assert.equal(mayPrintEnvironment(benign), false, `expected false for: ${benign}`);
   }
-  for (const envDump of ['ps e', 'ps eww', 'ps auxe', 'ps -E', 'ps -eE', 'ps aux; ps e', 'ps -ef;ps e']) {
+  for (const envDump of [
+    'ps e', 'ps eww', 'ps auxe', 'ps -E', 'ps -eE', 'ps aux; ps e', 'ps -ef;ps e',
+    'ps -F eww', 'ps -eF auxe', 'ps -uroot eww', 'ps -umajinbuu eww', 'ps -Ccat eww', 'ps -ef\nps e',
+  ]) {
     assert.equal(mayPrintEnvironment(envDump), true, `expected true for: ${envDump}`);
+    const classified = classifyTool({ tool_name: 'Bash', tool_input: { command: envDump } });
+    assert.equal(classified.protected, true, `expected protected=true for: ${envDump}`);
+    assert.equal(classified.readOnly, false, `expected readOnly=false for: ${envDump}`);
   }
 
   // M3: noPersonAtPrompt honors Antigravity headless env flags

@@ -698,7 +698,7 @@ function readOnlyProgramInvocation(program, args) {
         if (subcommand === 'ls-remote')
             return !rest.some((arg) => longOptionPrefix(arg, ['upload-pack', 'exec']));
         if (subcommand === 'grep') {
-            return !rest.some((arg) => /^-[A-Za-z]*O/.test(arg) || longOptionPrefix(arg, ['open-files-in-pager', 'output', 'ext-diff']));
+            return !rest.some((arg) => /^-[^-]*O/.test(arg) || /^-[^-]*f./.test(arg) || longOptionPrefix(arg, ['open-files-in-pager', 'output', 'ext-diff']));
         }
         return !rest.some((arg) => longOptionPrefix(arg, ['output', 'ext-diff']));
     }

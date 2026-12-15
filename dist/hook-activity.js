@@ -143,7 +143,7 @@ function recordLocalHookActivity(input) {
     const serialized = JSON.stringify(snapshot);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_FILE_BYTES)
         return;
-    const suffix = (0, node_crypto_1.createHash)('sha256').update(`${process.pid}:${nowMs}:${Math.random()}`).digest('hex').slice(0, 8);
+    const suffix = (0, node_crypto_1.randomBytes)(4).toString('hex');
     const tmp = `${file}.${process.pid}.${suffix}.tmp`;
     try {
         (0, node_fs_1.writeFileSync)(tmp, serialized, { mode: 0o600, flag: 'wx' });

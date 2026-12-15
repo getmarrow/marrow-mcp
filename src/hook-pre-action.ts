@@ -915,13 +915,14 @@ const PS_VALUE_LONG_FLAGS = new Set([
   '--format', '--sort', '--pid', '--ppid', '--sid', '--quick-pid',
   '--user', '--User', '--group', '--Group', '--tty', '--cols', '--columns', '--lines', '--width',
 ]);
+const PS_VALUE_SHORT_FLAGS = 'oCuUgGptO';
 function psMayPrintEnvironment(fromPs: string): boolean {
-  const tokens = fromPs.replace(/[;|&()]/g, ' $& ').split(/\s+/);
+  const tokens = fromPs.replace(/[;|&()\n]/g, ' $& ').split(/[ \t\r]+/);
   let inPs = false;
   let skipNext = false;
   for (const token of tokens) {
     if (!token) continue;
-    if (token === ';' || token === '|' || token === '&' || token === '(' || token === ')') {
+    if (token === ';' || token === '|' || token === '&' || token === '(' || token === ')' || token === '\n') {
       inPs = false;
       skipNext = false;
       continue;
@@ -943,8 +944,14 @@ function psMayPrintEnvironment(fromPs: string): boolean {
       continue;
     }
     if (token.startsWith('-')) {
-      if (token.includes('E')) return true;
-      if (/[oCuUgGptFO]$/.test(token)) skipNext = true;
+      for (let i = 1; i < token.length; i += 1) {
+        const ch = token[i];
+        if (ch === 'E') return true;
+        if (PS_VALUE_SHORT_FLAGS.includes(ch)) {
+          skipNext = i === token.length - 1;
+          break;
+        }
+      }
       continue;
     }
     if (/^[A-Za-z]+$/.test(token)) {
