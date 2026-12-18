@@ -66,6 +66,7 @@ import {
   ownerApprovalStatusPath,
   ownerLinkPolicy,
   runtimeDecisionMatchesAutoScope,
+  isDegradedGateReceiptId,
   isOutcomeObservationOnlyCorrelationId,
   isOutcomeObservationOnlyRuntime,
   normalizeRuntimeResult,
@@ -1202,6 +1203,9 @@ export async function marrowCommit(
   ] as const) {
     if (isOutcomeObservationOnlyCorrelationId(value)) {
       throw new TypeError(`An observation-only runtime correlation cannot be used as ${field} or approval evidence.`);
+    }
+    if (isDegradedGateReceiptId(value)) {
+      throw new TypeError(`A degraded non-authoritative gate receipt cannot be used as ${field} or approval evidence.`);
     }
   }
 

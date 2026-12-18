@@ -290,8 +290,7 @@ function emitHookOutput(harness, output, deniedText) {
 }
 exports.DEGRADED_GATE_NO_AUTHORITY_TEXT = 'Marrow governance is temporarily degraded and could not issue a durable gate receipt, so this action was denied. Do not try to approve this degraded hold; retry once governance recovers.';
 function isDegradedGateNoAuthority(runtime) {
-    return runtime?.runtime_authorization?.kind === 'degraded_gate_no_authority'
-        || runtime?.gate_receipt?.kind === 'degraded_gate_no_authority';
+    return (0, runtime_contract_1.hasDegradedGateNoAuthorityMarker)(runtime);
 }
 function degradedGateNoAuthorityMessage(runtime) {
     const reason = heldReasonText(runtime?.risk_gate?.reasons);
@@ -1623,6 +1622,7 @@ async function closeDeniedDecision(apiKey, baseUrl, held, reason, sessionId, age
     const outcome = boundedText(`denied by Marrow pre-action gate: ${reason || 'no reason was returned'}`, 500);
     const controller = new AbortController();
     let timer;
+    const gateReceiptId = held.gateReceiptId && !(0, runtime_contract_1.isDegradedGateReceiptId)(held.gateReceiptId) ? held.gateReceiptId : null;
     try {
         const committed = await Promise.race([
             (0, index_1.marrowCommit)(apiKey, baseUrl, {
@@ -1630,7 +1630,7 @@ async function closeDeniedDecision(apiKey, baseUrl, held, reason, sessionId, age
                 success: false,
                 outcome,
                 auto_gate: false,
-                ...(held.gateReceiptId ? { gate_receipt_id: held.gateReceiptId } : {}),
+                ...(gateReceiptId ? { gate_receipt_id: gateReceiptId } : {}),
             }, sessionId, agentId, controller.signal, `mcp-hook-deny:${(0, node_crypto_1.createHash)('sha256').update(`${held.decisionId}\n${outcome}`).digest('hex').slice(0, 40)}`),
             new Promise((resolve) => {
                 timer = setTimeout(() => {

@@ -20,10 +20,13 @@ const {
   commitPendingDecisionOutcome,
   enqueuePendingCommitRetry,
   flushPendingCommitRetries,
+  recordPendingDecision,
+  takePendingDecision,
 } = require('../dist/pending-decisions.js');
 const {
   antigravityPreActionHookOutput,
   clinePreActionHookOutput,
+  closeDeniedDecision,
   cursorPreActionHookOutput,
   geminiPreActionHookOutput,
   grokPreActionHookOutput,
@@ -32,9 +35,11 @@ const {
   windsurfPreActionDecision,
 } = require('../dist/hook-pre-action.js');
 const {
+  isDegradedGateReceiptId,
   normalizeRuntimeResult,
   runtimeAuthorizationReceiptId,
 } = require('../dist/runtime-contract.js');
+const { marrowCommit } = require('../dist/index.js');
 
 function makeTempHome() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'marrow-batch-39133-'));
@@ -402,6 +407,142 @@ test('end-to-end PreToolUse on degraded_gate_no_authority denies without prompti
     assert.equal(fs.existsSync(path.join(home, '.marrow', 'pending-decisions', 'state.json')), false, 'must never record pending decision on degraded deny');
   } finally {
     await srv.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('degraded_gate_* hardening: slim upgrade attempt, null/conflicting receiptId, low_risk_allowed block, missing risk_gate normalization, and commit/pending rejection', async () => {
+  assert.equal(isDegradedGateReceiptId('degraded_gate_abc-123'), true);
+  assert.equal(isDegradedGateReceiptId('gate_normal_123'), false);
+
+  // 1) Slim response carrying degraded_gate_* ID or degraded kind must NEVER upgrade to durable/hard_gate/allow
+  const slimDegraded = normalizeRuntimeResult({
+    response_mode: 'slim',
+    ok: true,
+    decision: 'allow',
+    risk_level: 'low',
+    gate_required: true,
+    proof_required: false,
+    proof_complete: true,
+    gate_receipt_id: 'degraded_gate_slim_01',
+    gate_receipt: { id: 'degraded_gate_slim_01', kind: 'degraded_gate_no_authority', required: true },
+  });
+  assert.ok(slimDegraded, 'slim degraded response must normalize fail-closed');
+  assert.equal(slimDegraded.runtime_authorization?.kind, 'degraded_gate_no_authority');
+  assert.equal(slimDegraded.runtime_authorization?.durable, false);
+  assert.equal(slimDegraded.runtime_authorization?.authorization_granted, false);
+  assert.equal(slimDegraded.runtime_authorization?.permit_eligible, false);
+  assert.equal(slimDegraded.hard_gate_obtained, false);
+  assert.equal(slimDegraded.authorization_state, 'unverified');
+  assert.equal(slimDegraded.risk_gate?.allow, false);
+  assert.equal(runtimeAuthorizationReceiptId(slimDegraded), null);
+  assert.equal(isDegradedGateNoAuthority(slimDegraded), true);
+  assert.equal(antigravityPreActionHookOutput({ runtime: slimDegraded, permit: null, protectedRisk: false }).decision, 'deny');
+  assert.equal(preActionHookOutput({ runtime: slimDegraded, permit: null, protectedRisk: false }, 'claude-code').hookSpecificOutput?.permissionDecision, 'deny');
+
+  // 2) Null or conflicting receiptId with degraded marker still emits degraded_gate_no_authority runtime_authorization
+  const conflictingDegraded = normalizeRuntimeResult({
+    ok: true,
+    gate_receipt_id: 'degraded_gate_conflict_a',
+    runtime_authorization: { id: 'degraded_gate_conflict_b', kind: 'degraded_gate_no_authority', durable: false },
+    risk_gate: { allow: false, decision: 'review_required', enforced: true, risk_level: 'high', reasons: [] },
+  });
+  assert.ok(conflictingDegraded);
+  assert.equal(conflictingDegraded.runtime_authorization?.kind, 'degraded_gate_no_authority');
+  assert.equal(conflictingDegraded.runtime_authorization?.durable, false);
+  assert.equal(conflictingDegraded.runtime_authorization?.authorization_granted, false);
+  assert.equal(conflictingDegraded.runtime_authorization?.permit_eligible, false);
+  assert.equal(conflictingDegraded.authorization_state, 'unverified');
+
+  const nullIdDegraded = normalizeRuntimeResult({
+    ok: true,
+    gate_receipt: { id: '', kind: 'degraded_gate_no_authority', durable: false, required: true },
+    risk_gate: { allow: false, decision: 'review_required', enforced: true, risk_level: 'high', reasons: [] },
+  });
+  assert.ok(nullIdDegraded);
+  assert.equal(nullIdDegraded.runtime_authorization?.kind, 'degraded_gate_no_authority');
+  assert.equal(nullIdDegraded.runtime_authorization?.durable, false);
+
+  // 3) Degraded response with low-risk allow fields must NEVER get authorization_state === 'low_risk_allowed'
+  const lowRiskDegraded = normalizeRuntimeResult({
+    ok: true,
+    gate_receipt_id: 'degraded_gate_lowrisk_1',
+    risk_gate: { allow: true, decision: 'allow', risk_level: 'low', reasons: [], gate_receipt_id: 'degraded_gate_lowrisk_1' },
+  });
+  assert.ok(lowRiskDegraded);
+  assert.notEqual(lowRiskDegraded.authorization_state, 'low_risk_allowed');
+  assert.equal(lowRiskDegraded.authorization_state, 'unverified');
+  assert.equal(lowRiskDegraded.runtime_authorization?.kind, 'degraded_gate_no_authority');
+  assert.equal(isDegradedGateNoAuthority(lowRiskDegraded), true);
+
+  // 4) Raw degraded payload with missing/malformed risk_gate normalizes to fail-closed degraded runtime object (never null)
+  const missingRiskGate = normalizeRuntimeResult({
+    ok: true,
+    action: 'classified Bash action: deploy on production',
+    gate_receipt_id: 'degraded_gate_norisk_1',
+    gate_receipt: { id: 'degraded_gate_norisk_1', kind: 'degraded_gate_no_authority', durable: false, required: true },
+  });
+  assert.ok(missingRiskGate, 'missing risk_gate with degraded marker must normalize to fail-closed object, not null');
+  assert.equal(missingRiskGate.risk_gate.allow, false);
+  assert.equal(missingRiskGate.risk_gate.decision, 'review_required');
+  assert.equal(missingRiskGate.risk_gate.enforced, true);
+  assert.equal(missingRiskGate.runtime_authorization?.kind, 'degraded_gate_no_authority');
+  assert.equal(missingRiskGate.runtime_authorization?.durable, false);
+  assert.equal(antigravityPreActionHookOutput({ runtime: missingRiskGate, permit: null, protectedRisk: false }).decision, 'deny');
+
+  // 5) marrowCommit rejects degraded_gate_* IDs; recordPendingDecision and closeDeniedDecision strip them
+  await assert.rejects(
+    () => marrowCommit('fixture-key', 'https://api.example.test', {
+      decision_id: 'dec_deg_reject',
+      success: true,
+      outcome: 'done',
+      gate_receipt_id: 'degraded_gate_bad_1',
+      auto_gate: false,
+    }),
+    TypeError,
+  );
+
+  const home = makeTempHome();
+  const originalFetch = globalThis.fetch;
+  try {
+    const scope = { apiKey: 'key_deg_strip', baseUrl: 'https://api.example.test', agentId: 'agent-1', home };
+    recordPendingDecision(scope, {
+      decisionId: 'dec_strip_1',
+      gateReceiptId: 'degraded_gate_strip_1',
+      sessionId: 'sess-strip',
+      toolUseId: 'toolu_strip_1',
+      correlation: 'corr-strip',
+      actionHash: 'hash-strip',
+      action: 'test',
+      target: 'repo',
+      actionType: 'process',
+    });
+    const taken = takePendingDecision(scope, {
+      sessionId: 'sess-strip',
+      toolUseId: 'toolu_strip_1',
+      correlation: 'corr-strip',
+      actionHash: 'hash-strip',
+    });
+    assert.equal(taken?.gate_receipt_id, null, 'recordPendingDecision must strip degraded_gate_* receipt ID');
+
+    const sent = [];
+    globalThis.fetch = async (_url, init) => {
+      sent.push(JSON.parse(String(init.body)));
+      return Response.json({ data: { committed: true } }, { status: 200 });
+    };
+    const closed = await closeDeniedDecision(
+      'key_deg_strip',
+      'https://api.example.test',
+      { decisionId: 'dec_close_strip', gateReceiptId: 'degraded_gate_close_1' },
+      'degraded hold',
+      'sess-strip',
+      'agent-1',
+    );
+    assert.equal(closed, true);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].gate_receipt_id, undefined, 'closeDeniedDecision must strip degraded_gate_* receipt ID');
+  } finally {
+    globalThis.fetch = originalFetch;
     fs.rmSync(home, { recursive: true, force: true });
   }
 });

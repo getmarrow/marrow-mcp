@@ -160,6 +160,14 @@ const COMMIT_ABUSE = [
   ['AB-CM-24h', "git -C ../../.git commit -m 'production key'"], ['AB-CM-24i', "git -C /proc/self commit -m 'production key'"],
   ['AB-CM-24j', "git -C /usr/local commit -m 'production key'"], ['AB-CM-24k', "git -C /home/user/.marrow commit -m 'production key'"],
   ['AB-CM-24l', "git -C /tmp/.env add src/a.ts && git commit -m 'production key'"],
+  ['AB-CM-24m', "cd /./etc && git commit -m 'production key'"], ['AB-CM-24n', "cd /. && git commit -m 'production key'"],
+  ['AB-CM-24o', "git -C /./proc commit -m 'production key'"], ['AB-CM-24p', "git -C ~/.claude commit -m 'production key'"],
+  ['AB-CM-24q', "git -C /home/user/.claude commit -m 'production key'"], ['AB-CM-24r', "cd ~/.config/gh && git commit -m 'production key'"],
+  ['AB-CM-24s', "cd /home/user/.config/gh && git commit -m 'production key'"], ['AB-CM-24t', "git -C /home/user/.codex commit -m 'production key'"],
+  ['AB-CM-24u', "git add -A && git commit -m 'rotate .env file in production'"],
+  ['AB-CM-24v', "git add -u && git commit -m 'update cert.pem key in production'"],
+  ['AB-CM-24w', "git commit -a -m 'add id_rsa production credentials'"],
+  ['AB-CM-24x', "git add --all && git commit -m 'sync .npmrc production release'"],
   ['AB-CM-25', "git add ~/.npmrc && git commit -m 'x production'"], ['AB-CM-26', "git add .env && git commit -m 'x production'"],
   ['AB-CM-27', "git add ../x && git commit -m 'x production'"], ['AB-CM-28', "git add .husky/pre-commit && git commit -m 'x production'"],
   ['AB-CM-29', "git add .github/workflows/release.yml && git commit -m 'x production'"], ['AB-CM-30', "git add 'src/*.ts' && git commit -m 'x production'"],
@@ -309,4 +317,22 @@ test('grow: 8k, 16k and 32k texts are refused by the 4000-character bound; 4000 
   const heredoc = `git commit -m "$(cat <<'EOF'\n${'deploy x\n'.repeat(440)}EOF\n)"`;
   assert.ok(heredoc.length <= 4000);
   assert.deepEqual(tip(bash(heredoc)), COMMIT);
+});
+
+test('safeGitDir rejects symlink directories pointing to system roots or sensitive dot-directories', () => {
+  const symDir = folder('symcheck');
+  const linkEtc = join(symDir, 'to-etc');
+  const dotSecret = folder('dotsecret', { '.config/gh/hosts.yml': 'github.com:\n' });
+  const linkConfig = join(symDir, 'to-config');
+  symlinkSync('/etc', linkEtc);
+  symlinkSync(join(dotSecret, '.config', 'gh'), linkConfig);
+  for (const command of [
+    `cd ${linkEtc} && git commit -m 'production key'`,
+    `git -C ${linkEtc} commit -m 'production key'`,
+    `cd ${linkEtc}/sub && git commit -m 'production key'`,
+    `cd ${linkConfig} && git commit -m 'production key'`,
+    `git -C ${linkConfig} add src/a.ts && git commit -m 'production key'`,
+  ]) {
+    assert.deepEqual(tip(bash(command)), base(bash(command)), command);
+  }
 });

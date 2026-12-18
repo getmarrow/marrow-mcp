@@ -1,4 +1,6 @@
 import type { MarrowAgentRuntimeResult, MarrowRuntimePlanCapability } from './types';
+export declare function isDegradedGateReceiptId(value: unknown): boolean;
+export declare function hasDegradedGateNoAuthorityMarker(value: unknown): boolean;
 export declare function runtimeAuthorizationReceiptId(runtime: MarrowAgentRuntimeResult | null | undefined): string | null;
 export declare function isOutcomeObservationOnlyCorrelationId(value: unknown): boolean;
 export declare function normalizeRuntimePlanCapability(value: unknown, riskGateValue?: unknown): MarrowRuntimePlanCapability | null;

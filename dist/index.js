@@ -1011,6 +1011,9 @@ async function marrowCommit(apiKey, baseUrl, params, sessionId, agentId, signal,
         if ((0, runtime_contract_1.isOutcomeObservationOnlyCorrelationId)(value)) {
             throw new TypeError(`An observation-only runtime correlation cannot be used as ${field} or approval evidence.`);
         }
+        if ((0, runtime_contract_1.isDegradedGateReceiptId)(value)) {
+            throw new TypeError(`A degraded non-authoritative gate receipt cannot be used as ${field} or approval evidence.`);
+        }
     }
     if (!gateReceiptId && params.auto_gate !== false && params.action) {
         try {

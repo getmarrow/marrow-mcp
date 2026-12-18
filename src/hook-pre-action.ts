@@ -9,7 +9,7 @@ import { preferIpv4FirstWithHappyEyeballs } from './ipv4-first';
 import { backgroundNudgeEnabled, payloadBoundEvent, recordLifecycleEvent } from './lifecycle-spool';
 import { CONTROL_BYPASS_ACTION, readLocalControlState } from './control-state';
 import { unreadableControlSuffix } from './control-notice';
-import { arbitrationApprovalGuidance, isOutcomeObservationOnlyCorrelationId, ordinaryApprovalGuidance, ownerReceiptRequired, runtimeAuthorizationReceiptId } from './runtime-contract';
+import { arbitrationApprovalGuidance, hasDegradedGateNoAuthorityMarker, isDegradedGateReceiptId, isOutcomeObservationOnlyCorrelationId, ordinaryApprovalGuidance, ownerReceiptRequired, runtimeAuthorizationReceiptId } from './runtime-contract';
 import { recordLocalHookActivity } from './hook-activity';
 import { recordPendingDecision } from './pending-decisions';
 import {
@@ -330,8 +330,7 @@ type PreActionControlResult = {
 export const DEGRADED_GATE_NO_AUTHORITY_TEXT = 'Marrow governance is temporarily degraded and could not issue a durable gate receipt, so this action was denied. Do not try to approve this degraded hold; retry once governance recovers.';
 
 export function isDegradedGateNoAuthority(runtime: PreActionControlResult['runtime']): boolean {
-  return runtime?.runtime_authorization?.kind === 'degraded_gate_no_authority'
-    || runtime?.gate_receipt?.kind === 'degraded_gate_no_authority';
+  return hasDegradedGateNoAuthorityMarker(runtime);
 }
 
 function degradedGateNoAuthorityMessage(runtime: PreActionControlResult['runtime']): string {
@@ -1677,6 +1676,7 @@ export async function closeDeniedDecision(
   const outcome = boundedText(`denied by Marrow pre-action gate: ${reason || 'no reason was returned'}`, 500);
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const gateReceiptId = held.gateReceiptId && !isDegradedGateReceiptId(held.gateReceiptId) ? held.gateReceiptId : null;
   try {
     const committed = await Promise.race([
       marrowCommit(apiKey, baseUrl, {
@@ -1684,7 +1684,7 @@ export async function closeDeniedDecision(
         success: false,
         outcome,
         auto_gate: false,
-        ...(held.gateReceiptId ? { gate_receipt_id: held.gateReceiptId } : {}),
+        ...(gateReceiptId ? { gate_receipt_id: gateReceiptId } : {}),
       }, sessionId, agentId, controller.signal,
       `mcp-hook-deny:${createHash('sha256').update(`${held.decisionId}\n${outcome}`).digest('hex').slice(0, 40)}`),
       new Promise<null>((resolve) => {

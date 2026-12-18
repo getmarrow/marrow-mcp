@@ -454,6 +454,8 @@ export interface MarrowAgentRuntimeResult {
     decision_state: 'created' | 'not_created' | string;
     decision_creation_required: boolean;
     decision_creation_endpoint: string | null;
+    authorization_granted?: boolean;
+    permit_eligible?: boolean;
     decision_id?: string;
   };
   action: string;

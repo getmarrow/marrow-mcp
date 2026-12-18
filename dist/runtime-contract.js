@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OWNER_APPROVAL_STATUS_POLL_MAX_MS = exports.OWNER_APPROVAL_STATUS_POLL_MIN_MS = exports.OWNER_APPROVAL_STATUS_POLL_DEFAULT_MS = void 0;
+exports.isDegradedGateReceiptId = isDegradedGateReceiptId;
+exports.hasDegradedGateNoAuthorityMarker = hasDegradedGateNoAuthorityMarker;
 exports.runtimeAuthorizationReceiptId = runtimeAuthorizationReceiptId;
 exports.isOutcomeObservationOnlyCorrelationId = isOutcomeObservationOnlyCorrelationId;
 exports.normalizeRuntimePlanCapability = normalizeRuntimePlanCapability;
@@ -34,6 +36,7 @@ const RUNTIME_PLAN_MODES = new Set(['advisory', 'pilot', 'enforced', 'unknown'])
 const SAFE_RUNTIME_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const OUTCOME_OBSERVATION_ONLY = 'outcome_observation_only';
 const DEGRADED_GATE_NO_AUTHORITY = 'degraded_gate_no_authority';
+const DEGRADED_GATE_RECEIPT_ID = /^degraded_gate_[A-Za-z0-9._:-]{1,145}$/;
 const OUTCOME_OBSERVATION_ONLY_ID = /^outcome_observation_only_[a-f0-9]{32}$/;
 function optionalRecord(value) {
     return value && typeof value === 'object' && !Array.isArray(value)
@@ -60,12 +63,29 @@ function safeRuntimeIdentifier(value) {
     const normalized = typeof value === 'string' ? value.trim() : '';
     return normalized && SAFE_RUNTIME_IDENTIFIER.test(normalized) ? normalized : null;
 }
+function isDegradedGateReceiptId(value) {
+    return typeof value === 'string' && DEGRADED_GATE_RECEIPT_ID.test(value.trim());
+}
+function hasDegradedGateNoAuthorityMarker(value) {
+    const root = optionalRecord(value);
+    if (!root)
+        return false;
+    const auth = optionalRecord(root.runtime_authorization);
+    const receipt = optionalRecord(root.gate_receipt);
+    const riskGate = optionalRecord(root.risk_gate);
+    return auth?.kind === DEGRADED_GATE_NO_AUTHORITY
+        || receipt?.kind === DEGRADED_GATE_NO_AUTHORITY
+        || isDegradedGateReceiptId(auth?.id)
+        || isDegradedGateReceiptId(receipt?.id)
+        || isDegradedGateReceiptId(root.gate_receipt_id)
+        || isDegradedGateReceiptId(riskGate?.gate_receipt_id);
+}
 function runtimeAuthorizationReceiptId(runtime) {
     if (runtime?.runtime_authorization?.kind === OUTCOME_OBSERVATION_ONLY
-        || runtime?.runtime_authorization?.kind === DEGRADED_GATE_NO_AUTHORITY
-        || runtime?.gate_receipt?.kind === DEGRADED_GATE_NO_AUTHORITY)
+        || hasDegradedGateNoAuthorityMarker(runtime))
         return null;
-    return safeRuntimeIdentifier(runtime?.runtime_authorization?.id);
+    const id = safeRuntimeIdentifier(runtime?.runtime_authorization?.id);
+    return id && !isDegradedGateReceiptId(id) ? id : null;
 }
 function isOutcomeObservationOnlyCorrelationId(value) {
     return typeof value === 'string' && OUTCOME_OBSERVATION_ONLY_ID.test(value);
@@ -311,7 +331,9 @@ function withAuthorizationTruth(runtime) {
     const canonicalReceipt = canonicalRuntimeReceipt(runtime);
     const receiptId = canonicalReceipt.id;
     const runtimeShape = runtime;
-    if ((!receiptId || canonicalReceipt.conflict)
+    const degradedNoAuthority = hasDegradedGateNoAuthorityMarker(runtime);
+    if (!degradedNoAuthority
+        && (!receiptId || canonicalReceipt.conflict)
         && runtimeRequiresReceipt(runtime)
         && runtimeShape.response_mode === 'slim')
         return null;
@@ -320,8 +342,6 @@ function withAuthorizationTruth(runtime) {
         || (runtimeShape.response_mode === 'slim'
             && runtimeShape.gate_required !== true
             && runtimeShape.risk_level === 'low');
-    const degradedNoAuthority = runtime.runtime_authorization?.kind === DEGRADED_GATE_NO_AUTHORITY
-        || runtime.gate_receipt?.kind === DEGRADED_GATE_NO_AUTHORITY;
     const durable = Boolean(receiptId
         && !degradedNoAuthority
         && (runtime.gate_receipt?.required || runtime.risk_gate?.gate_required || !fastGuidance));
@@ -365,13 +385,28 @@ function withAuthorizationTruth(runtime) {
         && completionContract.proof_required_before_complete !== true
         && completionContract.arbitration_receipt_required !== true);
     const decisionCreationRequired = !decisionId && !backendSkipsDecisionCreation;
-    const runtimeAuthorization = receiptId ? {
+    const degradedReceiptId = receiptId
+        || [runtime.runtime_authorization?.id, runtime.gate_receipt?.id, runtime.gate_receipt_id, runtime.risk_gate?.gate_receipt_id]
+            .map(safeRuntimeIdentifier)
+            .find((id) => Boolean(id))
+        || 'degraded_gate_unspecified';
+    const runtimeAuthorization = degradedNoAuthority ? {
+        id: degradedReceiptId,
+        kind: DEGRADED_GATE_NO_AUTHORITY,
+        durable: false,
+        decision_state: 'unknown',
+        decision_creation_required: false,
+        decision_creation_endpoint: null,
+        authorization_granted: false,
+        permit_eligible: false,
+        ...(decisionId ? { decision_id: decisionId } : {}),
+    } : receiptId ? {
         id: receiptId,
-        kind: degradedNoAuthority ? DEGRADED_GATE_NO_AUTHORITY : durable ? 'durable_gate_receipt' : 'low_risk_guidance_receipt',
+        kind: durable ? 'durable_gate_receipt' : 'low_risk_guidance_receipt',
         durable,
-        decision_state: degradedNoAuthority ? 'unknown' : decisionId ? 'created' : 'not_created',
-        decision_creation_required: degradedNoAuthority ? false : decisionCreationRequired,
-        decision_creation_endpoint: degradedNoAuthority ? null : decisionCreationRequired ? '/v1/agent/think' : null,
+        decision_state: decisionId ? 'created' : 'not_created',
+        decision_creation_required: decisionCreationRequired,
+        decision_creation_endpoint: decisionCreationRequired ? '/v1/agent/think' : null,
         ...(decisionId ? { decision_id: decisionId } : {}),
     } : undefined;
     const { decision_id: _nullableDecisionId, runtime_authorization: _untrustedRuntimeAuthorization, ...runtimeWithoutNullableDecision } = runtime;
@@ -393,7 +428,8 @@ function withAuthorizationTruth(runtime) {
         || planCapability?.mode === 'advisory'
         || planCapability?.mode === 'pilot');
     const enforcementDecision = resolvedEnforcementDecision(normalizedRuntime);
-    const lowRiskAllowed = !hardGate
+    const lowRiskAllowed = !degradedNoAuthority
+        && !hardGate
         && !enforcedHold
         && !advisory
         && Boolean(runtimeAuthorization)
@@ -438,6 +474,7 @@ function normalizeRuntimeResult(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         return null;
     const slim = value;
+    const slimDegraded = hasDegradedGateNoAuthorityMarker(slim);
     if (slim.response_mode !== 'slim'
         || typeof slim.decision !== 'string'
         || !RUNTIME_GATE_DECISIONS.has(slim.decision)
@@ -446,11 +483,78 @@ function normalizeRuntimeResult(value) {
         || typeof slim.gate_required !== 'boolean'
         || typeof slim.proof_required !== 'boolean'
         || typeof slim.proof_complete !== 'boolean') {
-        return null;
+        if (!slimDegraded)
+            return null;
+        const rawGateReceipt = optionalRecord(slim.gate_receipt);
+        const rawRuntimeAuth = optionalRecord(slim.runtime_authorization);
+        const rawRiskGate = optionalRecord(slim.risk_gate);
+        const degradedId = [
+            rawRuntimeAuth?.id,
+            rawGateReceipt?.id,
+            slim.gate_receipt_id,
+            rawRiskGate?.gate_receipt_id,
+        ].map(safeRuntimeIdentifier).find((id) => Boolean(id)) || 'degraded_gate_unspecified';
+        const rawReasons = Array.isArray(rawRiskGate?.reasons) ? rawRiskGate.reasons : [];
+        const normalizedDegraded = {
+            ...slim,
+            ok: slim.ok !== false,
+            action: typeof slim.action === 'string' && slim.action.trim()
+                ? slim.action
+                : typeof slim.requested_action === 'string' && slim.requested_action.trim()
+                    ? slim.requested_action
+                    : '',
+            agent_id: typeof slim.agent_id === 'string' ? slim.agent_id : null,
+            session_id: typeof slim.session_id === 'string' ? slim.session_id : null,
+            status: optionalRecord(slim.status) || {},
+            decision_brief: (optionalRecord(slim.decision_brief) || {}),
+            risk_gate: {
+                allow: false,
+                decision: 'review_required',
+                enforced: true,
+                gate_required: true,
+                owner_approval_required: true,
+                risk_level: 'high',
+                gate_receipt_id: degradedId,
+                reasons: rawReasons.length
+                    ? rawReasons
+                    : [{ code: 'gate_authority_degraded', severity: 'high', message: 'Gate authority degraded' }],
+            },
+            relevant_lessons: Array.isArray(slim.relevant_lessons) ? slim.relevant_lessons : [],
+            deployment_playbooks: Array.isArray(slim.deployment_playbooks) ? slim.deployment_playbooks : [],
+            template_suggestion: optionalRecord(slim.template_suggestion) || {},
+            gate_receipt_id: degradedId,
+            gate_receipt: {
+                id: degradedId,
+                kind: DEGRADED_GATE_NO_AUTHORITY,
+                durable: false,
+                required: true,
+                decision: 'review_required',
+                owner_approval_required: true,
+                authorization_granted: false,
+                permit_eligible: false,
+            },
+            proof_pack: (optionalRecord(slim.proof_pack) || {
+                required: false,
+                enforced: false,
+                fields: [],
+                missing: [],
+                complete: false,
+                commit_endpoint: '/v1/agent/commit',
+                rule: 'outcome_commit_required',
+            }),
+            before_you_act: typeof slim.before_you_act === 'string' ? slim.before_you_act : null,
+            exact_next_action: typeof slim.exact_next_action === 'string' ? slim.exact_next_action : null,
+            auto_outcome_closure: null,
+        };
+        return withAuthorizationTruth(normalizedDegraded);
     }
-    const allow = ['allow', 'proceed', 'warn'].includes(slim.decision);
-    const gateReceiptId = safeRuntimeIdentifier(slim.gate_receipt_id);
-    const enforced = explicitBoolean(slim, 'risk_gate_enforced', 'enforced');
+    const allow = !slimDegraded && ['allow', 'proceed', 'warn'].includes(slim.decision);
+    const rawGateReceipt = optionalRecord(slim.gate_receipt);
+    const rawGateReceiptKind = typeof rawGateReceipt?.kind === 'string' ? rawGateReceipt.kind : undefined;
+    const gateReceiptId = safeRuntimeIdentifier(slim.gate_receipt_id)
+        || safeRuntimeIdentifier(rawGateReceipt?.id)
+        || (slimDegraded ? 'degraded_gate_unspecified' : null);
+    const enforced = slimDegraded ? true : explicitBoolean(slim, 'risk_gate_enforced', 'enforced');
     const entitled = explicitBoolean(slim, 'risk_gate_entitled', 'entitled');
     const enforcementDecision = typeof slim.enforcement_decision === 'string'
         ? slim.enforcement_decision.slice(0, 64)
@@ -469,11 +573,12 @@ function normalizeRuntimeResult(value) {
         decision_brief: {},
         risk_gate: {
             allow,
-            decision: slim.decision === 'proceed' ? 'allow' : slim.decision,
-            risk_level: slim.risk_level,
-            reasons: [],
+            decision: slimDegraded ? 'review_required' : slim.decision === 'proceed' ? 'allow' : slim.decision,
+            risk_level: (slimDegraded ? 'high' : slim.risk_level),
+            reasons: slimDegraded ? [{ code: 'gate_authority_degraded', severity: 'high', message: 'Gate authority degraded' }] : [],
             gate_receipt_id: gateReceiptId,
-            gate_required: slim.gate_required,
+            gate_required: slimDegraded ? true : slim.gate_required,
+            ...(slimDegraded ? { owner_approval_required: true } : {}),
             ...(enforced != null ? { enforced } : {}),
             ...(entitled != null ? { entitled } : {}),
             ...(enforcementDecision ? { enforcement_decision: enforcementDecision } : {}),
@@ -484,8 +589,10 @@ function normalizeRuntimeResult(value) {
         gate_receipt_id: gateReceiptId,
         gate_receipt: gateReceiptId ? {
             id: gateReceiptId,
-            required: slim.gate_required,
-            decision: slim.decision,
+            ...(slimDegraded ? { kind: DEGRADED_GATE_NO_AUTHORITY, durable: false, authorization_granted: false, permit_eligible: false }
+                : rawGateReceiptKind ? { kind: rawGateReceiptKind } : {}),
+            required: slimDegraded ? true : slim.gate_required,
+            decision: slimDegraded ? 'review_required' : slim.decision,
         } : null,
         proof_pack: {
             required: slim.proof_required,

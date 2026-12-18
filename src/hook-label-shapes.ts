@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { isProtectedWriteTarget, isSecretPath, toolTargetPaths } from './hook-tool-policy';
 import { normalizeShellCommand } from './normalized-action';
 
@@ -70,6 +70,11 @@ function plainComponents(path: string): boolean {
 }
 
 const SYSTEM_ROOT_DIR = /^\/(?:etc|proc|sys|dev|boot|sbin|bin|usr|lib|lib64|root)(?:\/|$)/i;
+const ENV_FILTER_SECRET_NAME = /KEY|TOKEN|SECRET|PASS|CRED/i;
+const SECRET_FILE_WORDS = /(?<!process)\.env(?![a-z0-9_])|\.(?:ssh|aws|azure|kube|docker|gnupg|config|claude|marrow)|npmrc|netrc|pypirc|pgpass|git-credentials|dev\.vars|id_(?:rsa|dsa|ecdsa|ed25519)|hosts\.yml|settings\.local|htpasswd|my\.cnf|yarnrc|\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk)\b/;
+const DOT_LEAD = '=:(;&|<>';
+const ASSIGNED_DOT_WORD = /(?:^|[\s;&|(])[a-z_]\w*=\.[^\s/;&|)]*/;
+const SECRET_VARIABLE_USE = new RegExp(`\\$\\{?!?\\w*(?:${ENV_FILTER_SECRET_NAME.source.toLowerCase()})`);
 const ADD_FLAGS: Readonly<Record<string, string>> = Object.assign(Object.create(null), {
   '-A': 'A', '--all': 'A',
   '-u': 'u', '--update': 'u',
@@ -79,6 +84,21 @@ const COMMIT_FLAGS: Readonly<Record<string, string>> = Object.assign(Object.crea
   '-s': 's', '--signoff': 's',
   '-a': 'a', '--all': 'a',
 });
+
+function dotWordSpelled(text: string): boolean {
+  for (const word of text.split(/[\s/]+/)) {
+    let dot = word.indexOf('.');
+    while (dot > 0 && !DOT_LEAD.includes(word[dot - 1])) dot = word.indexOf('.', dot + 1);
+    if (dot !== -1 && /[*?[$`]/.test(word.slice(dot + 1))) return true;
+  }
+  return false;
+}
+
+/** Matches backend hook-fric-rules.ts mayReadSecret for stage-all commit-shape parity. */
+function mayReadSecretInCommand(command: string): boolean {
+  const text = command.replace(/['"\\]/g, '').toLowerCase();
+  return SECRET_FILE_WORDS.test(text) || dotWordSpelled(text) || (text.includes('$') && ASSIGNED_DOT_WORD.test(text)) || SECRET_VARIABLE_USE.test(text);
+}
 
 /** 1..1024 characters of [A-Za-z0-9._/@+-] (a char loop: no regex backtracking on agent text). */
 function isDirWord(word: string | undefined): boolean {
@@ -94,21 +114,53 @@ function isDirWord(word: string | undefined): boolean {
 }
 
 function joinDir(base: string | undefined, child: string): string {
-  if (!base || child.startsWith('/')) return child;
-  return `${base.replace(/\/+$/, '')}/${child}`;
+  if (!base || child.startsWith('/')) return posix.normalize(child);
+  return posix.resolve(base, child);
+}
+
+function isSafeNormalizedDir(candidate: string, baseCwd: string | undefined): boolean {
+  const norm = posix.normalize(candidate);
+  if (!norm || norm === '/' || norm === '.' || norm === '..' || norm.startsWith('-')) return false;
+  const parts = norm.split('/').filter((part) => part.length > 0);
+  if (!parts.length || parts.some((part) => part.startsWith('.'))) return false;
+  if (SYSTEM_ROOT_DIR.test(norm)) return false;
+  if (isSecretPath(norm, baseCwd) || isProtectedWriteTarget(norm, baseCwd)) return false;
+  return true;
 }
 
 function safeGitDir(dir: string | undefined, cwd: string | undefined): boolean {
   if (!dir || !isDirWord(dir) || dir.startsWith('-')) return false;
-  const trimmed = dir.replace(/\/+$/, '');
-  if (!trimmed || dir === '/' || dir.includes('//')) return false;
-  const parts = dir.split('/');
-  if (parts.some((part) => part === '..' || part.toLowerCase() === '.git' || part.toLowerCase().startsWith('.env'))) return false;
-  if (SYSTEM_ROOT_DIR.test(dir)) return false;
+  if (dir === '/' || dir.includes('//')) return false;
+  // Reject any dot-prefixed raw component (`.`, `..`, `.git`, `.env*`, `.claude`, `.config`, `.ssh`, `.marrow`, etc.).
+  const rawParts = dir.split('/').filter((part) => part.length > 0);
+  if (!rawParts.length || rawParts.some((part) => part.startsWith('.'))) return false;
+  if (!isSafeNormalizedDir(dir, cwd)) return false;
   const resolved = joinDir(cwd, dir);
-  if (SYSTEM_ROOT_DIR.test(resolved)) return false;
-  if (isSecretPath(dir, cwd) || isProtectedWriteTarget(dir, cwd)) return false;
-  if (cwd && (isSecretPath(resolved, cwd) || isProtectedWriteTarget(resolved, cwd))) return false;
+  if (!isSafeNormalizedDir(resolved, cwd)) return false;
+  if (resolved.startsWith('/')) {
+    try {
+      const real = realpathSync(resolved);
+      if (!isSafeNormalizedDir(real, cwd)) return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') return false;
+      // When the target does not exist yet, resolve the nearest existing ancestor so symlinks into system/secret roots still fail closed.
+      let ancestor = dirname(resolved);
+      for (let level = 0; level < MAX_LEVELS && ancestor !== '/' && ancestor !== '.'; level += 1) {
+        try {
+          const realAncestor = realpathSync(ancestor);
+          const suffix = resolved.slice(ancestor.length);
+          const joinedReal = posix.normalize(`${realAncestor}${suffix}`);
+          if (!isSafeNormalizedDir(joinedReal, cwd)) return false;
+          break;
+        } catch (ancErr) {
+          if ((ancErr as NodeJS.ErrnoException | null)?.code !== 'ENOENT') return false;
+          const parent = dirname(ancestor);
+          if (parent === ancestor) break;
+          ancestor = parent;
+        }
+      }
+    }
+  }
   return true;
 }
 
@@ -137,6 +189,7 @@ function parseGitSubcommand(
 function commitShape(command: string, cwd: string | undefined): boolean {
   let rest = command;
   let effectiveBase = cwd;
+  let stageAll = false;
   if (rest.startsWith('cd ')) {
     const end = rest.indexOf(' && ');
     if (end < 0) return false;
@@ -150,6 +203,7 @@ function commitShape(command: string, cwd: string | undefined): boolean {
     const end = addInfo.after.indexOf(' && ');
     if (end < 0) return false;
     const effectiveAddDir = addInfo.dir ? joinDir(effectiveBase, addInfo.dir) : effectiveBase;
+    if (addInfo.dir && !safeGitDir(effectiveAddDir, cwd)) return false;
     if (effectiveAddDir && (isSecretPath(effectiveAddDir, cwd) || isProtectedWriteTarget(effectiveAddDir, cwd))) return false;
     const addArgs = addInfo.after.slice(0, end);
     if (!addArgs.length) return false;
@@ -166,6 +220,7 @@ function commitShape(command: string, cwd: string | undefined): boolean {
       if (addFlag) {
         if (seenAddFlags.has(addFlag)) return false;
         seenAddFlags.add(addFlag);
+        stageAll = true;
         continue;
       }
       if (word !== '.' && !(isWord(word) && !word.startsWith('/') && !word.startsWith('-') && plainComponents(word))) return false;
@@ -180,6 +235,7 @@ function commitShape(command: string, cwd: string | undefined): boolean {
   const commitInfo = parseGitSubcommand(rest, 'commit', effectiveBase);
   if (!commitInfo) return false;
   const effectiveCommitDir = commitInfo.dir ? joinDir(effectiveBase, commitInfo.dir) : effectiveBase;
+  if (commitInfo.dir && !safeGitDir(effectiveCommitDir, cwd)) return false;
   if (effectiveCommitDir && (isSecretPath(effectiveCommitDir, cwd) || isProtectedWriteTarget(effectiveCommitDir, cwd))) return false;
   rest = commitInfo.after;
   const seen = new Set<string>();
@@ -200,10 +256,13 @@ function commitShape(command: string, cwd: string | undefined): boolean {
     const canonical = COMMIT_FLAGS[word];
     if (!canonical || seen.has(canonical)) return false;
     seen.add(canonical);
+    if (canonical === 'a') stageAll = true;
     rest = space < 0 ? '' : rest.slice(space + 1);
     if (space >= 0 && !rest.length) return false;
   }
-  return messages === 1;
+  if (messages !== 1) return false;
+  if (stageAll && mayReadSecretInCommand(command)) return false;
+  return true;
 }
 
 const HEREDOC_OPEN = ['"$(cat <<\'EOF\'\n', '"$(cat <<"EOF"\n'];

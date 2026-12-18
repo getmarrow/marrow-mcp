@@ -15,6 +15,7 @@ const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const index_1 = require("./index");
 const request_reliability_1 = require("./request-reliability");
+const runtime_contract_1 = require("./runtime-contract");
 /**
  * Private, bounded local tracker (~/.marrow/pending-decisions/state.json, 0700/0600,
  * never a symlink) linking allowed/warned PreToolUse decisions to their PostToolUse
@@ -165,7 +166,7 @@ function validPending(value, now) {
     return typeof r.id === 'string' && /^pd_[a-f0-9]{16,32}$/.test(r.id)
         && typeof r.key_ref === 'string' && HEX_HASH.test(r.key_ref)
         && typeof r.decision_id === 'string' && SAFE_ID.test(r.decision_id)
-        && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id)))
+        && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id) && !(0, runtime_contract_1.isDegradedGateReceiptId)(r.gate_receipt_id)))
         && (r.agent_id === null || (typeof r.agent_id === 'string' && r.agent_id.length <= 128))
         && typeof r.session_id === 'string' && r.session_id.length > 0 && r.session_id.length <= 256
         && (r.tool_use_id === null || (typeof r.tool_use_id === 'string' && r.tool_use_id.length <= 200))
@@ -187,7 +188,7 @@ function validRetry(value, now) {
     return typeof r.id === 'string' && /^pr_[a-f0-9]{16,32}$/.test(r.id)
         && typeof r.key_ref === 'string' && HEX_HASH.test(r.key_ref)
         && typeof r.decision_id === 'string' && SAFE_ID.test(r.decision_id)
-        && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id)))
+        && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id) && !(0, runtime_contract_1.isDegradedGateReceiptId)(r.gate_receipt_id)))
         && (r.agent_id === null || (typeof r.agent_id === 'string' && r.agent_id.length <= 128))
         && typeof r.session_id === 'string' && r.session_id.length > 0 && r.session_id.length <= 256
         && typeof r.success === 'boolean'
@@ -262,7 +263,9 @@ function recordPendingDecision(scope, input) {
         return false;
     const now = input.now ?? Date.now();
     const keyRef = keyRefFor(scope);
-    const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) ? input.gateReceiptId : null;
+    const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) && !(0, runtime_contract_1.isDegradedGateReceiptId)(input.gateReceiptId)
+        ? input.gateReceiptId
+        : null;
     const proofFields = Array.isArray(input.proofFields)
         ? input.proofFields.filter((f) => typeof f === 'string' && f.trim().length > 0).slice(0, 16).map((f) => bounded(f, 64))
         : [];
@@ -359,7 +362,9 @@ function enqueuePendingCommitRetry(scope, input) {
         return false;
     const now = input.now ?? Date.now();
     const keyRef = keyRefFor(scope);
-    const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) ? input.gateReceiptId : null;
+    const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) && !(0, runtime_contract_1.isDegradedGateReceiptId)(input.gateReceiptId)
+        ? input.gateReceiptId
+        : null;
     const record = {
         id: `pr_${(0, node_crypto_1.randomBytes)(12).toString('hex')}`,
         key_ref: keyRef,
@@ -407,12 +412,13 @@ async function commitPendingDecisionOutcome(scope, record, input) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), timeoutMs);
     timer.unref?.();
+    const gateReceiptId = record.gate_receipt_id && !(0, runtime_contract_1.isDegradedGateReceiptId)(record.gate_receipt_id) ? record.gate_receipt_id : null;
     try {
         const result = await (0, index_1.marrowCommit)(scope.apiKey, scope.baseUrl, {
             decision_id: record.decision_id,
             success: input.success,
             outcome,
-            ...(record.gate_receipt_id ? { gate_receipt_id: record.gate_receipt_id } : {}),
+            ...(gateReceiptId ? { gate_receipt_id: gateReceiptId } : {}),
             auto_gate: false,
         }, record.session_id, record.agent_id || scope.agentId, controller.signal);
         if (result?.committed === true) {
@@ -483,12 +489,13 @@ async function flushPendingCommitRetries(scope, limit = 2, budgetMs = 1_500) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), rem);
         timer.unref?.();
+        const retryGateReceiptId = item.gate_receipt_id && !(0, runtime_contract_1.isDegradedGateReceiptId)(item.gate_receipt_id) ? item.gate_receipt_id : null;
         try {
             const result = await (0, index_1.marrowCommit)(scope.apiKey, scope.baseUrl, {
                 decision_id: item.decision_id,
                 success: item.success,
                 outcome: item.outcome,
-                ...(item.gate_receipt_id ? { gate_receipt_id: item.gate_receipt_id } : {}),
+                ...(retryGateReceiptId ? { gate_receipt_id: retryGateReceiptId } : {}),
                 auto_gate: false,
             }, item.session_id, item.agent_id || scope.agentId, controller.signal);
             if (result?.committed === true) {

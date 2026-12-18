@@ -18,6 +18,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { marrowCommit } from './index';
 import { MarrowRequestError } from './request-reliability';
+import { isDegradedGateReceiptId } from './runtime-contract';
 
 /**
  * Private, bounded local tracker (~/.marrow/pending-decisions/state.json, 0700/0600,
@@ -199,7 +200,7 @@ function validPending(value: unknown, now: number): value is PendingDecisionReco
   return typeof r.id === 'string' && /^pd_[a-f0-9]{16,32}$/.test(r.id)
     && typeof r.key_ref === 'string' && HEX_HASH.test(r.key_ref)
     && typeof r.decision_id === 'string' && SAFE_ID.test(r.decision_id)
-    && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id)))
+    && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id) && !isDegradedGateReceiptId(r.gate_receipt_id)))
     && (r.agent_id === null || (typeof r.agent_id === 'string' && r.agent_id.length <= 128))
     && typeof r.session_id === 'string' && r.session_id.length > 0 && r.session_id.length <= 256
     && (r.tool_use_id === null || (typeof r.tool_use_id === 'string' && r.tool_use_id.length <= 200))
@@ -221,7 +222,7 @@ function validRetry(value: unknown, now: number): value is PendingCommitRetryRec
   return typeof r.id === 'string' && /^pr_[a-f0-9]{16,32}$/.test(r.id)
     && typeof r.key_ref === 'string' && HEX_HASH.test(r.key_ref)
     && typeof r.decision_id === 'string' && SAFE_ID.test(r.decision_id)
-    && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id)))
+    && (r.gate_receipt_id === null || (typeof r.gate_receipt_id === 'string' && SAFE_ID.test(r.gate_receipt_id) && !isDegradedGateReceiptId(r.gate_receipt_id)))
     && (r.agent_id === null || (typeof r.agent_id === 'string' && r.agent_id.length <= 128))
     && typeof r.session_id === 'string' && r.session_id.length > 0 && r.session_id.length <= 256
     && typeof r.success === 'boolean'
@@ -304,7 +305,9 @@ export function recordPendingDecision(
   if (!scope.apiKey || !SAFE_ID.test(input.decisionId) || !input.sessionId.trim()) return false;
   const now = input.now ?? Date.now();
   const keyRef = keyRefFor(scope);
-  const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) ? input.gateReceiptId : null;
+  const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) && !isDegradedGateReceiptId(input.gateReceiptId)
+    ? input.gateReceiptId
+    : null;
   const proofFields = Array.isArray(input.proofFields)
     ? input.proofFields.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).slice(0, 16).map((f) => bounded(f, 64))
     : [];
@@ -418,7 +421,9 @@ export function enqueuePendingCommitRetry(
   if (!scope.apiKey || !SAFE_ID.test(input.decisionId)) return false;
   const now = input.now ?? Date.now();
   const keyRef = keyRefFor(scope);
-  const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) ? input.gateReceiptId : null;
+  const gateReceiptId = input.gateReceiptId && SAFE_ID.test(input.gateReceiptId) && !isDegradedGateReceiptId(input.gateReceiptId)
+    ? input.gateReceiptId
+    : null;
   const record: PendingCommitRetryRecord = {
     id: `pr_${randomBytes(12).toString('hex')}`,
     key_ref: keyRef,
@@ -480,6 +485,7 @@ export async function commitPendingDecisionOutcome(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), timeoutMs);
   timer.unref?.();
+  const gateReceiptId = record.gate_receipt_id && !isDegradedGateReceiptId(record.gate_receipt_id) ? record.gate_receipt_id : null;
   try {
     const result = await marrowCommit(
       scope.apiKey,
@@ -488,7 +494,7 @@ export async function commitPendingDecisionOutcome(
         decision_id: record.decision_id,
         success: input.success,
         outcome,
-        ...(record.gate_receipt_id ? { gate_receipt_id: record.gate_receipt_id } : {}),
+        ...(gateReceiptId ? { gate_receipt_id: gateReceiptId } : {}),
         auto_gate: false,
       },
       record.session_id,
@@ -563,6 +569,7 @@ export async function flushPendingCommitRetries(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), rem);
     timer.unref?.();
+    const retryGateReceiptId = item.gate_receipt_id && !isDegradedGateReceiptId(item.gate_receipt_id) ? item.gate_receipt_id : null;
     try {
       const result = await marrowCommit(
         scope.apiKey,
@@ -571,7 +578,7 @@ export async function flushPendingCommitRetries(
           decision_id: item.decision_id,
           success: item.success,
           outcome: item.outcome,
-          ...(item.gate_receipt_id ? { gate_receipt_id: item.gate_receipt_id } : {}),
+          ...(retryGateReceiptId ? { gate_receipt_id: retryGateReceiptId } : {}),
           auto_gate: false,
         },
         item.session_id,
