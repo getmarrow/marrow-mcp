@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { marrowModelUsage } from './index';
+import { resolveNativeUsageCaptureContext } from './habit-loop-copy';
+import { stableSessionWorkflowId } from './hook-contract';
 import { normalizeModelUsage } from './model-usage';
 import { classifyPassiveUsageReason, recordPassiveUsageStatus } from './passive-usage-status';
 import type { MarrowModelUsageInput } from './types';
@@ -44,6 +46,7 @@ type ExtractedAssistantCall = {
   input_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
+  cache_ttl?: '5m' | '1h' | 'mixed_unresolved' | 'unresolved';
   output_tokens: number;
   total_tokens: number;
   timestamp_iso?: string;
@@ -155,7 +158,7 @@ function safeIdToken(value: unknown): string | null {
 export function observeClaudeNativeUsage(
   input: unknown,
   previous?: ClaudeUsageCheckpoint,
-  options: { projectsRoot?: string; sessionId?: string } = {},
+  options: { projectsRoot?: string; sessionId?: string; workflowId?: string } = {},
 ): ClaudeUsageObservation {
   try {
     const hook = asRecord(input);
@@ -250,6 +253,20 @@ export function observeClaudeNativeUsage(
       const total = rawInput + rawOutput + rawCacheRead + rawCacheWrite;
       if (!Number.isSafeInteger(total) || total <= 0) continue;
 
+      let cacheTtl: ExtractedAssistantCall['cache_ttl'];
+      if (rawCacheWrite > 0) {
+        const creation = asRecord(usage.cache_creation);
+        if (creation) {
+          const raw5m = creation.ephemeral_5m_input_tokens === undefined ? 0 : creation.ephemeral_5m_input_tokens;
+          const raw1h = creation.ephemeral_1h_input_tokens === undefined ? 0 : creation.ephemeral_1h_input_tokens;
+          if (isNonNegInt(raw5m) && isNonNegInt(raw1h) && raw5m + raw1h === rawCacheWrite) {
+            cacheTtl = raw5m > 0 && raw1h > 0 ? 'mixed_unresolved' : raw1h > 0 ? '1h' : '5m';
+          } else {
+            cacheTtl = 'unresolved';
+          }
+        }
+      }
+
       const msgId = safeIdToken(msg.id);
       const reqId = safeIdToken(parsed.requestId);
       const entryUuid = safeIdToken(parsed.uuid);
@@ -279,6 +296,7 @@ export function observeClaudeNativeUsage(
           input_tokens: rawInput,
           cache_read_tokens: rawCacheRead,
           cache_write_tokens: rawCacheWrite,
+          ...(cacheTtl ? { cache_ttl: cacheTtl } : {}),
           output_tokens: rawOutput,
           total_tokens: total,
           timestamp_iso: timestampIso ?? existing?.timestamp_iso,
@@ -301,6 +319,7 @@ export function observeClaudeNativeUsage(
     }
 
     const effectiveSessionId = options.sessionId || sessionKey;
+    const workflowId = options.workflowId || stableSessionWorkflowId(effectiveSessionId);
     const usages: MarrowModelUsageInput[] = [];
     for (const [model, calls] of grouped.entries()) {
       let sumInput = 0;
@@ -310,6 +329,8 @@ export function observeClaudeNativeUsage(
       let latestMs = -Infinity;
       let latestIso: string | undefined;
       const keyHashes: string[] = [];
+      const observedTtls = new Set<'5m' | '1h' | 'mixed_unresolved' | 'unresolved'>();
+      let hasUnattributedCacheWrite = false;
 
       for (const call of calls) {
         sumInput += call.input_tokens;
@@ -317,6 +338,10 @@ export function observeClaudeNativeUsage(
         sumCacheWrite += call.cache_write_tokens;
         sumOutput += call.output_tokens;
         keyHashes.push(call.key_hash);
+        if (call.cache_write_tokens > 0) {
+          if (call.cache_ttl) observedTtls.add(call.cache_ttl);
+          else hasUnattributedCacheWrite = true;
+        }
         if (call.timestamp_iso && call.timestamp_ms >= latestMs) {
           latestMs = call.timestamp_ms;
           latestIso = call.timestamp_iso;
@@ -326,12 +351,30 @@ export function observeClaudeNativeUsage(
       if (!Number.isSafeInteger(totalTokens) || totalTokens <= 0) return { reason: 'invalid_counters' };
 
       const provider = /^claude(?:[-_.]|$)/i.test(model) ? 'anthropic' : undefined;
+      const captureContext = resolveNativeUsageCaptureContext(provider);
+      let resolvedCacheTtl: '5m' | '1h' | 'mixed_unresolved' | 'unresolved' | undefined;
+      if (sumCacheWrite > 0 && observedTtls.size > 0) {
+        if (observedTtls.has('mixed_unresolved') || (observedTtls.has('5m') && observedTtls.has('1h'))) {
+          resolvedCacheTtl = 'mixed_unresolved';
+        } else if (observedTtls.has('unresolved') || hasUnattributedCacheWrite) {
+          resolvedCacheTtl = 'unresolved';
+        } else {
+          resolvedCacheTtl = observedTtls.has('1h') ? '1h' : '5m';
+        }
+      }
+      const pricingDimensions = captureContext.pricing_dimensions || resolvedCacheTtl
+        ? {
+          ...(captureContext.pricing_dimensions || {}),
+          ...(resolvedCacheTtl ? { cache_ttl: resolvedCacheTtl } : {}),
+        }
+        : undefined;
       keyHashes.sort();
       const usageEventId = `claude-native:${hash([sessionKey, model, keyHashes, sumInput, sumCacheRead, sumCacheWrite, sumOutput])}`;
       const normalized = normalizeModelUsage({
         ...(provider ? { provider } : {}),
         model,
         session_id: effectiveSessionId,
+        workflow_id: workflowId,
         usage_event_id: usageEventId,
         input_tokens: sumInput,
         cached_tokens: sumCacheRead,
@@ -343,6 +386,9 @@ export function observeClaudeNativeUsage(
         source: 'claude_native_usage',
         marrow_intervention: 'passive_model_usage_capture',
         action_type: 'model',
+        ...(captureContext.billing_host ? { billing_host: captureContext.billing_host } : {}),
+        ...(captureContext.billing_mode ? { billing_mode: captureContext.billing_mode } : {}),
+        ...(pricingDimensions ? { pricing_dimensions: pricingDimensions } : {}),
         ...(latestIso ? { occurred_at: latestIso } : {}),
       }) as MarrowModelUsageInput;
       usages.push(normalized);
@@ -412,7 +458,7 @@ export async function captureClaudeNativeUsage(
   baseUrl: string,
   sessionId?: string,
   agentId?: string,
-  options: { projectsRoot?: string; homeDir?: string; submitTimeoutMs?: number } = {},
+  options: { projectsRoot?: string; homeDir?: string; submitTimeoutMs?: number; workflowId?: string } = {},
 ): Promise<void> {
   const hook = asRecord(input);
   const recordStatus = (reason: string, usagesSubmitted = 0, status = classifyPassiveUsageReason(reason)): void => {
@@ -463,6 +509,7 @@ export async function captureClaudeNativeUsage(
   const result = observeClaudeNativeUsage(input, previous, {
     projectsRoot: options.projectsRoot,
     sessionId,
+    workflowId: options.workflowId,
   });
   if (!result.checkpoint || !result.usages || result.usages.length === 0) {
     recordStatus(result.reason);

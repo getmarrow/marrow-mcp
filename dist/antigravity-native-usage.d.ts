@@ -25,10 +25,12 @@ export interface AntigravityUsageObservation {
 export declare function observeAntigravityNativeUsage(input: unknown, previous?: AntigravityUsageCheckpoint, options?: {
     brainRoot?: string;
     sessionId?: string;
+    workflowId?: string;
 }): AntigravityUsageObservation;
 /** Compact private checkpointing and bounded submission for Antigravity CLI Stop hooks. */
 export declare function captureAntigravityNativeUsage(input: unknown, apiKey: string, baseUrl: string, sessionId?: string, agentId?: string, options?: {
     brainRoot?: string;
     homeDir?: string;
     submitTimeoutMs?: number;
+    workflowId?: string;
 }): Promise<void>;

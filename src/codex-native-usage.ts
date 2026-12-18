@@ -4,7 +4,8 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { marrowModelUsage } from './index';
-import { modelUsageCaptureContextFromEnv } from './habit-loop-copy';
+import { resolveNativeUsageCaptureContext } from './habit-loop-copy';
+import { stableSessionWorkflowId } from './hook-contract';
 import { normalizeModelUsage } from './model-usage';
 import { classifyPassiveUsageReason, recordPassiveUsageStatus } from './passive-usage-status';
 import type { MarrowModelUsageInput } from './types';
@@ -119,23 +120,18 @@ function delta(total: Counters, last: Counters, previous?: Counters): boolean {
 }
 
 function observation(thread: string, turn: string, model: string, provider: string | undefined,
-  total: Counters, last: Counters, previous: Counters | undefined, occurredAt?: string): CodexUsageObservation {
+  total: Counters, last: Counters, previous: Counters | undefined, occurredAt?: string, workflowId?: string): CodexUsageObservation {
   const checkpoint: CodexUsageCheckpoint = { version: 1, thread, turn, model, total };
   if (!delta(total, last, previous)) return { reason: 'delta_not_proven', checkpoint };
-  const context = modelUsageCaptureContextFromEnv();
-  let billingHost: string | undefined;
-  try {
-    const endpoint = new URL(context.endpoint || '');
-    if (provider === 'openai' && endpoint.protocol === 'https:' && endpoint.hostname === 'api.openai.com'
-      && !endpoint.port && !endpoint.username && !endpoint.password) billingHost = 'first_party';
-  } catch { /* Billing evidence remains unknown. */ }
+  const context = resolveNativeUsageCaptureContext(provider);
   const usage = normalizeModelUsage({ provider, model, session_id: thread,
+    workflow_id: workflowId || stableSessionWorkflowId(thread),
     usage_event_id: `codex-native:${hash([thread, turn, model, total])}`,
     input_tokens: last[0], cached_tokens: last[1], output_tokens: last[2], total_tokens: last[4],
     ...(last[5] === null ? {} : { cache_write_tokens: last[5] }),
     // Codex counters already include cached input and reasoning output.
     token_semantics: 'input_includes_cache', usage_kind: 'delta', source: 'codex_native_usage', action_type: 'model',
-    billing_host: billingHost, billing_mode: context.billing_mode, pricing_dimensions: context.pricing_dimensions,
+    billing_host: context.billing_host, billing_mode: context.billing_mode, pricing_dimensions: context.pricing_dimensions,
     occurred_at: occurredAt,
   }) as MarrowModelUsageInput;
   return { reason: 'observed_delta', checkpoint, usage };
@@ -143,7 +139,7 @@ function observation(thread: string, turn: string, model: string, provider: stri
 
 /** Reads one supported event or bounded current transcript. Never returns transcript text. */
 export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageCheckpoint,
-  options: { sessionsRoot?: string } = {}): CodexUsageObservation {
+  options: { sessionsRoot?: string; workflowId?: string } = {}): CodexUsageObservation {
   try {
     const hook = record(input); if (!hook) return { reason: 'unsupported_shape' };
     // Native subagent session_id can name its parent. Without a proven Marrow
@@ -159,7 +155,7 @@ export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageChe
       const total = counters(usage.total, true), last = counters(usage.last, true);
       if (!total || !last) return { reason: 'invalid_counters' };
       const prior = previous?.thread === thread && previous.turn === turn && previous.model === hook.model ? previous.total : undefined;
-      return observation(thread, turn, hook.model, undefined, total, last, prior);
+      return observation(thread, turn, hook.model, undefined, total, last, prior, undefined, options.workflowId);
     }
     if (typeof hook.session_id !== 'string' || !UUID.test(hook.session_id) || typeof hook.transcript_path !== 'string') return { reason: 'transcript_identity_unproven' };
     const root = resolve(options.sessionsRoot || join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'sessions'));
@@ -217,7 +213,7 @@ export function observeCodexNativeUsage(input: unknown, previous?: CodexUsageChe
         // prove the delta against the persisted same-thread checkpoint if exact counter subtraction holds.
         const baseline = prior ?? (previousThreadTotal && delta(total, last, previousThreadTotal) ? previousThreadTotal : undefined);
         found = observation(hook.session_id, turn, model, meta?.model_provider === 'openai' ? 'openai' : undefined,
-          total, last, baseline, new Date(time).toISOString());
+          total, last, baseline, new Date(time).toISOString(), options.workflowId);
         prior = total;
       }
     }
@@ -248,7 +244,7 @@ export async function captureCodexNativeUsage(
   apiKey: string,
   baseUrl: string,
   agentId?: string,
-  options: { submitTimeoutMs?: number; homeDir?: string } = {},
+  options: { submitTimeoutMs?: number; homeDir?: string; workflowId?: string } = {},
 ): Promise<void> {
   const hook = record(input), params = record(hook?.params);
   const recordStatus = (reason: string, usagesSubmitted = 0, status = classifyPassiveUsageReason(reason)): void => {
@@ -280,7 +276,7 @@ export async function captureCodexNativeUsage(
         && saved.total.length === 6 && saved.total.slice(0, 5).every(count) && (saved.total[5] === null || count(saved.total[5]))) previous = saved;
     }
   } catch { /* An invalid checkpoint proves no delta. */ }
-  const result = observeCodexNativeUsage(input, previous);
+  const result = observeCodexNativeUsage(input, previous, { workflowId: options.workflowId });
   if (!result.checkpoint) {
     recordStatus(result.reason);
     return;

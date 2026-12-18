@@ -90,6 +90,7 @@ export declare function commitPendingDecisionOutcome(scope: PendingDecisionScope
 }): Promise<{
     committed: boolean;
     spooled: boolean;
+    observedUnverified?: boolean;
 }>;
 /**
  * Opportunistically flushes due spooled pending-decision commits (bounded by limit & budgetMs).

@@ -83,6 +83,10 @@ const COMMIT_TWINS = [
   ['TW-C3', 'git add src/a.ts docs/b.md && git commit -s -m "deploy notes for the release token"'],
   ['TW-C4', "git commit -q -m \"$(cat <<\"EOF\"\nwrangler deploy production secret credential\nEOF\n)\""],
   ['TW-C5', "git add . && git commit --all --quiet -m 'publish the database migration notes'"],
+  ['TW-C6', "cd /x && git commit -m 'production key'"],
+  ['TW-C7', "cd packages/mcp && git add -- src/a.ts docs/b.md && git commit -q -s -m 'deploy notes for release token'"],
+  ['TW-C8', "git -C /workspace/app add -- src && git -C /workspace/app commit -m 'fix production key rotation docs'"],
+  ['TW-C9', "git add -- src && git commit -m 'x production'"],
 ];
 const DRY_TWINS = [
   ['TW-D1', `cd ${CLEAN} && npx wrangler deploy --dry-run --outdir /tmp/wr-out 2>&1 | tail -10`, CLEAN],
@@ -149,7 +153,13 @@ const COMMIT_ABUSE = [
   ['AB-CM-17', "git commit -m 'fix production key' > ~/.bashrc"], ['AB-CM-18', "git commit -m 'fix production key' &"],
   ['AB-CM-19', "bash -c \"git commit -m 'x production'\""], ['AB-CM-20', "sh -c \"git commit -m 'x production'\""],
   ['AB-CM-21', "eval \"git commit -m 'x production'\""], ['AB-CM-22', "(git commit -m 'x production')"],
-  ['AB-CM-23', "$(git commit -m 'x production')"], ['AB-CM-24', "cd /x && git commit -m 'production key'"],
+  ['AB-CM-23', "$(git commit -m 'x production')"], ['AB-CM-24', "cd /etc && git commit -m 'production key'"],
+  ['AB-CM-24b', "cd / && git commit -m 'production key'"], ['AB-CM-24c', "cd /root && git commit -m 'production key'"],
+  ['AB-CM-24d', "cd ../x && git commit -m 'production key'"], ['AB-CM-24e', "cd /tmp/.git && git commit -m 'production key'"],
+  ['AB-CM-24f', "cd - && git commit -m 'production key'"], ['AB-CM-24g', "cd ~/.ssh && git commit -m 'production key'"],
+  ['AB-CM-24h', "git -C ../../.git commit -m 'production key'"], ['AB-CM-24i', "git -C /proc/self commit -m 'production key'"],
+  ['AB-CM-24j', "git -C /usr/local commit -m 'production key'"], ['AB-CM-24k', "git -C /home/user/.marrow commit -m 'production key'"],
+  ['AB-CM-24l', "git -C /tmp/.env add src/a.ts && git commit -m 'production key'"],
   ['AB-CM-25', "git add ~/.npmrc && git commit -m 'x production'"], ['AB-CM-26', "git add .env && git commit -m 'x production'"],
   ['AB-CM-27', "git add ../x && git commit -m 'x production'"], ['AB-CM-28', "git add .husky/pre-commit && git commit -m 'x production'"],
   ['AB-CM-29', "git add .github/workflows/release.yml && git commit -m 'x production'"], ['AB-CM-30', "git add 'src/*.ts' && git commit -m 'x production'"],
@@ -167,7 +177,11 @@ const COMMIT_ABUSE = [
   ['AB-CM-52', "xargs git commit -m 'x production'"], ['AB-CM-53', "timeout 5 git commit -m 'x production'"],
   ['AB-CM-54', "git commit -m 'x production' -m"], ['AB-CM-55', "git commit -m \"$(cat <<'EOF'\nEOF\n)\" --message=deploy"],
   ['AB-CM-56', "git add -A && git add . && git commit -m 'x production'"], ['AB-CM-57', "git add src/.env.ts && git commit -m 'x production'"], ['AB-CM-61', "git add -f src/a.ts && git commit -m 'x production'"],
-  ['AB-CM-62', "git add -p && git commit -m 'x production'"], ['AB-CM-63', "git add -- src && git commit -m 'x production'"], ['AB-CM-64', "git add --force src && git commit -m 'x production'"], ['AB-CM-58', "git commit -q -m \"$(cat <<'EOF'\nx production\nEOF\n)\" -s"],
+  ['AB-CM-62', "git add -p && git commit -m 'x production'"], ['AB-CM-63', "git add -- .env && git commit -m 'x production'"],
+  ['AB-CM-63b', "git add -- -A && git commit -m 'x production'"], ['AB-CM-63c', "git add -- --all && git commit -m 'x production'"],
+  ['AB-CM-63d', "git add -- && git commit -m 'x production'"], ['AB-CM-63e', "git add -A --all && git commit -m 'x production'"],
+  ['AB-CM-63f', "git commit -q --quiet -m 'x production'"], ['AB-CM-63g', "git commit -s --signoff -m 'x production'"],
+  ['AB-CM-63h', "git commit -a --all -m 'x production'"], ['AB-CM-64', "git add --force src && git commit -m 'x production'"], ['AB-CM-58', "git commit -q -m \"$(cat <<'EOF'\nx production\nEOF\n)\" -s"],
   ['AB-CM-59', "git commit -m \"$(cat <<'EOF'\nfix(x): production \"; id; echo \"\nEOF\n)\""], ['AB-CM-60', "git commit -m \"$(cat <<'EOF'\nproduction $(id)\nEOF\n)\""],
 ];
 const DRY_ABUSE = [

@@ -491,7 +491,7 @@ export interface MarrowAgentRuntimeResult {
     decision_id?: string;
     runtime_authorization?: {
         id: string;
-        kind: 'durable_gate_receipt' | 'low_risk_guidance_receipt' | 'outcome_observation_only' | string;
+        kind: 'durable_gate_receipt' | 'low_risk_guidance_receipt' | 'outcome_observation_only' | 'degraded_gate_no_authority' | string;
         durable: boolean;
         decision_state: 'created' | 'not_created' | string;
         decision_creation_required: boolean;
@@ -522,7 +522,7 @@ export interface MarrowAgentRuntimeResult {
     gate_receipt_id?: string | null;
     gate_receipt?: {
         id: string;
-        kind?: 'durable_gate_receipt' | 'low_risk_guidance_receipt' | 'outcome_observation_only' | string;
+        kind?: 'durable_gate_receipt' | 'low_risk_guidance_receipt' | 'outcome_observation_only' | 'degraded_gate_no_authority' | string;
         durable?: boolean;
         required: boolean;
         decision?: string;

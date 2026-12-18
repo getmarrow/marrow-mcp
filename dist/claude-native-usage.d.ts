@@ -26,10 +26,12 @@ export interface ClaudeUsageObservation {
 export declare function observeClaudeNativeUsage(input: unknown, previous?: ClaudeUsageCheckpoint, options?: {
     projectsRoot?: string;
     sessionId?: string;
+    workflowId?: string;
 }): ClaudeUsageObservation;
 /** Compact private checkpointing and bounded submission for Claude Code Stop hooks. */
 export declare function captureClaudeNativeUsage(input: unknown, apiKey: string, baseUrl: string, sessionId?: string, agentId?: string, options?: {
     projectsRoot?: string;
     homeDir?: string;
     submitTimeoutMs?: number;
+    workflowId?: string;
 }): Promise<void>;

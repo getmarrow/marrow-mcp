@@ -1,9 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.formatHabitLoopCopy = formatHabitLoopCopy;
+exports.verifiedFirstPartyBillingHost = verifiedFirstPartyBillingHost;
 exports.modelUsageCaptureContextFromEnv = modelUsageCaptureContextFromEnv;
+exports.inferDefaultFirstPartyCaptureContext = inferDefaultFirstPartyCaptureContext;
+exports.resolveNativeUsageCaptureContext = resolveNativeUsageCaptureContext;
 exports.extractModelUsageFromUnknown = extractModelUsageFromUnknown;
 const model_usage_1 = require("./model-usage");
+const redact_1 = require("./redact");
 function asRecord(value) {
     return value && typeof value === 'object' && !Array.isArray(value)
         ? value
@@ -41,17 +45,139 @@ function formatHabitLoopCopy(source) {
         text: [headline, `Next: ${next}`, ...(avoid.length ? [`Avoid: ${avoid[0]}`] : []), `Savings: ${savings}`].join('\n'),
     };
 }
-function modelUsageCaptureContextFromEnv() {
+const SAFE_BILLING_HOST = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+function sanitizeBillingHost(value) {
+    const raw = asString(value);
+    if (!raw || !SAFE_BILLING_HOST.test(raw))
+        return undefined;
+    if ((0, redact_1.redactSensitiveText)(raw) !== raw || /^(?:sk|mrw|ghp|github_pat|npm)_[\w-]+$/i.test(raw))
+        return undefined;
+    return raw;
+}
+function isNonEmptyEnv(value) {
+    return typeof value === 'string' && value.trim().length > 0;
+}
+function isEnabledCloudFlag(value) {
+    if (typeof value !== 'string')
+        return false;
+    const trimmed = value.trim().toLowerCase();
+    return trimmed.length > 0 && trimmed !== '0' && trimmed !== 'false';
+}
+function pointsOutsideFirstParty(rawUrl, expectedHost) {
+    if (!isNonEmptyEnv(rawUrl))
+        return false;
+    try {
+        const parsed = new URL(String(rawUrl).trim());
+        return !(parsed.protocol === 'https:' && parsed.hostname === expectedHost && !parsed.port && !parsed.username && !parsed.password);
+    }
+    catch {
+        return true;
+    }
+}
+function verifiedFirstPartyBillingHost(provider, endpoint) {
+    if (!provider || !endpoint)
+        return undefined;
+    const normalized = provider.trim().toLowerCase();
+    try {
+        const parsed = new URL(endpoint);
+        if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password)
+            return undefined;
+        if ((normalized === 'google' || normalized === 'google-gemini') && parsed.hostname === 'generativelanguage.googleapis.com')
+            return 'first_party';
+        if (normalized === 'anthropic' && parsed.hostname === 'api.anthropic.com')
+            return 'first_party';
+        if (normalized === 'openai' && parsed.hostname === 'api.openai.com')
+            return 'first_party';
+    }
+    catch { /* Billing host remains unknown without verified endpoint evidence. */ }
+    return undefined;
+}
+function modelUsageCaptureContextFromEnv(env = process.env) {
     let pricing_dimensions;
-    const raw = process.env.MARROW_MODEL_USAGE_PRICING_DIMENSIONS;
+    const raw = env.MARROW_MODEL_USAGE_PRICING_DIMENSIONS;
     if (raw && raw.length <= 2048) {
         try {
             pricing_dimensions = (0, model_usage_1.normalizeModelUsage)({ pricing_dimensions: JSON.parse(raw) }).pricing_dimensions;
         }
         catch { /* Unknown configuration remains unpriced. */ }
     }
-    return { endpoint: process.env.MARROW_MODEL_USAGE_ENDPOINT, pricing_dimensions,
-        billing_mode: process.env.MARROW_MODEL_USAGE_BILLING_MODE === 'subscription' ? 'subscription' : undefined };
+    const rawMode = asString(env.MARROW_MODEL_USAGE_BILLING_MODE)?.toLowerCase();
+    const billing_mode = rawMode === 'subscription'
+        ? 'subscription'
+        : rawMode === 'api'
+            ? 'api'
+            : undefined;
+    return {
+        endpoint: asString(env.MARROW_MODEL_USAGE_ENDPOINT) || undefined,
+        billing_host: sanitizeBillingHost(env.MARROW_MODEL_USAGE_BILLING_HOST),
+        pricing_dimensions,
+        billing_mode,
+    };
+}
+/**
+ * Infers first-party billing context for native CLI harnesses ONLY when neither
+ * `MARROW_MODEL_USAGE_ENDPOINT` nor `MARROW_MODEL_USAGE_BILLING_HOST` is set and
+ * no third-party proxy, Bedrock, Vertex, Azure, or Foundry override env var is active.
+ */
+function inferDefaultFirstPartyCaptureContext(provider, env = process.env) {
+    if (!provider || isNonEmptyEnv(env.MARROW_MODEL_USAGE_ENDPOINT) || isNonEmptyEnv(env.MARROW_MODEL_USAGE_BILLING_HOST)) {
+        return {};
+    }
+    const normalized = provider.trim().toLowerCase();
+    if (normalized === 'anthropic') {
+        if (pointsOutsideFirstParty(env.ANTHROPIC_BASE_URL, 'api.anthropic.com')
+            || isNonEmptyEnv(env.ANTHROPIC_BEDROCK_BASE_URL)
+            || isNonEmptyEnv(env.ANTHROPIC_VERTEX_BASE_URL)
+            || isEnabledCloudFlag(env.CLAUDE_CODE_USE_BEDROCK)
+            || isEnabledCloudFlag(env.CLAUDE_CODE_USE_VERTEX)
+            || isEnabledCloudFlag(env.CLAUDE_CODE_USE_FOUNDRY)) {
+            return {};
+        }
+        return {
+            billing_host: 'first_party',
+            billing_mode: env.ANTHROPIC_API_KEY?.trim() ? 'api' : 'subscription',
+            pricing_dimensions: { tier: 'standard', region: 'global', modality: 'text' },
+        };
+    }
+    if (normalized === 'openai') {
+        if (pointsOutsideFirstParty(env.OPENAI_BASE_URL, 'api.openai.com')
+            || pointsOutsideFirstParty(env.OPENAI_API_BASE, 'api.openai.com')
+            || isNonEmptyEnv(env.AZURE_OPENAI_ENDPOINT)) {
+            return {};
+        }
+        return {
+            billing_host: 'first_party',
+            billing_mode: env.OPENAI_API_KEY?.trim() ? 'api' : 'subscription',
+            pricing_dimensions: { tier: 'standard', region: 'global', modality: 'text' },
+        };
+    }
+    if (normalized === 'google-gemini' || normalized === 'google') {
+        if (pointsOutsideFirstParty(env.GEMINI_BASE_URL, 'generativelanguage.googleapis.com')
+            || pointsOutsideFirstParty(env.GOOGLE_GEMINI_BASE_URL, 'generativelanguage.googleapis.com')
+            || isEnabledCloudFlag(env.GOOGLE_GENAI_USE_VERTEXAI)
+            || isNonEmptyEnv(env.CLOUD_ML_REGION)) {
+            return {};
+        }
+        return {
+            billing_host: 'first_party',
+            billing_mode: (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) ? 'api' : 'subscription',
+            pricing_dimensions: { tier: 'standard', region: 'global', modality: 'text', account_tier: 'paid' },
+        };
+    }
+    return {};
+}
+function resolveNativeUsageCaptureContext(provider, env = process.env) {
+    const explicit = modelUsageCaptureContextFromEnv(env);
+    const inferred = inferDefaultFirstPartyCaptureContext(provider, env);
+    const endpointHost = verifiedFirstPartyBillingHost(provider, explicit.endpoint);
+    const billing_host = explicit.billing_host ?? (explicit.endpoint ? endpointHost : inferred.billing_host);
+    const billing_mode = explicit.billing_mode ?? inferred.billing_mode;
+    const pricing_dimensions = explicit.pricing_dimensions
+        ? { ...explicit.pricing_dimensions }
+        : inferred.pricing_dimensions
+            ? { ...inferred.pricing_dimensions }
+            : undefined;
+    return { billing_host, billing_mode, pricing_dimensions };
 }
 function extractModelUsageFromUnknown(source, context = {}) {
     const root = asRecord(source);
@@ -83,14 +209,19 @@ function extractModelUsageFromUnknown(source, context = {}) {
     try {
         const endpoint = new URL(context.endpoint || '');
         if (endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.port) {
-            endpointProvider = { 'api.openai.com': 'openai', 'api.anthropic.com': 'anthropic' }[endpoint.hostname];
+            endpointProvider = {
+                'api.openai.com': 'openai',
+                'api.anthropic.com': 'anthropic',
+                'generativelanguage.googleapis.com': 'google-gemini',
+            }[endpoint.hostname];
         }
     }
     catch { /* No endpoint proof. */ }
     const provider = declaredProvider || endpointProvider;
-    const mismatch = !!(endpointProvider && (declaredProvider && endpointProvider !== declaredProvider
+    const mismatch = !!(endpointProvider && (declaredProvider && endpointProvider !== declaredProvider && !(endpointProvider === 'google-gemini' && declaredProvider === 'google')
         || endpointProvider === 'openai' && model?.startsWith('claude-')
         || endpointProvider === 'anthropic' && model && !model.startsWith('claude-')
+        || endpointProvider === 'google-gemini' && model && (model.startsWith('claude-') || /^(?:gpt|o1|o3|o4)[-_.]/.test(model))
         || endpointProvider === 'openai' && responseId?.startsWith('msg_')
         || endpointProvider === 'anthropic' && /^(?:resp_|chatcmpl[-_])/.test(responseId || '')));
     const openai = provider === 'openai';
@@ -131,8 +262,9 @@ function extractModelUsageFromUnknown(source, context = {}) {
         : stableId ? 'delta' : context.usage_kind;
     // No raw content, endpoint, guessed coverage or client-asserted savings crosses this boundary.
     try {
+        const billingHost = sanitizeBillingHost(context.billing_host) || (endpointProvider && !mismatch ? 'first_party' : undefined);
         return (0, model_usage_1.normalizeModelUsage)({ provider, model, input_tokens, output_tokens, cached_tokens, cache_write_tokens, total_tokens,
-            token_semantics, billing_host: endpointProvider && !mismatch ? 'first_party' : undefined,
+            token_semantics, billing_host: billingHost,
             usage_event_id: stableId, usage_kind, occurred_at: context.occurred_at,
             pricing_dimensions: Object.keys(dims).length ? dims : undefined, billing_mode: context.billing_mode,
         });

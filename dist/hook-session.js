@@ -226,6 +226,7 @@ async function runSessionHookCommand(input, options) {
                 if (usage) {
                     tasks.push((0, index_1.marrowModelUsage)(resolved.apiKey, baseUrl, {
                         ...usage,
+                        workflow_id: usage.workflow_id || workflowId,
                         source: 'mcp_session_end',
                         marrow_intervention: 'passive_model_usage_capture',
                         action_type: 'session',
@@ -235,6 +236,7 @@ async function runSessionHookCommand(input, options) {
                     const submitTimeoutMs = Math.max(50, Math.min(antigravity_native_usage_1.ANTIGRAVITY_USAGE_LIMITS.submitTimeoutMs, remainingStopBudgetMs));
                     tasks.push((0, antigravity_native_usage_1.captureAntigravityNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
                         submitTimeoutMs,
+                        workflowId,
                     }).catch(() => undefined));
                 }
             }
@@ -271,16 +273,17 @@ async function runSessionHookCommand(input, options) {
             if (usage) {
                 tasks.push((0, index_1.marrowModelUsage)(resolved.apiKey, baseUrl, {
                     ...usage,
+                    workflow_id: usage.workflow_id || workflowId,
                     source: 'mcp_session_end',
                     marrow_intervention: 'passive_model_usage_capture',
                     action_type: 'session',
                 }, sessionId, agentId).catch(() => undefined));
             }
             else if (identity.harness === 'codex') {
-                tasks.push((0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined));
+                tasks.push((0, codex_native_usage_1.captureCodexNativeUsage)(payload, resolved.apiKey, baseUrl, agentId, { submitTimeoutMs: 1_800, workflowId }).catch(() => undefined));
             }
             else if (identity.harness === 'claude-code') {
-                tasks.push((0, claude_native_usage_1.captureClaudeNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined));
+                tasks.push((0, claude_native_usage_1.captureClaudeNativeUsage)(payload, resolved.apiKey, baseUrl, sessionId, agentId, { submitTimeoutMs: 1_800, workflowId }).catch(() => undefined));
             }
         }
         const settled = await Promise.allSettled(tasks);

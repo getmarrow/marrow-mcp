@@ -208,8 +208,12 @@ async function runHookCommand(input) {
                 || (0, habit_loop_copy_1.extractModelUsageFromUnknown)(event.tool_result, context)
                 || (0, habit_loop_copy_1.extractModelUsageFromUnknown)(event.tool_output, context)
                 || (0, habit_loop_copy_1.extractModelUsageFromUnknown)(event, context);
-            if (!supplied)
-                await (0, codex_native_usage_1.captureCodexNativeUsage)(event, resolvedEnv.apiKey, (0, index_1.validateBaseUrl)(resolvedEnv.baseUrl || 'https://api.getmarrow.ai'), identity.agent_id);
+            if (!supplied) {
+                const codexSessionId = (0, session_id_1.marrowSessionId)(resolvedEnv.sessionId || getString(event.session_id) || getString(event.conversation_id) || getString(event.task_id)
+                    || (0, hook_contract_1.stableSessionWorkflowId)(undefined, [identity.harness, process.cwd()]), identity.agent_id);
+                const codexWorkflowId = (0, hook_contract_1.stableSessionWorkflowId)(codexSessionId, event.generation_id || event.tool_use_id || event.task_id);
+                await (0, codex_native_usage_1.captureCodexNativeUsage)(event, resolvedEnv.apiKey, (0, index_1.validateBaseUrl)(resolvedEnv.baseUrl || 'https://api.getmarrow.ai'), identity.agent_id, { workflowId: codexWorkflowId });
+            }
         }
         if (event.hook_event_name === 'PostToolBatch') {
             // Claude Code, installed async: decides still-open asked calls of the batch.
@@ -333,6 +337,7 @@ async function runHookCommand(input) {
             : pendingDecision
                 ? { decision_id: pendingDecision.decision_id }
                 : {};
+        const workflowId = (0, hook_contract_1.stableSessionWorkflowId)(sessionId, event.generation_id || event.tool_use_id || event.task_id);
         const receipt = await (0, lifecycle_spool_1.recordLifecycleEvent)({
             apiKey,
             baseUrl,
@@ -341,7 +346,7 @@ async function runHookCommand(input) {
                 event_type: outcome.unknown ? 'tool_completed' : eventType,
                 ...(0, hook_contract_1.clientReportedHookLifecycleIdentity)(identity),
                 session_id: sessionId,
-                workflow_id: (0, hook_contract_1.stableSessionWorkflowId)(sessionId, event.generation_id || event.tool_use_id || event.task_id),
+                workflow_id: workflowId,
                 correlation_id: lifecycleCorrelation,
                 // The decision of this call's own local hold or tracked pre-action decision; never from the event.
                 ...lifecycleDecision,
@@ -363,6 +368,7 @@ async function runHookCommand(input) {
             if (usage) {
                 await (0, index_1.marrowModelUsage)(apiKey, baseUrl, {
                     ...usage,
+                    workflow_id: usage.workflow_id || workflowId,
                     source: 'mcp_post_tool_use',
                     marrow_intervention: 'passive_model_usage_capture',
                     success,

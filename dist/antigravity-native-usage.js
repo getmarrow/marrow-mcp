@@ -10,6 +10,7 @@ const node_path_1 = require("node:path");
 const node_perf_hooks_1 = require("node:perf_hooks");
 const index_1 = require("./index");
 const habit_loop_copy_1 = require("./habit-loop-copy");
+const hook_contract_1 = require("./hook-contract");
 const model_usage_1 = require("./model-usage");
 const passive_usage_status_1 = require("./passive-usage-status");
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -31,23 +32,6 @@ function inferAntigravityProvider(model) {
         return 'anthropic';
     if (/^(?:gpt|o1|o3|o4)(?:[-_.]|$)/i.test(model))
         return 'openai';
-    return undefined;
-}
-function verifiedFirstPartyBillingHost(provider, endpoint) {
-    if (!provider || !endpoint)
-        return undefined;
-    try {
-        const parsed = new URL(endpoint);
-        if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password)
-            return undefined;
-        if (provider === 'google' && parsed.hostname === 'generativelanguage.googleapis.com')
-            return 'first_party';
-        if (provider === 'anthropic' && parsed.hostname === 'api.anthropic.com')
-            return 'first_party';
-        if (provider === 'openai' && parsed.hostname === 'api.openai.com')
-            return 'first_party';
-    }
-    catch { /* Billing host remains unknown without verified endpoint evidence. */ }
     return undefined;
 }
 const asRecord = (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
@@ -291,6 +275,7 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
                 grouped.set(step.model, [step]);
         }
         const effectiveSessionId = options.sessionId || conversationId;
+        const workflowId = options.workflowId || (0, hook_contract_1.stableSessionWorkflowId)(effectiveSessionId);
         const usages = [];
         for (const [model, steps] of grouped.entries()) {
             const minStep = steps[0].step_index;
@@ -313,13 +298,13 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
             if (!Number.isSafeInteger(totalTokens) || totalTokens <= 0)
                 return { reason: 'invalid_counters' };
             const provider = inferAntigravityProvider(model);
-            const captureContext = (0, habit_loop_copy_1.modelUsageCaptureContextFromEnv)();
-            const billingHost = verifiedFirstPartyBillingHost(provider, captureContext.endpoint);
+            const captureContext = (0, habit_loop_copy_1.resolveNativeUsageCaptureContext)(provider);
             const usageEventId = `antigravity-native:${hash([conversationId, model, minStep, maxStep, sumInput, sumCacheRead, sumOutput])}`;
             const normalized = (0, model_usage_1.normalizeModelUsage)({
                 ...(provider ? { provider } : {}),
                 model,
                 session_id: effectiveSessionId,
+                workflow_id: workflowId,
                 usage_event_id: usageEventId,
                 input_tokens: sumInput,
                 cached_tokens: sumCacheRead,
@@ -330,7 +315,7 @@ function observeAntigravityNativeUsage(input, previous, options = {}) {
                 source: 'antigravity_native_usage',
                 marrow_intervention: 'passive_model_usage_capture',
                 action_type: 'model',
-                ...(billingHost ? { billing_host: billingHost } : {}),
+                ...(captureContext.billing_host ? { billing_host: captureContext.billing_host } : {}),
                 ...(captureContext.billing_mode ? { billing_mode: captureContext.billing_mode } : {}),
                 ...(captureContext.pricing_dimensions ? { pricing_dimensions: captureContext.pricing_dimensions } : {}),
                 occurred_at: latestIso,
@@ -466,6 +451,7 @@ async function captureAntigravityNativeUsage(input, apiKey, baseUrl, sessionId, 
     const result = observeAntigravityNativeUsage(input, previous, {
         brainRoot: options.brainRoot,
         sessionId,
+        workflowId: options.workflowId,
     });
     if (!result.checkpoint || !result.usages || result.usages.length === 0) {
         recordStatus(result.reason);

@@ -33,6 +33,7 @@ const RUNTIME_RISK_LEVELS = new Set(['low', 'medium', 'high', 'critical']);
 const RUNTIME_PLAN_MODES = new Set(['advisory', 'pilot', 'enforced', 'unknown']);
 const SAFE_RUNTIME_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const OUTCOME_OBSERVATION_ONLY = 'outcome_observation_only';
+const DEGRADED_GATE_NO_AUTHORITY = 'degraded_gate_no_authority';
 const OUTCOME_OBSERVATION_ONLY_ID = /^outcome_observation_only_[a-f0-9]{32}$/;
 function optionalRecord(value) {
     return value && typeof value === 'object' && !Array.isArray(value)
@@ -60,7 +61,9 @@ function safeRuntimeIdentifier(value) {
     return normalized && SAFE_RUNTIME_IDENTIFIER.test(normalized) ? normalized : null;
 }
 function runtimeAuthorizationReceiptId(runtime) {
-    if (runtime?.runtime_authorization?.kind === OUTCOME_OBSERVATION_ONLY)
+    if (runtime?.runtime_authorization?.kind === OUTCOME_OBSERVATION_ONLY
+        || runtime?.runtime_authorization?.kind === DEGRADED_GATE_NO_AUTHORITY
+        || runtime?.gate_receipt?.kind === DEGRADED_GATE_NO_AUTHORITY)
         return null;
     return safeRuntimeIdentifier(runtime?.runtime_authorization?.id);
 }
@@ -317,7 +320,10 @@ function withAuthorizationTruth(runtime) {
         || (runtimeShape.response_mode === 'slim'
             && runtimeShape.gate_required !== true
             && runtimeShape.risk_level === 'low');
+    const degradedNoAuthority = runtime.runtime_authorization?.kind === DEGRADED_GATE_NO_AUTHORITY
+        || runtime.gate_receipt?.kind === DEGRADED_GATE_NO_AUTHORITY;
     const durable = Boolean(receiptId
+        && !degradedNoAuthority
         && (runtime.gate_receipt?.required || runtime.risk_gate?.gate_required || !fastGuidance));
     const completionContract = runtime.completion_contract && typeof runtime.completion_contract === 'object' && !Array.isArray(runtime.completion_contract)
         ? runtime.completion_contract
@@ -361,11 +367,11 @@ function withAuthorizationTruth(runtime) {
     const decisionCreationRequired = !decisionId && !backendSkipsDecisionCreation;
     const runtimeAuthorization = receiptId ? {
         id: receiptId,
-        kind: durable ? 'durable_gate_receipt' : 'low_risk_guidance_receipt',
+        kind: degradedNoAuthority ? DEGRADED_GATE_NO_AUTHORITY : durable ? 'durable_gate_receipt' : 'low_risk_guidance_receipt',
         durable,
-        decision_state: decisionId ? 'created' : 'not_created',
-        decision_creation_required: decisionCreationRequired,
-        decision_creation_endpoint: decisionCreationRequired ? '/v1/agent/think' : null,
+        decision_state: degradedNoAuthority ? 'unknown' : decisionId ? 'created' : 'not_created',
+        decision_creation_required: degradedNoAuthority ? false : decisionCreationRequired,
+        decision_creation_endpoint: degradedNoAuthority ? null : decisionCreationRequired ? '/v1/agent/think' : null,
         ...(decisionId ? { decision_id: decisionId } : {}),
     } : undefined;
     const { decision_id: _nullableDecisionId, runtime_authorization: _untrustedRuntimeAuthorization, ...runtimeWithoutNullableDecision } = runtime;
@@ -375,15 +381,17 @@ function withAuthorizationTruth(runtime) {
         ...(runtimeAuthorization ? { runtime_authorization: runtimeAuthorization } : {}),
     };
     const planCapability = normalizeRuntimePlanCapability(normalizedRuntime, normalizedRuntime.risk_gate);
-    const hardGate = Boolean(runtimeAuthorization)
+    const hardGate = !degradedNoAuthority
+        && Boolean(runtimeAuthorization)
         && authoritativeHardGate(normalizedRuntime, planCapability);
-    const enforcedHold = !hardGate
+    const enforcedHold = !degradedNoAuthority
+        && !hardGate
         && Boolean(runtimeAuthorization)
         && authoritativeEnforcedHold(normalizedRuntime, planCapability);
-    const advisory = normalizedRuntime.risk_gate.enforced === false
+    const advisory = !degradedNoAuthority && (normalizedRuntime.risk_gate.enforced === false
         || planCapability?.production_enforcement_entitled === false
         || planCapability?.mode === 'advisory'
-        || planCapability?.mode === 'pilot';
+        || planCapability?.mode === 'pilot');
     const enforcementDecision = resolvedEnforcementDecision(normalizedRuntime);
     const lowRiskAllowed = !hardGate
         && !enforcedHold

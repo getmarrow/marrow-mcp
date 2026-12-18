@@ -9,6 +9,8 @@ const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const node_perf_hooks_1 = require("node:perf_hooks");
 const index_1 = require("./index");
+const habit_loop_copy_1 = require("./habit-loop-copy");
+const hook_contract_1 = require("./hook-contract");
 const model_usage_1 = require("./model-usage");
 const passive_usage_status_1 = require("./passive-usage-status");
 const MODEL = /^[a-zA-Z0-9_.:-]{1,120}$/;
@@ -246,6 +248,20 @@ function observeClaudeNativeUsage(input, previous, options = {}) {
             const total = rawInput + rawOutput + rawCacheRead + rawCacheWrite;
             if (!Number.isSafeInteger(total) || total <= 0)
                 continue;
+            let cacheTtl;
+            if (rawCacheWrite > 0) {
+                const creation = asRecord(usage.cache_creation);
+                if (creation) {
+                    const raw5m = creation.ephemeral_5m_input_tokens === undefined ? 0 : creation.ephemeral_5m_input_tokens;
+                    const raw1h = creation.ephemeral_1h_input_tokens === undefined ? 0 : creation.ephemeral_1h_input_tokens;
+                    if (isNonNegInt(raw5m) && isNonNegInt(raw1h) && raw5m + raw1h === rawCacheWrite) {
+                        cacheTtl = raw5m > 0 && raw1h > 0 ? 'mixed_unresolved' : raw1h > 0 ? '1h' : '5m';
+                    }
+                    else {
+                        cacheTtl = 'unresolved';
+                    }
+                }
+            }
             const msgId = safeIdToken(msg.id);
             const reqId = safeIdToken(parsed.requestId);
             const entryUuid = safeIdToken(parsed.uuid);
@@ -274,6 +290,7 @@ function observeClaudeNativeUsage(input, previous, options = {}) {
                     input_tokens: rawInput,
                     cache_read_tokens: rawCacheRead,
                     cache_write_tokens: rawCacheWrite,
+                    ...(cacheTtl ? { cache_ttl: cacheTtl } : {}),
                     output_tokens: rawOutput,
                     total_tokens: total,
                     timestamp_iso: timestampIso ?? existing?.timestamp_iso,
@@ -295,6 +312,7 @@ function observeClaudeNativeUsage(input, previous, options = {}) {
                 grouped.set(call.model, [call]);
         }
         const effectiveSessionId = options.sessionId || sessionKey;
+        const workflowId = options.workflowId || (0, hook_contract_1.stableSessionWorkflowId)(effectiveSessionId);
         const usages = [];
         for (const [model, calls] of grouped.entries()) {
             let sumInput = 0;
@@ -304,12 +322,20 @@ function observeClaudeNativeUsage(input, previous, options = {}) {
             let latestMs = -Infinity;
             let latestIso;
             const keyHashes = [];
+            const observedTtls = new Set();
+            let hasUnattributedCacheWrite = false;
             for (const call of calls) {
                 sumInput += call.input_tokens;
                 sumCacheRead += call.cache_read_tokens;
                 sumCacheWrite += call.cache_write_tokens;
                 sumOutput += call.output_tokens;
                 keyHashes.push(call.key_hash);
+                if (call.cache_write_tokens > 0) {
+                    if (call.cache_ttl)
+                        observedTtls.add(call.cache_ttl);
+                    else
+                        hasUnattributedCacheWrite = true;
+                }
                 if (call.timestamp_iso && call.timestamp_ms >= latestMs) {
                     latestMs = call.timestamp_ms;
                     latestIso = call.timestamp_iso;
@@ -319,12 +345,32 @@ function observeClaudeNativeUsage(input, previous, options = {}) {
             if (!Number.isSafeInteger(totalTokens) || totalTokens <= 0)
                 return { reason: 'invalid_counters' };
             const provider = /^claude(?:[-_.]|$)/i.test(model) ? 'anthropic' : undefined;
+            const captureContext = (0, habit_loop_copy_1.resolveNativeUsageCaptureContext)(provider);
+            let resolvedCacheTtl;
+            if (sumCacheWrite > 0 && observedTtls.size > 0) {
+                if (observedTtls.has('mixed_unresolved') || (observedTtls.has('5m') && observedTtls.has('1h'))) {
+                    resolvedCacheTtl = 'mixed_unresolved';
+                }
+                else if (observedTtls.has('unresolved') || hasUnattributedCacheWrite) {
+                    resolvedCacheTtl = 'unresolved';
+                }
+                else {
+                    resolvedCacheTtl = observedTtls.has('1h') ? '1h' : '5m';
+                }
+            }
+            const pricingDimensions = captureContext.pricing_dimensions || resolvedCacheTtl
+                ? {
+                    ...(captureContext.pricing_dimensions || {}),
+                    ...(resolvedCacheTtl ? { cache_ttl: resolvedCacheTtl } : {}),
+                }
+                : undefined;
             keyHashes.sort();
             const usageEventId = `claude-native:${hash([sessionKey, model, keyHashes, sumInput, sumCacheRead, sumCacheWrite, sumOutput])}`;
             const normalized = (0, model_usage_1.normalizeModelUsage)({
                 ...(provider ? { provider } : {}),
                 model,
                 session_id: effectiveSessionId,
+                workflow_id: workflowId,
                 usage_event_id: usageEventId,
                 input_tokens: sumInput,
                 cached_tokens: sumCacheRead,
@@ -336,6 +382,9 @@ function observeClaudeNativeUsage(input, previous, options = {}) {
                 source: 'claude_native_usage',
                 marrow_intervention: 'passive_model_usage_capture',
                 action_type: 'model',
+                ...(captureContext.billing_host ? { billing_host: captureContext.billing_host } : {}),
+                ...(captureContext.billing_mode ? { billing_mode: captureContext.billing_mode } : {}),
+                ...(pricingDimensions ? { pricing_dimensions: pricingDimensions } : {}),
                 ...(latestIso ? { occurred_at: latestIso } : {}),
             });
             usages.push(normalized);
@@ -472,6 +521,7 @@ async function captureClaudeNativeUsage(input, apiKey, baseUrl, sessionId, agent
     const result = observeClaudeNativeUsage(input, previous, {
         projectsRoot: options.projectsRoot,
         sessionId,
+        workflowId: options.workflowId,
     });
     if (!result.checkpoint || !result.usages || result.usages.length === 0) {
         recordStatus(result.reason);

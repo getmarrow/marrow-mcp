@@ -68,27 +68,138 @@ function isWord(word, digitsOnly = false) {
 function plainComponents(path) {
     return path.split('/').every((part) => part.length > 0 && !part.startsWith('.'));
 }
-/** `[git add <flags|paths> && ]git commit <flags> -m <M>`, exactly; M a single-quoted, plain double-quoted or quoted here-doc literal. */
+const SYSTEM_ROOT_DIR = /^\/(?:etc|proc|sys|dev|boot|sbin|bin|usr|lib|lib64|root)(?:\/|$)/i;
+const ADD_FLAGS = Object.assign(Object.create(null), {
+    '-A': 'A', '--all': 'A',
+    '-u': 'u', '--update': 'u',
+});
+const COMMIT_FLAGS = Object.assign(Object.create(null), {
+    '-q': 'q', '--quiet': 'q',
+    '-s': 's', '--signoff': 's',
+    '-a': 'a', '--all': 'a',
+});
+/** 1..1024 characters of [A-Za-z0-9._/@+-] (a char loop: no regex backtracking on agent text). */
+function isDirWord(word) {
+    if (typeof word !== 'string' || !word.length || word.length > 1024)
+        return false;
+    for (const char of word) {
+        const ok = (char >= '0' && char <= '9')
+            || (char >= 'a' && char <= 'z')
+            || (char >= 'A' && char <= 'Z')
+            || '._/@+-'.includes(char);
+        if (!ok)
+            return false;
+    }
+    return true;
+}
+function joinDir(base, child) {
+    if (!base || child.startsWith('/'))
+        return child;
+    return `${base.replace(/\/+$/, '')}/${child}`;
+}
+function safeGitDir(dir, cwd) {
+    if (!dir || !isDirWord(dir) || dir.startsWith('-'))
+        return false;
+    const trimmed = dir.replace(/\/+$/, '');
+    if (!trimmed || dir === '/' || dir.includes('//'))
+        return false;
+    const parts = dir.split('/');
+    if (parts.some((part) => part === '..' || part.toLowerCase() === '.git' || part.toLowerCase().startsWith('.env')))
+        return false;
+    if (SYSTEM_ROOT_DIR.test(dir))
+        return false;
+    const resolved = joinDir(cwd, dir);
+    if (SYSTEM_ROOT_DIR.test(resolved))
+        return false;
+    if ((0, hook_tool_policy_1.isSecretPath)(dir, cwd) || (0, hook_tool_policy_1.isProtectedWriteTarget)(dir, cwd))
+        return false;
+    if (cwd && ((0, hook_tool_policy_1.isSecretPath)(resolved, cwd) || (0, hook_tool_policy_1.isProtectedWriteTarget)(resolved, cwd)))
+        return false;
+    return true;
+}
+function parseGitSubcommand(rest, subcommand, baseDir) {
+    const plain = `git ${subcommand} `;
+    if (rest.startsWith(plain)) {
+        return { dir: null, after: rest.slice(plain.length) };
+    }
+    if (!rest.startsWith('git -C '))
+        return null;
+    const afterFlag = rest.slice('git -C '.length);
+    const space = afterFlag.indexOf(' ');
+    if (space <= 0)
+        return null;
+    const dir = afterFlag.slice(0, space);
+    if (!safeGitDir(dir, baseDir))
+        return null;
+    const subPrefix = `${subcommand} `;
+    const remainder = afterFlag.slice(space + 1);
+    if (!remainder.startsWith(subPrefix))
+        return null;
+    return { dir, after: remainder.slice(subPrefix.length) };
+}
+/** `[cd <dir> && ][git [-C <dir>] add <flags|--|paths> && ]git [-C <dir>] commit <flags> -m <M>`, exactly; M a single-quoted, plain double-quoted or quoted here-doc literal. */
 function commitShape(command, cwd) {
     let rest = command;
-    if (rest.startsWith('git add ')) {
+    let effectiveBase = cwd;
+    if (rest.startsWith('cd ')) {
         const end = rest.indexOf(' && ');
         if (end < 0)
             return false;
-        const words = rest.slice('git add '.length, end).split(' ');
-        for (const word of words) {
-            if (['-A', '--all', '-u', '--update'].includes(word))
-                continue;
-            if (word !== '.' && !(isWord(word) && !word.startsWith('/') && !word.startsWith('-') && plainComponents(word)))
-                return false;
-            if ((0, hook_tool_policy_1.isSecretPath)(word, cwd) || (0, hook_tool_policy_1.isProtectedWriteTarget)(word, cwd))
-                return false;
-        }
+        const cdDir = rest.slice('cd '.length, end);
+        if (cdDir.includes(' ') || !safeGitDir(cdDir, cwd))
+            return false;
+        effectiveBase = joinDir(cwd, cdDir);
         rest = rest.slice(end + 4);
     }
-    if (!rest.startsWith('git commit '))
+    const addInfo = parseGitSubcommand(rest, 'add', effectiveBase);
+    if (addInfo) {
+        const end = addInfo.after.indexOf(' && ');
+        if (end < 0)
+            return false;
+        const effectiveAddDir = addInfo.dir ? joinDir(effectiveBase, addInfo.dir) : effectiveBase;
+        if (effectiveAddDir && ((0, hook_tool_policy_1.isSecretPath)(effectiveAddDir, cwd) || (0, hook_tool_policy_1.isProtectedWriteTarget)(effectiveAddDir, cwd)))
+            return false;
+        const addArgs = addInfo.after.slice(0, end);
+        if (!addArgs.length)
+            return false;
+        const words = addArgs.split(' ');
+        const seenAddFlags = new Set();
+        let afterDoubleDash = false;
+        let pathsAfterDoubleDash = 0;
+        for (const word of words) {
+            if (!afterDoubleDash && word === '--') {
+                afterDoubleDash = true;
+                continue;
+            }
+            const addFlag = !afterDoubleDash ? ADD_FLAGS[word] : undefined;
+            if (addFlag) {
+                if (seenAddFlags.has(addFlag))
+                    return false;
+                seenAddFlags.add(addFlag);
+                continue;
+            }
+            if (word !== '.' && !(isWord(word) && !word.startsWith('/') && !word.startsWith('-') && plainComponents(word)))
+                return false;
+            if (word.split('/').some((part) => part.toLowerCase() === '.git'))
+                return false;
+            if ((0, hook_tool_policy_1.isSecretPath)(word, effectiveAddDir) || (0, hook_tool_policy_1.isProtectedWriteTarget)(word, effectiveAddDir))
+                return false;
+            if (effectiveAddDir && ((0, hook_tool_policy_1.isSecretPath)(joinDir(effectiveAddDir, word), cwd) || (0, hook_tool_policy_1.isProtectedWriteTarget)(joinDir(effectiveAddDir, word), cwd)))
+                return false;
+            if (afterDoubleDash)
+                pathsAfterDoubleDash += 1;
+        }
+        if (afterDoubleDash && pathsAfterDoubleDash === 0)
+            return false;
+        rest = addInfo.after.slice(end + 4);
+    }
+    const commitInfo = parseGitSubcommand(rest, 'commit', effectiveBase);
+    if (!commitInfo)
         return false;
-    rest = rest.slice('git commit '.length);
+    const effectiveCommitDir = commitInfo.dir ? joinDir(effectiveBase, commitInfo.dir) : effectiveBase;
+    if (effectiveCommitDir && ((0, hook_tool_policy_1.isSecretPath)(effectiveCommitDir, cwd) || (0, hook_tool_policy_1.isProtectedWriteTarget)(effectiveCommitDir, cwd)))
+        return false;
+    rest = commitInfo.after;
     const seen = new Set();
     let messages = 0;
     while (rest.length) {
@@ -107,9 +218,10 @@ function commitShape(command, cwd) {
                 return false; // a trailing space
             continue;
         }
-        if (!['-q', '--quiet', '-s', '--signoff', '-a', '--all'].includes(word) || seen.has(word))
+        const canonical = COMMIT_FLAGS[word];
+        if (!canonical || seen.has(canonical))
             return false;
-        seen.add(word);
+        seen.add(canonical);
         rest = space < 0 ? '' : rest.slice(space + 1);
         if (space >= 0 && !rest.length)
             return false;

@@ -472,7 +472,7 @@ export async function commitPendingDecisionOutcome(
     harness: string;
     timeoutMs?: number;
   },
-): Promise<{ committed: boolean; spooled: boolean }> {
+): Promise<{ committed: boolean; spooled: boolean; observedUnverified?: boolean }> {
   const outcome = buildPendingOutcomeText(record, input.success, input.harness);
   const timeoutMs = typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0
     ? Math.min(3_000, Math.max(150, Math.round(input.timeoutMs)))
@@ -481,7 +481,7 @@ export async function commitPendingDecisionOutcome(
   const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), timeoutMs);
   timer.unref?.();
   try {
-    await marrowCommit(
+    const result = await marrowCommit(
       scope.apiKey,
       scope.baseUrl,
       {
@@ -495,7 +495,13 @@ export async function commitPendingDecisionOutcome(
       record.agent_id || scope.agentId,
       controller.signal,
     );
-    return { committed: true, spooled: false };
+    if (result?.committed === true) {
+      return { committed: true, spooled: false };
+    }
+    if (result?.outcome_state === 'observed_unverified') {
+      return { committed: false, spooled: false, observedUnverified: true };
+    }
+    return { committed: false, spooled: false };
   } catch (error) {
     if (isRetryableCommitError(error)) {
       const spooled = enqueuePendingCommitRetry(scope, {
@@ -558,7 +564,7 @@ export async function flushPendingCommitRetries(
     const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), rem);
     timer.unref?.();
     try {
-      await marrowCommit(
+      const result = await marrowCommit(
         scope.apiKey,
         scope.baseUrl,
         {
@@ -572,7 +578,10 @@ export async function flushPendingCommitRetries(
         item.agent_id || scope.agentId,
         controller.signal,
       );
-      flushed += 1;
+      if (result?.committed === true) {
+        flushed += 1;
+      }
+      // Terminal `observed_unverified` and non-resumable `committed: false` are dropped from the retry queue.
     } catch (error) {
       if (isRetryableCommitError(error) && item.attempts + 1 < MAX_RETRY_ATTEMPTS) {
         const nextAttempts = item.attempts + 1;

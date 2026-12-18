@@ -29,7 +29,11 @@ test('native transcript proves only latest call delta; cache and reasoning stay 
     assert.equal(out.usage.input_tokens, 50); assert.equal(out.usage.output_tokens, 8);
     assert.equal(out.usage.cached_tokens, 10); assert.equal(out.usage.total_tokens, 58);
     assert.equal(out.usage.usage_kind, 'delta'); assert.equal(out.usage.token_semantics, 'input_includes_cache');
-    for (const field of ['billing_host', 'pricing_dimensions', 'coverage_complete', 'overhead_complete', 'baseline_usage_id']) assert.equal(out.usage[field], undefined);
+    assert.match(out.usage.workflow_id, /^session-[a-f0-9]+$/);
+    assert.equal(out.usage.billing_host, 'first_party');
+    assert.equal(out.usage.billing_mode, 'subscription');
+    assert.deepEqual(out.usage.pricing_dimensions, { tier: 'standard', region: 'global', modality: 'text' });
+    for (const field of ['coverage_complete', 'overhead_complete', 'baseline_usage_id']) assert.equal(out.usage[field], undefined);
     assert.equal(JSON.stringify(out).includes('PRIVATE_BODY_SENTINEL'), false);
     f.rows.push(f.rows.at(-1)); f.write();
     assert.equal(observe(f.input, undefined, { sessionsRoot: f.root }).usage.usage_event_id, out.usage.usage_event_id);
@@ -209,6 +213,61 @@ test('Codex native usage tolerates Linux UPG 0o775/0o664 permissions, skips malf
     assert.equal(observe({ ...f.input, turn_id: turn2Id }, turn1.checkpoint, { sessionsRoot: f.root }).reason, 'transcript_path_rejected');
     fs.chmodSync(f.file, 0o664);
   } finally {
+    f.close();
+  }
+});
+
+test('Codex ROI proof: workflow_id threading, first-party inference, proxy/Azure opt-out, and explicit env precedence', () => {
+  const f = fixture();
+  const envKeys = [
+    'MARROW_MODEL_USAGE_ENDPOINT',
+    'MARROW_MODEL_USAGE_BILLING_HOST',
+    'MARROW_MODEL_USAGE_BILLING_MODE',
+    'MARROW_MODEL_USAGE_PRICING_DIMENSIONS',
+    'OPENAI_BASE_URL',
+    'OPENAI_API_BASE',
+    'AZURE_OPENAI_ENDPOINT',
+    'OPENAI_API_KEY',
+  ];
+  const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const resetEnv = () => { for (const k of envKeys) delete process.env[k]; };
+  try {
+    resetEnv();
+    const withWf = observe(f.input, undefined, { sessionsRoot: f.root, workflowId: 'session-codex-wf-1' });
+    assert.equal(withWf.usage.workflow_id, 'session-codex-wf-1');
+    assert.equal(withWf.usage.billing_host, 'first_party');
+    assert.equal(withWf.usage.billing_mode, 'subscription');
+    assert.deepEqual(withWf.usage.pricing_dimensions, { tier: 'standard', region: 'global', modality: 'text' });
+
+    process.env.OPENAI_API_KEY = 'fixture-openai-key';
+    const withApi = observe(f.input, undefined, { sessionsRoot: f.root });
+    assert.equal(withApi.usage.billing_mode, 'api');
+
+    for (const [k, v] of [
+      ['OPENAI_BASE_URL', 'https://proxy.example.com/v1'],
+      ['OPENAI_API_BASE', 'https://gateway.internal/openai'],
+      ['AZURE_OPENAI_ENDPOINT', 'https://my-resource.openai.azure.com'],
+    ]) {
+      resetEnv();
+      process.env[k] = v;
+      const optOut = observe(f.input, undefined, { sessionsRoot: f.root });
+      assert.equal(optOut.usage.billing_host, undefined, `${k} must leave billing_host undefined`);
+      assert.equal(optOut.usage.billing_mode, undefined, `${k} must leave billing_mode undefined`);
+      assert.equal(optOut.usage.pricing_dimensions, undefined, `${k} must leave pricing_dimensions undefined`);
+    }
+
+    resetEnv();
+    process.env.OPENAI_API_KEY = 'fixture-openai-key';
+    process.env.MARROW_MODEL_USAGE_BILLING_HOST = 'azure';
+    process.env.MARROW_MODEL_USAGE_BILLING_MODE = 'subscription';
+    const overridden = observe(f.input, undefined, { sessionsRoot: f.root });
+    assert.equal(overridden.usage.billing_host, 'azure');
+    assert.equal(overridden.usage.billing_mode, 'subscription');
+  } finally {
+    for (const k of envKeys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
     f.close();
   }
 });

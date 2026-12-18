@@ -215,7 +215,17 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.132
+## What's New in v3.9.133
+
+Passive token/dollar ROI proof across Antigravity, Claude Code, and Codex (`workflow_id`, honest first-party billing/dimension defaults with proxy/cloud opt-out, Claude `cache_ttl`), truthful `pending-decisions` handling of `202 observed_unverified` and `committed: false`, `hook-label-shapes` commit-shape parity (`cd`, `git -C`, `--`), and fail-closed `degraded_gate_no_authority` enforcement.
+
+- **Passive `model_usage` ROI proof:** threads `workflow_id` across Antigravity, Claude Code, and Codex native usage captures, preserves `MARROW_MODEL_USAGE_BILLING_MODE=api` and `MARROW_MODEL_USAGE_BILLING_HOST`, maps `generativelanguage.googleapis.com` to `google-gemini`, infers honest first-party defaults only when no proxy/Bedrock/Vertex/Azure/Foundry override is set, and extracts Claude `cache_ttl` (`5m`, `1h`, `mixed_unresolved`) on cache writes.
+- **Truthful pending-decision commits:** handles `202 observed_unverified` and `committed: false` truthfully without spooling terminal outcomes or miscounting `flushed`.
+- **Commit-shape parity:** supports `cd <dir> && `, `git -C <dir>`, bare `--` in `git add`, and canonical commit flag deduplication with strict `safeGitDir()` path and system-root guards.
+- **Fail-closed `degraded_gate_no_authority`:** fails closed with a retry-after-recovery denial on degraded non-authoritative runtime responses across Antigravity, Claude Code, and all other hosts, without prompting for approval or passing degraded receipt IDs to commit/pending state.
+- Version 3.9.133 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.9.0; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.132 and still apply.
 
 Cloudflare edge 403 hash-only fallback with `cf-ray` visibility, `PostToolUse` outcome closure for allowed/warned `PreToolUse` decisions with Antigravity proof-pack handoff and exit-code failure detection, passive token usage resilience across >64 KB lines, `Stop`/`PostToolUse` exit hygiene & 2.5 s timeout, hardened read-only `git` & `ps` guards, truthful `host_capability` alignment, coherent `risk_gate` after owner approval wait, lazy `@getmarrow/sdk@3.9.0`, and Adaptive Production Risk Tiers guidance.
 

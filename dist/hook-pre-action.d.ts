@@ -79,6 +79,8 @@ type PreActionControlResult = {
     /** Set only on the slow routine re-emit: picks the slow text, never a decision. */
     slow?: boolean;
 };
+export declare const DEGRADED_GATE_NO_AUTHORITY_TEXT = "Marrow governance is temporarily degraded and could not issue a durable gate receipt, so this action was denied. Do not try to approve this degraded hold; retry once governance recovers.";
+export declare function isDegradedGateNoAuthority(runtime: PreActionControlResult['runtime']): boolean;
 export declare function isMarrowOutage(result: PreActionControlResult): boolean;
 /** The routine-pass text of an outage answer: the slow text only for `slow: true`, else the unavailable text. */
 export declare function outagePassText(result: PreActionControlResult): string;

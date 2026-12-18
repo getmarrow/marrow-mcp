@@ -241,6 +241,7 @@ export async function runSessionHookCommand(
           tasks.push(
             marrowModelUsage(resolved.apiKey, baseUrl, {
               ...usage,
+              workflow_id: usage.workflow_id || workflowId,
               source: 'mcp_session_end',
               marrow_intervention: 'passive_model_usage_capture',
               action_type: 'session',
@@ -251,6 +252,7 @@ export async function runSessionHookCommand(
           tasks.push(
             captureAntigravityNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId, {
               submitTimeoutMs,
+              workflowId,
             }).catch(() => undefined),
           );
         }
@@ -288,6 +290,7 @@ export async function runSessionHookCommand(
         tasks.push(
           marrowModelUsage(resolved.apiKey, baseUrl, {
             ...usage,
+            workflow_id: usage.workflow_id || workflowId,
             source: 'mcp_session_end',
             marrow_intervention: 'passive_model_usage_capture',
             action_type: 'session',
@@ -295,11 +298,11 @@ export async function runSessionHookCommand(
         );
       } else if (identity.harness === 'codex') {
         tasks.push(
-          captureCodexNativeUsage(payload, resolved.apiKey, baseUrl, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined),
+          captureCodexNativeUsage(payload, resolved.apiKey, baseUrl, agentId, { submitTimeoutMs: 1_800, workflowId }).catch(() => undefined),
         );
       } else if (identity.harness === 'claude-code') {
         tasks.push(
-          captureClaudeNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId, { submitTimeoutMs: 1_800 }).catch(() => undefined),
+          captureClaudeNativeUsage(payload, resolved.apiKey, baseUrl, sessionId, agentId, { submitTimeoutMs: 1_800, workflowId }).catch(() => undefined),
         );
       }
     }

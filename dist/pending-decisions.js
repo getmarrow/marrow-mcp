@@ -408,14 +408,20 @@ async function commitPendingDecisionOutcome(scope, record, input) {
     const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), timeoutMs);
     timer.unref?.();
     try {
-        await (0, index_1.marrowCommit)(scope.apiKey, scope.baseUrl, {
+        const result = await (0, index_1.marrowCommit)(scope.apiKey, scope.baseUrl, {
             decision_id: record.decision_id,
             success: input.success,
             outcome,
             ...(record.gate_receipt_id ? { gate_receipt_id: record.gate_receipt_id } : {}),
             auto_gate: false,
         }, record.session_id, record.agent_id || scope.agentId, controller.signal);
-        return { committed: true, spooled: false };
+        if (result?.committed === true) {
+            return { committed: true, spooled: false };
+        }
+        if (result?.outcome_state === 'observed_unverified') {
+            return { committed: false, spooled: false, observedUnverified: true };
+        }
+        return { committed: false, spooled: false };
     }
     catch (error) {
         if (isRetryableCommitError(error)) {
@@ -478,14 +484,17 @@ async function flushPendingCommitRetries(scope, limit = 2, budgetMs = 1_500) {
         const timer = setTimeout(() => controller.abort(new DOMException('Timed out', 'AbortError')), rem);
         timer.unref?.();
         try {
-            await (0, index_1.marrowCommit)(scope.apiKey, scope.baseUrl, {
+            const result = await (0, index_1.marrowCommit)(scope.apiKey, scope.baseUrl, {
                 decision_id: item.decision_id,
                 success: item.success,
                 outcome: item.outcome,
                 ...(item.gate_receipt_id ? { gate_receipt_id: item.gate_receipt_id } : {}),
                 auto_gate: false,
             }, item.session_id, item.agent_id || scope.agentId, controller.signal);
-            flushed += 1;
+            if (result?.committed === true) {
+                flushed += 1;
+            }
+            // Terminal `observed_unverified` and non-resumable `committed: false` are dropped from the retry queue.
         }
         catch (error) {
             if (isRetryableCommitError(error) && item.attempts + 1 < MAX_RETRY_ATTEMPTS) {

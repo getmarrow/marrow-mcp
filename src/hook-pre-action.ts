@@ -327,6 +327,18 @@ type PreActionControlResult = {
   slow?: boolean;
 };
 
+export const DEGRADED_GATE_NO_AUTHORITY_TEXT = 'Marrow governance is temporarily degraded and could not issue a durable gate receipt, so this action was denied. Do not try to approve this degraded hold; retry once governance recovers.';
+
+export function isDegradedGateNoAuthority(runtime: PreActionControlResult['runtime']): boolean {
+  return runtime?.runtime_authorization?.kind === 'degraded_gate_no_authority'
+    || runtime?.gate_receipt?.kind === 'degraded_gate_no_authority';
+}
+
+function degradedGateNoAuthorityMessage(runtime: PreActionControlResult['runtime']): string {
+  const reason = heldReasonText(runtime?.risk_gate?.reasons);
+  return boundedText(reason ? `${DEGRADED_GATE_NO_AUTHORITY_TEXT} Reason: ${reason}` : DEGRADED_GATE_NO_AUTHORITY_TEXT, 500);
+}
+
 export function isMarrowOutage(result: PreActionControlResult): boolean {
   return result.outage === true;
 }
@@ -1343,6 +1355,10 @@ export function cursorPreActionHookOutput(result: PreActionControlResult): Recor
     const text = outagePassText(result);
     return { permission: 'allow', user_message: text, agent_message: text };
   }
+  if (isDegradedGateNoAuthority(result.runtime)) {
+    const denial = degradedGateNoAuthorityMessage(result.runtime);
+    return { permission: 'deny', user_message: denial, agent_message: denial };
+  }
   const { runtime, permit, protectedRisk } = result;
   const verdict = runtimeGateVerdict(runtime);
   if (verdict) {
@@ -1364,6 +1380,9 @@ export function cursorPreActionHookOutput(result: PreActionControlResult): Recor
 
 export function clinePreActionHookOutput(result: PreActionControlResult): Record<string, unknown> {
   if (isMarrowOutage(result)) return { cancel: false };
+  if (isDegradedGateNoAuthority(result.runtime)) {
+    return { cancel: true, errorMessage: fitHookText(degradedGateNoAuthorityMessage(result.runtime), CLINE_ERROR_LIMIT) };
+  }
   const verdict = runtimeGateVerdict(result.runtime);
   if (verdict) {
     return {
@@ -1394,6 +1413,9 @@ export function clinePreActionHookOutput(result: PreActionControlResult): Record
 
 export function windsurfPreActionDecision(result: PreActionControlResult): { exitCode: 0 | 2; stderr: string } {
   if (isMarrowOutage(result)) return { exitCode: 0, stderr: `${outagePassText(result)}\n` };
+  if (isDegradedGateNoAuthority(result.runtime)) {
+    return { exitCode: 2, stderr: `${degradedGateNoAuthorityMessage(result.runtime)}\n` };
+  }
   const unavailable = result.protectedRisk && (!result.runtime || !result.permit?.verified);
   const denied = unavailable || runtimeGateVerdict(result.runtime) !== null;
   return denied
@@ -1407,7 +1429,7 @@ export function windsurfPreActionDecision(result: PreActionControlResult): { exi
 export function geminiPreActionHookOutput(result: PreActionControlResult): { decision: 'allow' | 'deny'; reason?: string } {
   if (isMarrowOutage(result)) return { decision: 'allow' };
   const unavailable = result.protectedRisk && (!result.runtime || !result.permit?.verified);
-  const denied = unavailable || runtimeGateVerdict(result.runtime) !== null;
+  const denied = unavailable || isDegradedGateNoAuthority(result.runtime) || runtimeGateVerdict(result.runtime) !== null;
   return denied
     ? {
       decision: 'deny',
@@ -1419,7 +1441,7 @@ export function geminiPreActionHookOutput(result: PreActionControlResult): { dec
 export function grokPreActionHookOutput(result: PreActionControlResult): { decision: 'allow' | 'deny'; reason?: string } {
   if (isMarrowOutage(result)) return { decision: 'allow' };
   const unavailable = result.protectedRisk && (!result.runtime || !result.permit?.verified);
-  const denied = unavailable || runtimeGateVerdict(result.runtime) !== null;
+  const denied = unavailable || isDegradedGateNoAuthority(result.runtime) || runtimeGateVerdict(result.runtime) !== null;
   return denied
     ? { decision: 'deny', reason: 'Marrow blocked this protected action.' }
     : { decision: 'allow' };
@@ -1430,6 +1452,9 @@ export function antigravityPreActionHookOutput(
   prompt: OwnerApprovalPrompt = NO_OWNER_PROMPT,
 ): { decision: 'allow' | 'deny'; reason?: string } {
   if (isMarrowOutage(result)) return { decision: 'allow' };
+  if (isDegradedGateNoAuthority(result.runtime)) {
+    return { decision: 'deny', reason: degradedGateNoAuthorityMessage(result.runtime) };
+  }
   const { runtime, permit, protectedRisk } = result;
   const verdict = runtimeGateVerdict(runtime);
   const receiptId = typeof runtime?.gate_receipt_id === 'string'
@@ -1520,6 +1545,15 @@ export function preActionHookOutput(
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         additionalContext: outagePassText(result),
+      },
+    };
+  }
+  if (isDegradedGateNoAuthority(result.runtime)) {
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: degradedGateNoAuthorityMessage(result.runtime),
       },
     };
   }
@@ -2237,7 +2271,9 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
     const heldIds = [...new Set([runtime.decision_id, runtime.completion_contract?.decision_id, runtime.runtime_authorization?.decision_id]
       .filter((value): value is string => typeof value === 'string' && SAFE_DECISION_ID.test(value)))];
     held.decisionId = heldIds.length === 1 ? heldIds[0] : null;
-    held.gateReceiptId = runtimeAuthorizationReceiptId(runtime) || null;
+    const degradedNoAuthority = isDegradedGateNoAuthority(runtime);
+    held.gateReceiptId = degradedNoAuthority ? null : (runtimeAuthorizationReceiptId(runtime) || null);
+    if (degradedNoAuthority) return { runtime, permit: null, protectedRisk: enforcementRequired };
     const gate = runtime.risk_gate;
     if (gate?.decision === 'block') return { runtime, permit: null, protectedRisk: enforcementRequired };
     // Free and starter plans get a positively advisory gate that warns but never
@@ -2391,7 +2427,8 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
       return;
     }
   }
-  const verdict = result.outage ? null : runtimeGateVerdict(result.runtime);
+  const degradedNoAuthority = !result.outage && isDegradedGateNoAuthority(result.runtime);
+  const verdict = result.outage || degradedNoAuthority ? null : runtimeGateVerdict(result.runtime);
   const guidance = verdict?.kind === 'review' ? ordinaryApprovalGuidance(result.runtime) : null;
   const arbitration = verdict?.kind === 'arbitration_review' ? arbitrationApprovalGuidance(result.runtime) : null;
   if (verdict && guidance && !guidance.hostApprovalSupported && holdContext.host === 'claude-code') {
@@ -2502,7 +2539,7 @@ async function runPreActionHook(input: unknown, watch: { harness?: string; event
   } else if (!emitted.denied && !result.outage && result.runtime && held.decisionId) {
     // Remember durable allowed/warned PreToolUse decisions locally so PostToolUse / PostToolUseFailure
     // commits their real terminal outcome instead of leaving ~70% of decisions unclosed.
-    const validGateReceipt = held.gateReceiptId && !isOutcomeObservationOnlyCorrelationId(held.gateReceiptId)
+    const validGateReceipt = held.gateReceiptId && !isOutcomeObservationOnlyCorrelationId(held.gateReceiptId) && !isDegradedGateNoAuthority(result.runtime)
       ? held.gateReceiptId
       : null;
     const proofRequired = result.runtime.proof_pack?.required === true || result.runtime.proof_pack?.enforced === true;

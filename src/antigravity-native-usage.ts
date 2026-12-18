@@ -4,7 +4,8 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { marrowModelUsage } from './index';
-import { modelUsageCaptureContextFromEnv } from './habit-loop-copy';
+import { resolveNativeUsageCaptureContext } from './habit-loop-copy';
+import { stableSessionWorkflowId } from './hook-contract';
 import { normalizeModelUsage } from './model-usage';
 import { classifyPassiveUsageReason, recordPassiveUsageStatus } from './passive-usage-status';
 import type { MarrowModelUsageInput } from './types';
@@ -27,18 +28,6 @@ function inferAntigravityProvider(model: string): string | undefined {
   if (/^gemini(?:[-_.]|$)/i.test(model)) return 'google';
   if (/^claude(?:[-_.]|$)/i.test(model)) return 'anthropic';
   if (/^(?:gpt|o1|o3|o4)(?:[-_.]|$)/i.test(model)) return 'openai';
-  return undefined;
-}
-
-function verifiedFirstPartyBillingHost(provider: string | undefined, endpoint?: string): 'first_party' | undefined {
-  if (!provider || !endpoint) return undefined;
-  try {
-    const parsed = new URL(endpoint);
-    if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password) return undefined;
-    if (provider === 'google' && parsed.hostname === 'generativelanguage.googleapis.com') return 'first_party';
-    if (provider === 'anthropic' && parsed.hostname === 'api.anthropic.com') return 'first_party';
-    if (provider === 'openai' && parsed.hostname === 'api.openai.com') return 'first_party';
-  } catch { /* Billing host remains unknown without verified endpoint evidence. */ }
   return undefined;
 }
 
@@ -172,7 +161,7 @@ function readTail(fd: number, offset: number, length: number): string {
 export function observeAntigravityNativeUsage(
   input: unknown,
   previous?: AntigravityUsageCheckpoint,
-  options: { brainRoot?: string; sessionId?: string } = {},
+  options: { brainRoot?: string; sessionId?: string; workflowId?: string } = {},
 ): AntigravityUsageObservation {
   try {
     const hook = asRecord(input);
@@ -277,6 +266,7 @@ export function observeAntigravityNativeUsage(
     }
 
     const effectiveSessionId = options.sessionId || conversationId;
+    const workflowId = options.workflowId || stableSessionWorkflowId(effectiveSessionId);
     const usages: MarrowModelUsageInput[] = [];
     for (const [model, steps] of grouped.entries()) {
       const minStep = steps[0].step_index;
@@ -298,13 +288,13 @@ export function observeAntigravityNativeUsage(
       const totalTokens = sumInput + sumCacheRead + sumOutput;
       if (!Number.isSafeInteger(totalTokens) || totalTokens <= 0) return { reason: 'invalid_counters' };
       const provider = inferAntigravityProvider(model);
-      const captureContext = modelUsageCaptureContextFromEnv();
-      const billingHost = verifiedFirstPartyBillingHost(provider, captureContext.endpoint);
+      const captureContext = resolveNativeUsageCaptureContext(provider);
       const usageEventId = `antigravity-native:${hash([conversationId, model, minStep, maxStep, sumInput, sumCacheRead, sumOutput])}`;
       const normalized = normalizeModelUsage({
         ...(provider ? { provider } : {}),
         model,
         session_id: effectiveSessionId,
+        workflow_id: workflowId,
         usage_event_id: usageEventId,
         input_tokens: sumInput,
         cached_tokens: sumCacheRead,
@@ -315,7 +305,7 @@ export function observeAntigravityNativeUsage(
         source: 'antigravity_native_usage',
         marrow_intervention: 'passive_model_usage_capture',
         action_type: 'model',
-        ...(billingHost ? { billing_host: billingHost } : {}),
+        ...(captureContext.billing_host ? { billing_host: captureContext.billing_host } : {}),
         ...(captureContext.billing_mode ? { billing_mode: captureContext.billing_mode } : {}),
         ...(captureContext.pricing_dimensions ? { pricing_dimensions: captureContext.pricing_dimensions } : {}),
         occurred_at: latestIso,
@@ -385,7 +375,7 @@ export async function captureAntigravityNativeUsage(
   baseUrl: string,
   sessionId?: string,
   agentId?: string,
-  options: { brainRoot?: string; homeDir?: string; submitTimeoutMs?: number } = {},
+  options: { brainRoot?: string; homeDir?: string; submitTimeoutMs?: number; workflowId?: string } = {},
 ): Promise<void> {
   const hook = asRecord(input);
   const recordStatus = (reason: string, usagesSubmitted = 0, status = classifyPassiveUsageReason(reason)): void => {
@@ -432,6 +422,7 @@ export async function captureAntigravityNativeUsage(
   const result = observeAntigravityNativeUsage(input, previous, {
     brainRoot: options.brainRoot,
     sessionId,
+    workflowId: options.workflowId,
   });
   if (!result.checkpoint || !result.usages || result.usages.length === 0) {
     recordStatus(result.reason);

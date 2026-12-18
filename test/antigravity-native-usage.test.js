@@ -97,9 +97,13 @@ test('disjoint token math, zero-content privacy, provider inference, DONE + ERRO
     assert.equal(u.marrow_intervention, 'passive_model_usage_capture');
     assert.equal(u.action_type, 'model');
     assert.equal(u.session_id, CONV_A);
+    assert.match(u.workflow_id, /^session-[a-f0-9]+$/);
+    assert.equal(u.billing_host, 'first_party');
+    assert.equal(u.billing_mode, 'subscription');
+    assert.deepEqual(u.pricing_dimensions, { tier: 'standard', region: 'global', modality: 'text', account_tier: 'paid' });
     assert.equal(u.occurred_at, '2026-12-12T07:00:02.000Z');
     assert.match(u.usage_event_id, /^antigravity-native:[a-f0-9]{64}$/);
-    for (const forbidden of ['billing_host', 'cost_usd', 'coverage_complete', 'overhead_complete']) {
+    for (const forbidden of ['cost_usd', 'coverage_complete', 'overhead_complete']) {
       assert.equal(u[forbidden], undefined, `${forbidden} must remain undefined`);
     }
     assert.equal(out.checkpoint.last_step_index, 2);
@@ -138,6 +142,10 @@ test('mid-session model switching emits one delta per model and does not guess u
 
     assert.equal(custom.model, 'custom-model-v2');
     assert.equal(custom.provider, undefined, 'never guess unknown provider');
+    assert.equal(custom.billing_host, undefined);
+    assert.equal(custom.billing_mode, undefined);
+    assert.equal(custom.pricing_dimensions, undefined);
+    assert.match(custom.workflow_id, /^session-[a-f0-9]+$/);
     assert.equal(custom.input_tokens, 500);
     assert.equal(custom.cached_tokens, 100);
     assert.equal(custom.output_tokens, 80);
@@ -361,6 +369,75 @@ test('Antigravity Stop handles empty transcriptPath, transcript_full.jsonl, and 
       'transcript_path_rejected',
     );
   } finally {
+    f.close();
+  }
+});
+
+test('Antigravity ROI proof: workflow_id threading, first-party inference, proxy/Vertex opt-out, and explicit env precedence', () => {
+  const f = makeTranscriptFixture(CONV_A);
+  const envKeys = [
+    'MARROW_MODEL_USAGE_ENDPOINT',
+    'MARROW_MODEL_USAGE_BILLING_HOST',
+    'MARROW_MODEL_USAGE_BILLING_MODE',
+    'MARROW_MODEL_USAGE_PRICING_DIMENSIONS',
+    'GEMINI_BASE_URL',
+    'GOOGLE_GEMINI_BASE_URL',
+    'GOOGLE_GENAI_USE_VERTEXAI',
+    'CLOUD_ML_REGION',
+    'GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+  ];
+  const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+  const resetEnv = () => { for (const k of envKeys) delete process.env[k]; };
+  try {
+    f.rows.push(plannerRow({ step_index: 1, model: 'gemini-3.1-pro' }));
+    f.write();
+
+    // Explicit workflowId option takes precedence over fallback
+    resetEnv();
+    const withWf = observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot, workflowId: 'session-explicit-wf-1' });
+    assert.equal(withWf.usages[0].workflow_id, 'session-explicit-wf-1');
+    assert.equal(withWf.usages[0].billing_host, 'first_party');
+    assert.equal(withWf.usages[0].billing_mode, 'subscription');
+    assert.deepEqual(withWf.usages[0].pricing_dimensions, { tier: 'standard', region: 'global', modality: 'text', account_tier: 'paid' });
+
+    // API key sets billing_mode to 'api'
+    resetEnv();
+    process.env.GEMINI_API_KEY = 'fixture-gemini-key';
+    const withApiKey = observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot });
+    assert.equal(withApiKey.usages[0].billing_host, 'first_party');
+    assert.equal(withApiKey.usages[0].billing_mode, 'api');
+
+    // Custom proxy / Vertex env vars opt out honestly
+    for (const [k, v] of [
+      ['GEMINI_BASE_URL', 'https://proxy.example.com/v1'],
+      ['GOOGLE_GEMINI_BASE_URL', 'https://gateway.internal/gemini'],
+      ['GOOGLE_GENAI_USE_VERTEXAI', 'true'],
+      ['CLOUD_ML_REGION', 'us-central1'],
+    ]) {
+      resetEnv();
+      process.env[k] = v;
+      const out = observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot });
+      assert.equal(out.usages[0].billing_host, undefined, `${k} must leave billing_host undefined`);
+      assert.equal(out.usages[0].billing_mode, undefined, `${k} must leave billing_mode undefined`);
+      assert.equal(out.usages[0].pricing_dimensions, undefined, `${k} must leave pricing_dimensions undefined`);
+    }
+
+    // Explicit MARROW_MODEL_USAGE_* env vars override defaults
+    resetEnv();
+    process.env.GEMINI_API_KEY = 'fixture-gemini-key';
+    process.env.MARROW_MODEL_USAGE_BILLING_HOST = 'vertex';
+    process.env.MARROW_MODEL_USAGE_BILLING_MODE = 'subscription';
+    process.env.MARROW_MODEL_USAGE_PRICING_DIMENSIONS = JSON.stringify({ tier: 'flex', region: 'us', modality: 'text', account_tier: 'paid' });
+    const overridden = observe({ conversationId: CONV_A }, undefined, { brainRoot: f.brainRoot });
+    assert.equal(overridden.usages[0].billing_host, 'vertex');
+    assert.equal(overridden.usages[0].billing_mode, 'subscription');
+    assert.deepEqual(overridden.usages[0].pricing_dimensions, { tier: 'flex', region: 'us', modality: 'text', account_tier: 'paid' });
+  } finally {
+    for (const k of envKeys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
     f.close();
   }
 });

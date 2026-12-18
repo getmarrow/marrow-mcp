@@ -589,7 +589,15 @@ test('H1 + M5: native usage collectors have 200ms readMs, map Claude/OpenAI/Gemi
     assert.equal(byModel.get('o3-mini')?.provider, 'openai');
     for (const u of obs.usages) {
       assert.equal(u.token_semantics, 'disjoint');
-      assert.equal(u.billing_host, undefined, 'unverified endpoint must never invent billing_host');
+      assert.equal(u.billing_host, 'first_party', 'default first-party inference applies when no proxy/custom endpoint is configured');
+      assert.match(u.workflow_id, /^session-[a-f0-9]+$/);
+    }
+
+    // Custom proxy endpoint stays honest and leaves billing_host unset.
+    process.env.MARROW_MODEL_USAGE_ENDPOINT = 'https://proxy.example.com/v1';
+    const withProxy = observeAntigravityNativeUsage({ conversationId: convId }, undefined, { brainRoot });
+    for (const u of withProxy.usages) {
+      assert.equal(u.billing_host, undefined, 'unverified proxy endpoint must never invent billing_host');
     }
 
     // Verified first-party Google endpoint sets billing_host only for google models.
