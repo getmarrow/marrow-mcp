@@ -165,15 +165,37 @@ function ownerAllowedOriginsForEnvKey(home) {
     }
     return origins;
 }
+function isFailClosedUnsafeUrl(candidate) {
+    let parsed;
+    try {
+        parsed = new URL(candidate);
+    }
+    catch {
+        return true;
+    }
+    if (parsed.protocol !== 'https:')
+        return true;
+    if (parsed.username || parsed.password)
+        return true;
+    return false;
+}
 function envKeyBaseUrl(env, home) {
     const candidate = String(env.MARROW_BASE_URL || '').trim();
     if (!candidate)
         return { baseUrl: DEFAULT_BASE_URL };
     const target = parseKeyTarget(candidate);
-    // Syntactically unsafe URLs (non-HTTPS, userinfo, query/fragment, control chars) stay as-is so
-    // validateBaseUrl() fails closed with a non-zero exit before any network call.
-    if (!target)
-        return { baseUrl: candidate };
+    if (!target) {
+        // Non-HTTPS, userinfo, and unparseable URLs stay as-is so validateBaseUrl() fails closed with a
+        // non-zero exit before any network call. Any other rejected form (e.g. `@`, query, fragment, or
+        // control characters on an https URL) falls back to the default endpoint with a notice so even
+        // direct callers of resolveMarrowEnv() never receive an unallowlisted remote HTTPS URL.
+        if (isFailClosedUnsafeUrl(candidate))
+            return { baseUrl: candidate };
+        return {
+            baseUrl: DEFAULT_BASE_URL,
+            notice: 'ignored MARROW_BASE_URL from the process environment: non-default remote endpoints require listing the URL in MARROW_ALLOWED_BASE_URLS in an owner-only ~/.marrow/env',
+        };
+    }
     if (target.origin === new URL(DEFAULT_BASE_URL).origin && isRootPath(target)) {
         return { baseUrl: DEFAULT_BASE_URL };
     }

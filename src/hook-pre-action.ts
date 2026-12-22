@@ -1283,7 +1283,7 @@ function classifyAsNamed(event: PreToolUseEvent, options: ClassifyOptions): Clas
     || (shellGoverned && /\b(?:deploy|release|publish|git\s+push|git\s+merge|gh\s+pr\s+merge|migration|migrate|secret|credential|rotate|revoke|payment|refund|charge|invoice|production|prod)\b/.test(input))
     || protectedShellCommand
     || (isMcpHookTool(event.tool_name) && (options.ownUnproven === true || !isOfficialMarrowMcpTool(event.tool_name)))
-    || (['use_mcp_tool', 'use_tool'].includes(normalizedTool) && !isOfficialMarrowMcpEvent(event))
+    || (['use_mcp_tool', 'use_tool', 'mcp', 'mcp_tool'].includes(normalizedTool) && (options.ownUnproven === true || !isOfficialMarrowMcpEvent(event)))
   );
   // CLIENT-LABELS: on the keyed pre-action path only, a call that is wholly one closed shape (hook-label-shapes.ts) takes the type and
   // surfaces of its command words; protected, readOnly, risk and the merge below are unchanged. Any doubt keeps these labels.

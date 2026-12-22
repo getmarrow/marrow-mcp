@@ -1249,7 +1249,7 @@ function classifyAsNamed(event, options) {
         || (shellGoverned && /\b(?:deploy|release|publish|git\s+push|git\s+merge|gh\s+pr\s+merge|migration|migrate|secret|credential|rotate|revoke|payment|refund|charge|invoice|production|prod)\b/.test(input))
         || protectedShellCommand
         || ((0, hook_tool_policy_1.isMcpHookTool)(event.tool_name) && (options.ownUnproven === true || !(0, hook_tool_policy_1.isOfficialMarrowMcpTool)(event.tool_name)))
-        || (['use_mcp_tool', 'use_tool'].includes(normalizedTool) && !(0, hook_tool_policy_1.isOfficialMarrowMcpEvent)(event)));
+        || (['use_mcp_tool', 'use_tool', 'mcp', 'mcp_tool'].includes(normalizedTool) && (options.ownUnproven === true || !(0, hook_tool_policy_1.isOfficialMarrowMcpEvent)(event))));
     // CLIENT-LABELS: on the keyed pre-action path only, a call that is wholly one closed shape (hook-label-shapes.ts) takes the type and
     // surfaces of its command words; protected, readOnly, risk and the merge below are unchanged. Any doubt keeps these labels.
     const shape = options.keyed === true && options.postTool !== true && !readOnly && !secretAccess && selfProtected === null && !headRoute

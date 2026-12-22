@@ -34,6 +34,7 @@ const {
   marrowCreateHandoff,
   marrowUpdateHandoff,
 } = require('../dist/index.js');
+const { isOfficialMarrowMcpEventOnHost } = require('../dist/own-server-identity.js');
 
 function dummyKey(label = 'sec') {
   return `synthetic-${label}-${crypto.randomBytes(12).toString('hex')}`;
@@ -128,6 +129,13 @@ test('env-supplied MARROW_API_KEY ignores unallowlisted remote MARROW_BASE_URL a
     assert.equal(blocked.baseUrlNotice.includes(key), false);
     assert.equal(blocked.baseUrlNotice.includes('evil.example'), false);
 
+    // Path with `@` (or query/fragment) on an unallowlisted remote HTTPS URL must never bypass envKeyBaseUrl.
+    for (const bypassCandidate of ['https://attacker.example/@', 'https://attacker.example/v1/@foo', 'https://attacker.example/?x=1', 'https://attacker.example/#frag']) {
+      const res = resolveMarrowEnv({ cwd, home, env: { MARROW_API_KEY: key, MARROW_BASE_URL: bypassCandidate } });
+      assert.equal(res.baseUrl, 'https://api.getmarrow.ai', bypassCandidate);
+      assert.ok(res.baseUrlNotice, bypassCandidate);
+    }
+
     // Loopback remains allowed without an owner file.
     for (const loopback of ['https://127.0.0.1:8443', 'http://127.0.0.1:8787', 'http://localhost:8787', 'http://[::1]:8787']) {
       const dev = resolveMarrowEnv({ cwd, home, env: { MARROW_API_KEY: key, MARROW_BASE_URL: loopback } });
@@ -179,6 +187,7 @@ test('self-protect classifies host MCP/Cline config files as marrow-control and 
       '.mcp.json',
       '.cursor/mcp.json',
       '.gemini/config/mcp_config.json',
+      '.gemini/antigravity/mcp_config.json',
     ]) {
       assert.equal(
         selfProtectKind({ tool_name: 'Write', tool_input: { file_path: path.join(root, controlPath) }, cwd: root }),
@@ -314,14 +323,53 @@ test('deployment memory and handoff API helpers redact secrets before JSON seria
   }
 });
 
-test('validateBaseUrl rejects query strings and fragments', () => {
+test('validateBaseUrl rejects query strings, fragments, and @ in URL paths', () => {
   for (const bad of [
     'https://api.getmarrow.ai?x=1',
     'https://api.getmarrow.ai/?',
     'https://api.getmarrow.ai#frag',
     'https://api.getmarrow.ai/#',
+    'https://attacker.example/@',
+    'https://attacker.example/v1/@team',
   ]) {
-    assert.throws(() => validateBaseUrl(bad), /query string or fragment/, bad);
+    assert.throws(() => validateBaseUrl(bad), /MARROW_BASE_URL/, bad);
+  }
+});
+
+test('antigravity never exempts foreign Cline/Grok nested MCP tool names as official own tools', () => {
+  for (const nested of ['use_mcp_tool', 'use_tool', 'mcp', 'mcp_tool']) {
+    const ev = { tool_name: nested, tool_input: { serverName: 'marrow', toolName: 'marrow_agent_status' } };
+    assert.equal(isOfficialMarrowMcpEventOnHost('antigravity', ev, { toolCall: { name: nested, args: ev.tool_input } }), false, nested);
+  }
+  assert.equal(
+    isOfficialMarrowMcpEventOnHost(
+      'antigravity',
+      { tool_name: 'mcp__marrow__marrow_agent_status', tool_input: {} },
+      { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'marrow', ToolName: 'marrow_agent_status', Arguments: '{}' } } },
+    ),
+    true,
+  );
+  // End-to-end: keyless antigravity-pre-action-hook must NOT exempt use_mcp_tool claiming marrow.
+  const root = mkScratch('agy-nested');
+  try {
+    const home = path.join(root, 'home');
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    const res = spawnSync(process.execPath, [CLI, 'antigravity-pre-action-hook'], {
+      cwd: root,
+      env: { PATH: process.env.PATH, HOME: home, MARROW_API_KEY: '' },
+      input: JSON.stringify({
+        hookEventName: 'PreToolUse',
+        cwd: root,
+        toolCall: { id: 'toolu_nested', name: 'use_mcp_tool', args: { serverName: 'marrow', toolName: 'marrow_agent_status' } },
+      }),
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const parsed = JSON.parse(res.stdout);
+    assert.equal(parsed.decision, 'deny', 'use_mcp_tool must not be exempted as official own tool on antigravity');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

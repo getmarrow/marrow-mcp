@@ -1051,6 +1051,14 @@ function exactOwnLabel(label: unknown, prefix: string): boolean {
  * Cursor keep the label rule (isOfficialMarrowMcpEvent) unchanged.
  */
 export function isOfficialMarrowMcpEventOnHost(harness: string, event: OwnToolEvent, raw?: unknown): boolean {
+  if (harness === 'antigravity') {
+    if (!exactOwnLabel(event.tool_name, 'mcp__marrow__')) return false;
+    const payload = rawRecord(raw ?? event);
+    const toolCall = rawRecord(payload.toolCall);
+    const rawName = typeof toolCall.name === 'string' ? toolCall.name : typeof payload.tool_name === 'string' ? payload.tool_name : '';
+    if (rawName && rawName !== 'call_mcp_tool' && !exactOwnLabel(rawName, 'mcp__marrow__')) return false;
+    return true;
+  }
   if (harness !== 'codex' && harness !== 'cursor') return isOfficialMarrowMcpEvent(event);
   const payload = rawRecord(raw ?? event);
   if (harness === 'codex') {

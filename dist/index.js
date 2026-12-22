@@ -356,7 +356,7 @@ function normalizeReplayOutcomeReference(value, field) {
  * Validate and sanitize a base URL. Requires HTTPS.
  */
 function validateBaseUrl(rawUrl) {
-    if (/[\s\p{Cc}\p{Cf}\\*]/u.test(rawUrl)) {
+    if (!rawUrl || /[\s\p{Cc}\p{Cf}\\*]/u.test(rawUrl)) {
         throw new Error('MARROW_BASE_URL is not a valid URL');
     }
     let parsed;
@@ -376,7 +376,10 @@ function validateBaseUrl(rawUrl) {
     if (parsed.search || parsed.hash || /[?#]/.test(rawUrl)) {
         throw new Error('MARROW_BASE_URL must not contain a query string or fragment');
     }
-    return rawUrl.replace(/\/+$/, '');
+    if (/@/.test(rawUrl)) {
+        throw new Error('MARROW_BASE_URL is not a valid URL');
+    }
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
 /**
  * Check HTTP response status and parse JSON safely.
