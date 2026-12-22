@@ -147,7 +147,7 @@ test('catalog preserves exact 58 total / 17 primary / 7 core tool counts and new
 
 test('marrow-mcp keys respects MARROW_BASE_URL and redacts secrets on error', async () => {
   const home = makeTempHome('marrow-keys-');
-  const fakeOrigin = 'https://custom-marrow.invalid';
+  const fakeOrigin = 'https://127.0.0.1:9';
   const server = await startMockServer((req) => {
     if (req.method === 'GET') {
       return { status: 200, body: { data: { keys: [{ id: 'key_1', name: 'ci' }] } } };
@@ -404,7 +404,7 @@ test('marrowCommit forwards visibility and marrowOwnerApprovalStatus preserves w
 
 test('marrowAuditBundle + CLI audit-bundle + MCP marrow_buyer_proof bundle mode + arg validation + memory redaction + explicit agentId when env unset', async () => {
   const home = makeTempHome('marrow-mcp-w1-');
-  const fakeOrigin = 'https://mcp-wave1.invalid';
+  const fakeOrigin = 'https://127.0.0.1:9';
   const server = await startMockServer((req) => {
     if (req.pathname === '/v1/agent/audit/bundle') {
       return { status: 200, body: { data: { format: 'marrow.audit_bundle.v1', records: [{ id: 'rec_1' }], next_cursor: 'cur_2' } } };

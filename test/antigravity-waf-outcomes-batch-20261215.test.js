@@ -768,7 +768,7 @@ test('M1 + M2 + M3: antigravityPreActionHookOutput forwards prompt, ps -ef skips
   }
   for (const envDump of [
     'ps e', 'ps eww', 'ps auxe', 'ps -E', 'ps -eE', 'ps aux; ps e', 'ps -ef;ps e',
-    'ps -F eww', 'ps -eF auxe', 'ps -uroot eww', 'ps -umajinbuu eww', 'ps -Ccat eww', 'ps -ef\nps e',
+    'ps -F eww', 'ps -eF auxe', 'ps -uroot eww', 'ps -ualice eww', 'ps -Ccat eww', 'ps -ef\nps e',
   ]) {
     assert.equal(mayPrintEnvironment(envDump), true, `expected true for: ${envDump}`);
     const classified = classifyTool({ tool_name: 'Bash', tool_input: { command: envDump } });

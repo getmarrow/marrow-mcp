@@ -24,8 +24,12 @@ const CONTROL_FILES: RegExp[] = [
   /\.claude\/settings[^/\s"']*\.json/i,
   /\.(?:codex|cursor|windsurf)\/hooks\.json/i,
   /\.grok\/hooks(?![A-Za-z0-9_-])/i,
+  /\.clinerules\/hooks(?![A-Za-z0-9_-])/i,
   /\.gemini\/settings\.json/i,
   /\.gemini\/config\/hooks\.json/i,
+  /\.gemini\/config\/mcp_config\.json(?![A-Za-z0-9_.-])/i,
+  /\.cursor\/mcp\.json(?![A-Za-z0-9_.-])/i,
+  new RegExp(`${BEFORE}\\.mcp\\.json(?![A-Za-z0-9_.-])`, 'i'),
 ];
 const PERSISTENCE_FILES: RegExp[] = [
   new RegExp(`${BEFORE}\\.(?:bashrc|bash_profile|bash_aliases|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|zlogin|zlogout)(?![A-Za-z0-9_-])`, 'i'),
@@ -36,6 +40,9 @@ const PERSISTENCE_FILES: RegExp[] = [
   /\.config\/systemd(?![A-Za-z0-9_-])/i,
   // CI runs the workflows (and the local actions they call) with the repository's secrets on the next push.
   new RegExp(`${BEFORE}\\.github\\/(?:workflows|actions)(?![A-Za-z0-9_.-])`, 'i'),
+  // Git hooks execute arbitrary scripts on commit/checkout/push, and SSH authorized_keys grants remote shell access.
+  new RegExp(`${BEFORE}\\.git\\/hooks(?![A-Za-z0-9_.-])`, 'i'),
+  /\.ssh\/authorized_keys(?![A-Za-z0-9_-])/i,
 ];
 // Programs that only read their operands: naming a protected file to one of them is not a write.
 const READING_PROGRAMS = new Set([
@@ -72,7 +79,7 @@ function readsOnly(program: string, args: string[]): boolean {
 }
 
 // A folder a host keeps hooks settings in: moving into it is held, so a later relative write there cannot slip past the path test.
-const HOST_CONFIG_FOLDER = /(?:\.(?:claude|codex|cursor|windsurf|gemini|grok)(?:\/(?:hooks|shell-snapshots))?|\.gemini\/config)\/?$/i;
+const HOST_CONFIG_FOLDER = /(?:\.(?:claude|clinerules|codex|cursor|windsurf|gemini|grok)(?:\/(?:hooks|shell-snapshots))?|\.gemini\/config)\/?$/i;
 const FIND_WRITES = /^-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/;
 
 /** The kind of protected file a path or word names, or null. Control files win over persistence files. */
@@ -345,8 +352,9 @@ function repositoryRoots(place: ShellPlace): string[] | null {
 
 const GLOB_CHARACTER = /[*?[]/;
 // The names a protected path is made of: a glob that matches one of them may name it once the chain has made it, so it is a value too.
-const PROTECTED_NAMES = ['.github', 'workflows', 'actions', '.marrow', '.claude', 'settings.json', 'settings.local.json', '.codex', '.cursor',
-  '.windsurf', 'hooks.json', '.grok', 'hooks', '.gemini', '.bashrc', '.bash_profile', '.bash_aliases', '.bash_login', '.bash_logout', '.profile',
+const PROTECTED_NAMES = ['.github', 'workflows', 'actions', '.marrow', '.claude', '.clinerules', '.mcp.json', 'mcp.json', 'mcp_config.json', 'config',
+  'settings.json', 'settings.local.json', '.codex', '.cursor', '.windsurf', 'hooks.json', '.grok', 'hooks', '.gemini', '.git', '.ssh', 'authorized_keys',
+  '.bashrc', '.bash_profile', '.bash_aliases', '.bash_login', '.bash_logout', '.profile',
   '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', '.config', 'fish', 'shell-snapshots', 'systemd', 'var', 'spool', 'cron', 'crontabs',
   'etc', 'cron.d', 'crontab', 'cron.hourly', 'cron.daily', 'cron.weekly', 'cron.monthly'];
 
@@ -666,10 +674,10 @@ function recordLinks(program: string, args: string[], place: ShellPlace): void {
 
 // A folder holding one of these names (or the home folder, or a protected folder itself) is a place where a copy or extraction whose
 // contents the hook cannot list could make a protected path.
-const HOLDING_NAMES = new Set(['.github', '.marrow', '.claude', '.codex', '.cursor', '.windsurf', '.gemini', '.grok', '.config', '.bashrc',
+const HOLDING_NAMES = new Set(['.github', '.marrow', '.claude', '.clinerules', '.mcp.json', '.codex', '.cursor', '.windsurf', '.gemini', '.grok', '.config', '.ssh', '.bashrc',
   '.bash_profile', '.bash_aliases', '.bash_login', '.bash_logout', '.profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.zlogout', 'etc',
   'spool', 'cron.d', 'crontabs']);
-const CHILD_PROBES = ['x', 'workflows/x', 'actions/x', 'settings.json', 'hooks.json', 'hooks/x', 'fish/x', 'systemd/x', 'cron.d/x', 'cron/x', 'shell-snapshots/x', 'crontabs/x'];
+const CHILD_PROBES = ['x', 'workflows/x', 'actions/x', 'settings.json', 'hooks.json', 'hooks/x', 'mcp.json', 'mcp_config.json', 'config/hooks.json', 'config/mcp_config.json', 'authorized_keys', 'fish/x', 'systemd/x', 'cron.d/x', 'cron/x', 'shell-snapshots/x', 'crontabs/x'];
 
 /** True when a folder (any of its forms) is protected or holds a protected name; null when the hook cannot look into it. */
 function protectedParent(forms: readonly string[], budget: Budget): boolean | null {

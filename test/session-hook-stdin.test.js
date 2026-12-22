@@ -25,7 +25,7 @@ async function runCli(input) {
     writeFileSync(transport, `const nativeFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(String(input));
-  if (url.origin !== 'https://fixture.example.test') throw new Error('Unexpected fixture egress');
+  if (url.origin !== 'https://127.0.0.1:9') throw new Error('Unexpected fixture egress');
   return nativeFetch('http://127.0.0.1:${server.address().port}' + url.pathname, init);
 };\n`);
     const child = spawn(process.execPath, ['--require', transport, resolve(__dirname, '../dist/cli.js'), 'codex-session-hook'], {
@@ -33,7 +33,7 @@ globalThis.fetch = (input, init) => {
       env: { PATH: process.env.PATH, HOME: directory, USERPROFILE: directory,
         MARROW_API_KEY: 'fixture-session-stdin-key', MARROW_AGENT_ID: 'fixture-session-agent',
         MARROW_FLEET_AGENT_ID: 'fixture-session-agent', MARROW_CLIENT: 'codex',
-        MARROW_BASE_URL: 'https://fixture.example.test',
+        MARROW_BASE_URL: 'https://127.0.0.1:9',
         MARROW_EVENT_SPOOL_PATH: join(directory, 'spool.json'),
         MARROW_MODEL_USAGE_ENDPOINT: 'https://api.openai.com/v1/responses',
         MARROW_PASSIVE_TOKEN_USAGE: 'true' },

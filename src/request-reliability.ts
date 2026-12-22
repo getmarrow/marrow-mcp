@@ -324,7 +324,7 @@ export async function reliableFetch<T = Response>(
     let delayMs = 0;
     let consumingResponse = false;
     try {
-      const response = await globalThis.fetch(target, { ...init, signal: controller.signal });
+      const response = await globalThis.fetch(target, { ...init, redirect: 'manual', signal: controller.signal });
       const consume = async (): Promise<T> => {
         if (!options.consumeResponse) return response as T;
         return await new Promise<T>((resolve, reject) => {

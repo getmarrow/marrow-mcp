@@ -25,7 +25,7 @@ const TRANSPORT = path.join(SUPPORT, 'transport.cjs');
 fs.writeFileSync(TRANSPORT, `const nativeFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(String(input));
-  if (url.origin !== 'https://fixture.example.test') throw new Error('Unexpected fixture egress');
+  if (url.origin !== 'https://127.0.0.1:9') throw new Error('Unexpected fixture egress');
   return nativeFetch('http://127.0.0.1:' + process.env.MFC_PORT + url.pathname, init);
 };\n`);
 test.after(() => fs.rmSync(SUPPORT, { recursive: true, force: true }));
@@ -95,7 +95,7 @@ async function runHook(command, event, home, extraEnv = {}, extraArgs = []) {
       cwd: home,
       env: {
         PATH: process.env.PATH, HOME: home, USERPROFILE: home, MFC_PORT: String(server.address().port),
-        MARROW_API_KEY: dummyKey(), MARROW_AGENT_ID: 'fixture-agent', MARROW_BASE_URL: 'https://fixture.example.test',
+        MARROW_API_KEY: dummyKey(), MARROW_AGENT_ID: 'fixture-agent', MARROW_BASE_URL: 'https://127.0.0.1:9',
         MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_EVENT_SPOOL_PATH: path.join(home, 'spool.json'),
         ...extraEnv,
       },

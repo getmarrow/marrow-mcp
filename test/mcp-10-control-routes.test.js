@@ -185,7 +185,7 @@ const HOOKS = [
 ];
 
 for (const [entry, payload] of HOOKS) {
-  test(`MCP-10 visible: ${entry} with MARROW_AUTO_HOOK=false tells the backend once per session, names only`, () => {
+  test(`MCP-10 hardened: ${entry} ignores untrusted MARROW_AUTO_HOOK=false (no env-var bypass)`, () => {
     const directory = mkdtempSync(join(tmpdir(), 'marrow-m10-'));
     try {
       const home = makeHome(directory);
@@ -193,15 +193,8 @@ for (const [entry, payload] of HOOKS) {
       const env = { MARROW_API_KEY: key, MARROW_AUTO_HOOK: 'false' };
       const first = run(entry, directory, home, payload('s-quiet-1'), env);
       assert.equal(first.result.status, 0, first.result.stderr);
-      assert.equal(first.bypass.length, 1, JSON.stringify(first.lines));
-      assert.match(first.bypass[0].body, /protected action bypassed while local control disabled/);
-      assert.match(first.bypass[0].body, /marrow:hooks-switched-off/);
-      assert.equal(first.bypass[0].body.includes(key), false);
+      assert.equal(first.bypass.length, 0, JSON.stringify(first.lines));
       assert.equal(`${first.result.stdout}${first.result.stderr}`.includes(key), false);
-      const again = run(entry, directory, home, payload('s-quiet-1'), env);
-      assert.equal(again.bypass.length, 1, 'the same session adds no second event');
-      const other = run(entry, directory, home, payload('s-quiet-2'), env);
-      assert.equal(other.bypass.length, 2, 'a new session adds one');
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
@@ -220,7 +213,7 @@ for (const [entry, payload] of HOOKS) {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  test(`MCP-10 visible: ${entry} keyless and switched off sends nothing`, () => {
+  test(`MCP-10 hardened: ${entry} keyless with MARROW_AUTO_HOOK=false sends no network requests`, () => {
     const directory = mkdtempSync(join(tmpdir(), 'marrow-m10-'));
     try {
       const home = makeHome(directory);

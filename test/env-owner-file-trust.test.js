@@ -336,7 +336,7 @@ for (const [fileMode, dirMode, homeMode] of [[0o600, 0o700, 0o700], [0o600, 0o75
   });
 }
 
-test('a process-env key still wins and no owner file is opened, even a rejected one', () => {
+test('a process-env key still wins and no owner file is opened for default or loopback URLs, even with a rejected owner file', () => {
   const fx = fixture('process-env');
   const planted = dummyKey('planted');
   write(fx.envFile, PLANTED(planted), 0o666);
@@ -345,16 +345,21 @@ test('a process-env key still wins and no owner file is opened, even a rejected 
   let opened = 0;
   fs.openSync = function countingOpen(...args) { opened += 1; return original.apply(fs, args); };
   try {
-    const pair = both(fx, { MARROW_API_KEY: envKey, MARROW_BASE_URL: 'https://env.example' });
+    const pair = both(fx, { MARROW_API_KEY: envKey, MARROW_BASE_URL: 'https://127.0.0.1:8443' });
     assert.equal(pair.mcp.apiKey, envKey);
-    assert.equal(pair.mcp.baseUrl, 'https://env.example');
+    assert.equal(pair.mcp.baseUrl, 'https://127.0.0.1:8443');
     assert.equal(pair.mcp.source, 'MARROW_API_KEY');
     assertNoSecret(pair.mcp, planted);
     assertSame(pair, 'process env');
   } finally {
     fs.openSync = original;
   }
-  assert.equal(opened, 0, 'no file opened when the process env has a key');
+  assert.equal(opened, 0, 'no file opened when the process env has a key and loopback/default URL');
+  // A non-default remote URL is ignored when the owner file is not owner-only.
+  const remote = both(fx, { MARROW_API_KEY: envKey, MARROW_BASE_URL: 'https://env.example' });
+  assert.equal(remote.mcp.baseUrl, DEFAULT_URL);
+  assert.ok(remote.mcp.baseUrlNotice);
+  assertSame(remote, 'process env remote ignored');
 });
 
 test('hook path and MCP path agree on every owner-file row', () => {

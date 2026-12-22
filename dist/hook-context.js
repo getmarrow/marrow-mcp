@@ -27,7 +27,6 @@ const guidance_cache_1 = require("./guidance-cache");
 const hook_contract_1 = require("./hook-contract");
 const control_state_1 = require("./control-state");
 const hook_activity_1 = require("./hook-activity");
-const owner_bypass_1 = require("./owner-bypass");
 const keyless_notice_1 = require("./keyless-notice");
 const session_id_1 = require("./session-id");
 const control_notice_1 = require("./control-notice");
@@ -287,14 +286,30 @@ function strictClientVerificationCommand(value) {
     const match = /^npx(?: -y)? @getmarrow\/install@(\S+) doctor(?: --self-test)?$/.exec(command);
     return match && validClientCommandTarget(match[1]) ? command : undefined;
 }
+const MAX_CONTEXT_STDIN_BYTES = 4 * 1024 * 1024;
 async function readStdin() {
     return new Promise((resolve) => {
         const chunks = [];
-        process.stdin.on('data', (chunk) => chunks.push(chunk));
-        process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-        process.stdin.on('error', () => resolve(''));
-        // No data after 100ms means no input — return empty (Claude Code may still pipe data shortly after start)
-        setTimeout(() => resolve(Buffer.concat(chunks).toString('utf8')), 5000);
+        let bytes = 0;
+        let settled = false;
+        const finish = (value) => {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(value);
+        };
+        const timer = setTimeout(() => finish(bytes > MAX_CONTEXT_STDIN_BYTES ? '' : Buffer.concat(chunks).toString('utf8')), 5000);
+        process.stdin.on('data', (chunk) => {
+            const buffer = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+            bytes += buffer.length;
+            if (bytes <= MAX_CONTEXT_STDIN_BYTES)
+                chunks.push(buffer);
+            else
+                chunks.length = 0;
+        });
+        process.stdin.on('end', () => finish(bytes > MAX_CONTEXT_STDIN_BYTES ? '' : Buffer.concat(chunks).toString('utf8')));
+        process.stdin.on('error', () => finish(''));
     });
 }
 function defaultRuntimeInput(prompt) {
@@ -705,13 +720,6 @@ function compactAgentContext(context) {
     return lines.slice(0, 7).join('\n').slice(0, 1_400);
 }
 async function runContextHookCommand() {
-    // Kill switch — same flag as PostToolUse
-    if (process.env.MARROW_AUTO_HOOK === 'false') {
-        await (0, owner_bypass_1.recordSessionBypass)('hooks_switched_off', (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]));
-        emitNoContext();
-        process.exit(0);
-        return;
-    }
     // Only a valid file that says "disabled" switches this hook off. A file that cannot be read or is invalid
     // never does: the hook runs as if control were on and tells the person once per session.
     let controlUnreadable = false;
@@ -891,7 +899,6 @@ function appendValueSummary(lines, report) {
  * installs the PostToolUse hook.
  */
 function installUserPromptSubmitHook(startDir = process.cwd()) {
-    const fs = require('fs');
     const path = require('path');
     const settingsPath = (0, hook_contract_1.findHookSettingsPath)(startDir);
     const settings = (0, hook_contract_1.readHookSettingsForInstall)(startDir);
@@ -901,8 +908,9 @@ function installUserPromptSubmitHook(startDir = process.cwd()) {
         ...hooks,
         UserPromptSubmit: reconciled.entries,
     };
-    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+    (0, hook_contract_1.writeSetupFileAtomic)(path.dirname(path.dirname(settingsPath)), settingsPath, JSON.stringify(settings, null, 2) + '\n', {
+        label: 'Claude hook settings',
+    });
     return {
         settingsPath,
         installed: reconciled.changed,

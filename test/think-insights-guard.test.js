@@ -15,7 +15,7 @@ const test = require('node:test');
 const { dummySecret } = require('./support/dummy-secret.cjs');
 
 const CLI = path.join(__dirname, '..', 'dist', 'cli.js');
-const FAKE_ORIGIN = 'https://think-guard.invalid';
+const FAKE_ORIGIN = 'https://127.0.0.1:9';
 const WARNING = 'Synthetic caution from the fake backend';
 const BACKEND_INSIGHT = { type: 'pattern', summary: 'backend insight kept', action: 'read it', severity: 'info', count: 2 };
 

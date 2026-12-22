@@ -151,6 +151,43 @@ function ownerKeyBaseUrl(filePath, parsed, env) {
         notice: `ignored MARROW_BASE_URL from the process environment: the key comes from ~/.marrow/${path.basename(filePath)}; list the URL in MARROW_ALLOWED_BASE_URLS in that file to allow it`,
     };
 }
+function ownerAllowedOriginsForEnvKey(home) {
+    const origins = new Set();
+    for (const filePath of ownerEnvFiles(home)) {
+        const read = readOwnerEnvFile(filePath, home);
+        if (read.status !== 'trusted')
+            continue;
+        const named = parseKeyTarget(read.values.MARROW_BASE_URL);
+        if (named)
+            origins.add(named.origin);
+        for (const origin of allowedOrigins(read.values.MARROW_ALLOWED_BASE_URLS))
+            origins.add(origin);
+    }
+    return origins;
+}
+function envKeyBaseUrl(env, home) {
+    const candidate = String(env.MARROW_BASE_URL || '').trim();
+    if (!candidate)
+        return { baseUrl: DEFAULT_BASE_URL };
+    const target = parseKeyTarget(candidate);
+    // Syntactically unsafe URLs (non-HTTPS, userinfo, query/fragment, control chars) stay as-is so
+    // validateBaseUrl() fails closed with a non-zero exit before any network call.
+    if (!target)
+        return { baseUrl: candidate };
+    if (target.origin === new URL(DEFAULT_BASE_URL).origin && isRootPath(target)) {
+        return { baseUrl: DEFAULT_BASE_URL };
+    }
+    if (LOOPBACK_HOSTS.has(target.hostname)) {
+        return { baseUrl: `${target.origin}${target.pathname.replace(/\/+$/, '')}` };
+    }
+    if (ownerAllowedOriginsForEnvKey(home).has(target.origin)) {
+        return { baseUrl: `${target.origin}${target.pathname.replace(/\/+$/, '')}` };
+    }
+    return {
+        baseUrl: DEFAULT_BASE_URL,
+        notice: 'ignored MARROW_BASE_URL from the process environment: non-default remote endpoints require listing the URL in MARROW_ALLOWED_BASE_URLS in an owner-only ~/.marrow/env',
+    };
+}
 const emittedNotices = new Set();
 /** Writes a resolver notice to stderr once per process. Notices name a source, never a key or a URL. */
 function emitBaseUrlNotice(resolved) {
@@ -181,6 +218,16 @@ function stripQuotes(value) {
 function readOwnerEnvFile(filePath, home) {
     const resolvedHome = path.resolve(home);
     const resolvedFile = path.resolve(filePath);
+    // Windows reports no POSIX owner-only mode bits, so owner files never pass there.
+    if (process.platform === 'win32') {
+        try {
+            fs.lstatSync(resolvedFile);
+            return { status: 'rejected' };
+        }
+        catch {
+            return { status: 'absent' };
+        }
+    }
     const read = readEnvFile(resolvedFile, true, Infinity);
     if (!read) {
         try {
@@ -333,9 +380,11 @@ function resolveMarrowEnv(options = {}) {
     const matchedIdentity = matchingFleetIdentity(env, requestedAgentId);
     const direct = pickKey(env);
     if (direct.key && matchedIdentity && matchedIdentity.key !== direct.key) {
+        const target = envKeyBaseUrl(env, home);
         return {
             apiKey: matchedIdentity.key,
-            baseUrl: env.MARROW_BASE_URL || DEFAULT_BASE_URL,
+            baseUrl: target.baseUrl,
+            ...(target.notice ? { baseUrlNotice: target.notice } : {}),
             agentId: matchedIdentity.agentId,
             agentIdSource: { origin: 'fleet_key_match', variable: pickAgentId(env)?.variable ?? null, keyVariable: matchedIdentity.source },
             sessionId: env.MARROW_SESSION_ID,
@@ -345,9 +394,11 @@ function resolveMarrowEnv(options = {}) {
         };
     }
     if (direct.key) {
+        const target = envKeyBaseUrl(env, home);
         return {
             apiKey: direct.key,
-            baseUrl: env.MARROW_BASE_URL || DEFAULT_BASE_URL,
+            baseUrl: target.baseUrl,
+            ...(target.notice ? { baseUrlNotice: target.notice } : {}),
             agentId: requestedAgentId,
             agentIdSource: envAgentIdSource(env),
             sessionId: env.MARROW_SESSION_ID,

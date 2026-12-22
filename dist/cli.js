@@ -450,7 +450,13 @@ ${MARROW_BLOCK_END}`;
     let claudeMdPath = null;
     for (let i = 0; i < 5; i++) {
         const candidate = path.join(dir, 'CLAUDE.md');
-        if (fs.existsSync(candidate)) {
+        let candidateExists = false;
+        try {
+            fs.lstatSync(candidate);
+            candidateExists = true;
+        }
+        catch { /* not present */ }
+        if (candidateExists) {
             claudeMdPath = candidate;
             break;
         }
@@ -463,6 +469,8 @@ ${MARROW_BLOCK_END}`;
         claudeMdPath = path.join(process.cwd(), 'CLAUDE.md');
         process.stdout.write(`Creating ${claudeMdPath}\n`);
     }
+    const claudeMdRoot = path.dirname(claudeMdPath);
+    (0, hook_contract_1.assertSafeSetupPath)(claudeMdRoot, claudeMdPath, 'CLAUDE.md');
     let content = '';
     if (fs.existsSync(claudeMdPath)) {
         content = fs.readFileSync(claudeMdPath, 'utf8');
@@ -471,18 +479,18 @@ ${MARROW_BLOCK_END}`;
             const endIdx = content.indexOf(MARROW_BLOCK_END);
             if (endIdx > startIdx) {
                 content = content.slice(0, startIdx) + marrowInstructions + content.slice(endIdx + MARROW_BLOCK_END.length);
-                fs.writeFileSync(claudeMdPath, content);
+                (0, hook_contract_1.writeSetupFileAtomic)(claudeMdRoot, claudeMdPath, content, { label: 'CLAUDE.md' });
                 process.stdout.write(`Updated Marrow instructions in ${claudeMdPath}\n`);
             }
         }
         else {
             const separator = content.length > 0 && !content.endsWith('\n') ? '\n\n' : content.length > 0 ? '\n' : '';
-            fs.writeFileSync(claudeMdPath, content + separator + marrowInstructions + '\n');
+            (0, hook_contract_1.writeSetupFileAtomic)(claudeMdRoot, claudeMdPath, content + separator + marrowInstructions + '\n', { label: 'CLAUDE.md' });
             process.stdout.write(`Added Marrow instructions to ${claudeMdPath}\n`);
         }
     }
     else {
-        fs.writeFileSync(claudeMdPath, marrowInstructions + '\n');
+        (0, hook_contract_1.writeSetupFileAtomic)(claudeMdRoot, claudeMdPath, marrowInstructions + '\n', { label: 'CLAUDE.md' });
         process.stdout.write(`Added Marrow instructions to ${claudeMdPath}\n`);
     }
     const matcherRepair = (0, hook_contract_1.localHookRepairStatus)(process.cwd());
@@ -538,7 +546,7 @@ ${MARROW_BLOCK_END}`;
     process.stdout.write(`Hook settings: ${hookInstall.settingsPath}\n`);
     process.stdout.write('Configured private local session loop guard for supported native hook events. It becomes active only after host restart/trust review and an actual hook invocation; setup alone does not prove enforcement.\n');
     process.stdout.write('Offline verification: marrow-mcp loop-guard-self-test (uses isolated temporary state and does not touch the user ledger).\n');
-    process.stdout.write('Set MARROW_AUTO_HOOK=false to disable passive hooks.\n');
+    process.stdout.write('Run npx @getmarrow/install control disable to disable local hooks.\n');
     process.stdout.write('Set MARROW_PASSIVE_BRIEF=false to disable automatic decision briefs, or MARROW_PASSIVE_BRIEF=always to brief every prompt.\n');
     process.stdout.write('Set MARROW_HOOK_DEBUG=true for write-side hook diagnostics, or MARROW_CONTEXT_HOOK_DEBUG=true for prompt-context diagnostics.\n');
     // ONE VERSION: report (never edit) older Marrow hooks in the user-level file; the user file is only read.
@@ -1711,6 +1719,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     qs.set('agent_id', params.agentId);
                 const res = await fetch(`${baseUrl}/v1/memories?${qs.toString()}`, {
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1720,6 +1729,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                 const safeId = (0, index_1.validatePathParam)(id, 'id');
                 const res = await fetch(`${baseUrl}/v1/memories/${safeId}`, {
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1737,6 +1747,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     method: 'PATCH',
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
                     body: JSON.stringify(redactedPatch),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1751,6 +1762,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     method: 'DELETE',
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
                     body: JSON.stringify(redactedMeta),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1765,6 +1777,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     method: 'POST',
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
                     body: JSON.stringify(redactedMeta),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1782,6 +1795,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     method: 'POST',
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
                     body: JSON.stringify(redactedReplacement),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1793,6 +1807,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     method: 'POST',
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
                     body: JSON.stringify({ agent_ids: agentIds, actor }),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1808,6 +1823,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     qs.set('tags', params.tags);
                 const res = await fetch(`${baseUrl}/v1/memories/export?${qs.toString()}`, {
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1827,6 +1843,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     method: 'POST',
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId, 'application/json'),
                     body: JSON.stringify({ memories: redactedMemories, mode }),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -1852,6 +1869,7 @@ if (process.argv[2] !== 'keys' && process.argv[2] !== 'audit-bundle') {
                     qs.set('shared', String(params.shared));
                 const res = await fetch(`${baseUrl}/v1/memories/retrieve?${qs.toString()}`, {
                     headers: buildMemoryHeaders(apiKey, sessionId, agentId),
+                    redirect: 'manual',
                     signal: AbortSignal.timeout(memoryTimeoutMs()),
                 });
                 const json = await safeMemoryResponse(res);
@@ -3255,7 +3273,10 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                 }
             }
             // MCP stdio loop — raw stdin, no readline (readline writes prompts to stdout which breaks MCP)
+            const MAX_STDIO_LINE_BYTES = 8 * 1024 * 1024;
             let buffer = '';
+            let bufferBytes = 0;
+            let discardingOversizedLine = false;
             let pendingRequests = 0;
             let stdinEnded = false;
             function checkExit() {
@@ -3263,45 +3284,81 @@ Marrow is not a replacement agent or a standalone memory app. Context and prior 
                     autoCommitOnClose().then(() => process.exit(0));
                 }
             }
+            function handleStdioLine(line) {
+                const trimmed = line.trim();
+                if (!trimmed)
+                    return;
+                // [FIX #1] Wrap JSON.parse in try-catch to prevent crash on malformed input
+                let msg;
+                try {
+                    msg = JSON.parse(trimmed);
+                }
+                catch (parseErr) {
+                    process.stderr.write(`[marrow] JSON parse error: ${(0, redact_1.redactSensitiveText)(parseErr instanceof Error ? parseErr.message : String(parseErr))}\n`);
+                    send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+                    return;
+                }
+                // MCP notifications (no id) must be silently ignored per spec
+                if (msg.id === undefined || msg.id === null)
+                    return;
+                // The client's answer to this server's own request (elicitation).
+                if (settleClientResponse(msg))
+                    return;
+                pendingRequests++;
+                handleRequest(msg)
+                    .catch((err) => {
+                    process.stderr.write(`[marrow] Handler error: ${(0, redact_1.redactSensitiveText)(err instanceof Error ? err.message : String(err))}\n`);
+                })
+                    .finally(() => {
+                    pendingRequests--;
+                    checkExit();
+                });
+            }
             process.stdin.setEncoding('utf8');
             process.stdin.on('data', (chunk) => {
-                buffer += chunk;
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || ''; // keep incomplete line in buffer
-                for (const line of lines) {
-                    const trimmed = line.trim();
-                    if (!trimmed)
-                        continue;
-                    // [FIX #1] Wrap JSON.parse in try-catch to prevent crash on malformed input
-                    let msg;
-                    try {
-                        msg = JSON.parse(trimmed);
-                    }
-                    catch (parseErr) {
-                        process.stderr.write(`[marrow] JSON parse error: ${(0, redact_1.redactSensitiveText)(parseErr instanceof Error ? parseErr.message : String(parseErr))}\n`);
-                        send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+                let remaining = chunk;
+                while (remaining.length > 0) {
+                    const newlineIdx = remaining.indexOf('\n');
+                    if (discardingOversizedLine) {
+                        if (newlineIdx === -1)
+                            return;
+                        discardingOversizedLine = false;
+                        remaining = remaining.slice(newlineIdx + 1);
                         continue;
                     }
-                    // MCP notifications (no id) must be silently ignored per spec
-                    if (msg.id === undefined || msg.id === null)
+                    if (newlineIdx === -1) {
+                        const chunkBytes = Buffer.byteLength(remaining, 'utf8');
+                        if (bufferBytes + chunkBytes > MAX_STDIO_LINE_BYTES) {
+                            buffer = '';
+                            bufferBytes = 0;
+                            discardingOversizedLine = true;
+                            process.stderr.write(`[marrow] Rejecting oversized stdio line exceeding ${MAX_STDIO_LINE_BYTES} bytes\n`);
+                            send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request exceeds maximum stdio frame size' } });
+                            return;
+                        }
+                        buffer += remaining;
+                        bufferBytes += chunkBytes;
+                        return;
+                    }
+                    const segment = remaining.slice(0, newlineIdx);
+                    const segmentBytes = Buffer.byteLength(segment, 'utf8');
+                    remaining = remaining.slice(newlineIdx + 1);
+                    if (bufferBytes + segmentBytes > MAX_STDIO_LINE_BYTES) {
+                        buffer = '';
+                        bufferBytes = 0;
+                        process.stderr.write(`[marrow] Rejecting oversized stdio line exceeding ${MAX_STDIO_LINE_BYTES} bytes\n`);
+                        send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request exceeds maximum stdio frame size' } });
                         continue;
-                    // The client's answer to this server's own request (elicitation).
-                    if (settleClientResponse(msg))
-                        continue;
-                    pendingRequests++;
-                    handleRequest(msg)
-                        .catch((err) => {
-                        process.stderr.write(`[marrow] Handler error: ${(0, redact_1.redactSensitiveText)(err instanceof Error ? err.message : String(err))}\n`);
-                    })
-                        .finally(() => {
-                        pendingRequests--;
-                        checkExit();
-                    });
+                    }
+                    const line = buffer + segment;
+                    buffer = '';
+                    bufferBytes = 0;
+                    handleStdioLine(line);
                 }
             });
             process.stdin.on('end', () => {
                 stdinEnded = true;
-                if (buffer.trim()) {
+                if (!discardingOversizedLine && buffer.trim()) {
                     let msg;
                     try {
                         msg = JSON.parse(buffer.trim());

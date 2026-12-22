@@ -356,6 +356,9 @@ function normalizeReplayOutcomeReference(value, field) {
  * Validate and sanitize a base URL. Requires HTTPS.
  */
 function validateBaseUrl(rawUrl) {
+    if (/[\s\p{Cc}\p{Cf}\\*]/u.test(rawUrl)) {
+        throw new Error('MARROW_BASE_URL is not a valid URL');
+    }
     let parsed;
     try {
         parsed = new URL(rawUrl);
@@ -369,6 +372,9 @@ function validateBaseUrl(rawUrl) {
     }
     if (parsed.username || parsed.password) {
         throw new Error('MARROW_BASE_URL must not contain a user name or password');
+    }
+    if (parsed.search || parsed.hash || /[?#]/.test(rawUrl)) {
+        throw new Error('MARROW_BASE_URL must not contain a query string or fragment');
     }
     return rawUrl.replace(/\/+$/, '');
 }
@@ -3641,40 +3647,43 @@ async function marrowFleetLessons(apiKey, baseUrl, options = {}, sessionId, agen
     return json.data;
 }
 async function marrowRecordDeploymentMemory(apiKey, baseUrl, input, sessionId, agentId) {
+    const payload = (0, redact_1.redactSensitiveValue)({
+        ...input,
+        agent_id: String(input.agent_id || agentId || ''),
+        tests: Array.isArray(input.tests) ? input.tests : undefined,
+    });
     const json = await fetchJsonResponse(`${baseUrl}/v1/fleet/deployment-memory`, {
         method: 'POST',
         headers: buildHeaders(apiKey, sessionId, 'application/json', agentId),
-        body: JSON.stringify({
-            ...input,
-            agent_id: String(input.agent_id || agentId || ''),
-            tests: Array.isArray(input.tests) ? input.tests : undefined,
-        }),
+        body: JSON.stringify(payload),
     });
     return json.data;
 }
 async function marrowCreateHandoff(apiKey, baseUrl, input, sessionId, agentId) {
+    const payload = (0, redact_1.redactSensitiveValue)({
+        ...input,
+        from_agent_id: String(input.from_agent_id || agentId || ''),
+        to_agent_id: String(input.to_agent_id || ''),
+        task: String(input.task || ''),
+    });
     const json = await fetchJsonResponse(`${baseUrl}/v1/fleet/handoffs`, {
         method: 'POST',
         headers: buildHeaders(apiKey, sessionId, 'application/json', agentId),
-        body: JSON.stringify({
-            ...input,
-            from_agent_id: String(input.from_agent_id || agentId || ''),
-            to_agent_id: String(input.to_agent_id || ''),
-            task: String(input.task || ''),
-        }),
+        body: JSON.stringify(payload),
     });
     return json.data;
 }
 async function marrowUpdateHandoff(apiKey, baseUrl, handoffId, input, sessionId, agentId) {
     const safeId = validatePathParam(handoffId, 'handoffId');
+    const payload = (0, redact_1.redactSensitiveValue)({
+        status: typeof input.status === 'string' ? input.status : undefined,
+        checkpoint: typeof input.checkpoint === 'string' ? input.checkpoint : undefined,
+        result_summary: typeof input.result_summary === 'string' ? input.result_summary : undefined,
+    });
     const json = await fetchJsonResponse(`${baseUrl}/v1/fleet/handoffs/${safeId}`, {
         method: 'PATCH',
         headers: buildHeaders(apiKey, sessionId, 'application/json', agentId),
-        body: JSON.stringify({
-            status: typeof input.status === 'string' ? input.status : undefined,
-            checkpoint: typeof input.checkpoint === 'string' ? input.checkpoint : undefined,
-            result_summary: typeof input.result_summary === 'string' ? input.result_summary : undefined,
-        }),
+        body: JSON.stringify(payload),
     });
     return json.data;
 }

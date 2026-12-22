@@ -91,7 +91,7 @@ if (process.env.HSF_PRELOAD === '1') {
     const support = (name) => (fs.existsSync(path.join(root, 'test', 'support', name)) ? path.join(root, 'test', 'support', name) : path.join(HERE, name));
     const clock = path.join(own.home, `clock-${crypto.randomBytes(4).toString('hex')}.json`);
     const env = {
-      PATH: process.env.PATH, HOME: own.home, SBT_PASSWD_HOME: own.home, MARROW_API_KEY: key, MARROW_BASE_URL: 'https://api.example.test',
+      PATH: process.env.PATH, HOME: own.home, SBT_PASSWD_HOME: own.home, MARROW_API_KEY: key, MARROW_BASE_URL: 'https://127.0.0.1:9',
       MARROW_HOOK_BACKGROUND_NUDGE: 'false', CB_SCENARIO: scenario, HSF_CLOCK: clock,
       ...(timing ? { MARROW_HOOK_TIMING: '1' } : {}),
       ...((fault === 'throw' || fault === 'async-error') ? { HSF_PRELOAD: '1', HSF_FAULT: fault, ...(arm ? { HSF_ARM: arm } : {}) } : {}),

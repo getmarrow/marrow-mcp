@@ -18,7 +18,7 @@ const port = process.env.MARROW_TEST_LOOPBACK_PORT;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => {
   const text = typeof url === 'string' ? url : url instanceof URL ? url.href : url && url.url;
-  if (typeof text === 'string' && text.startsWith('https://api.example.test')) return realFetch('http://127.0.0.1:' + port + text.slice('https://api.example.test'.length), init);
+  if (typeof text === 'string' && text.startsWith('https://127.0.0.1:9')) return realFetch('http://127.0.0.1:' + port + text.slice('https://127.0.0.1:9'.length), init);
   return realFetch(url, init);
 };
 `;
@@ -45,7 +45,7 @@ async function runMcp(home, double, calls, timeoutMs = 12_000) {
   writeFileSync(preload, REWRITE_SOURCE);
   const child = spawn(process.execPath, [CLI], {
     env: {
-      PATH: process.env.PATH, HOME: home, MARROW_API_KEY: `mrw_test_${randomBytes(16).toString('hex')}`, MARROW_BASE_URL: 'https://api.example.test',
+      PATH: process.env.PATH, HOME: home, MARROW_API_KEY: `mrw_test_${randomBytes(16).toString('hex')}`, MARROW_BASE_URL: 'https://127.0.0.1:9',
       MARROW_AGENT_ID: 'agent-one', MARROW_TOOL_PROFILE: 'core', MARROW_SESSION_ID: 'mcp-session-1', MARROW_REQUEST_TIMEOUT_MS: '2000',
       MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false', MARROW_AUTO_ENROLL: 'false',
       MARROW_TEST_LOOPBACK_PORT: String(double.port), NODE_OPTIONS: `--require=${preload}`, NODE_DISABLE_COMPILE_CACHE: '1', TMPDIR: tmpdir(),

@@ -16,7 +16,7 @@ const { dummySecret } = require('./support/dummy-secret.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
-const FAKE_ORIGIN = 'https://c1b-passthrough.invalid';
+const FAKE_ORIGIN = 'https://127.0.0.1:9';
 const SIGNED_PREFIX = '/v1/agent/audit/signed-receipts/';
 const CHAIN_PREFIX = '/v1/agent/governance/chain/';
 const TRACE_PREFIX = '/v1/agent/governance/trace/';

@@ -81,6 +81,16 @@ export declare function normalizeHookEventPayload(value: unknown): Record<string
 type HookSettings = Record<string, unknown>;
 export declare function findHookSettingsPath(startDir?: string): string;
 export declare function readHookSettings(startDir?: string): HookSettings;
+export declare function assertSafeSetupPath(rootDir: string, targetPath: string, label?: string): {
+    rootReal: string;
+    targetPath: string;
+    parts: string[];
+};
+export declare function writeSetupFileAtomic(rootDir: string, targetPath: string, content: string, options?: {
+    dirMode?: number;
+    fileMode?: number;
+    label?: string;
+}): void;
 export declare function readHookSettingsForInstall(startDir?: string): HookSettings;
 /**
  * The npx form of an installer local-runtime hook command, or the command

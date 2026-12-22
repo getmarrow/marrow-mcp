@@ -40,7 +40,6 @@ import {
   type OwnerLinkOutcome,
 } from './host-approval';
 import { CONTROL_ROUTE_DENY_TEXT, approvalReportUrl, controlRoute, selfApproveRoute } from './control-routes';
-import { recordSessionBypass } from './owner-bypass';
 import { selfProtectKind } from './self-protect';
 import { armKeylessNotice } from './keyless-notice';
 import { marrowSessionId } from './session-id';
@@ -78,6 +77,7 @@ import {
   NATIVE_HOOK_MATCHER,
   PRE_ACTION_HOOK_COMMAND,
   isVerifiedAntigravityRunCommandEvent,
+  writeSetupFileAtomic,
   normalizeHookEventPayload,
   readHookSettingsForInstall,
   reconcileMarrowCommandHook,
@@ -1807,8 +1807,8 @@ async function afterAnswer(ctx: HoldContext, work: { link?: HoldRecord | null })
 }
 
 export function installPreActionHook(startDir = process.cwd()): { settingsPath: string; installed: boolean } {
-  const fs = require('node:fs') as typeof import('node:fs');
-  const path = findHookSettingsPath(startDir);
+  const nodePath = require('node:path') as typeof import('node:path');
+  const settingsPath = findHookSettingsPath(startDir);
   const settings = readHookSettingsForInstall(startDir);
   const hooks = asRecord(settings.hooks) || {};
   const reconciled = reconcileMarrowCommandHook(
@@ -1819,9 +1819,10 @@ export function installPreActionHook(startDir = process.cwd()): { settingsPath: 
     NATIVE_HOOK_MATCHER,
   );
   settings.hooks = { ...hooks, PreToolUse: reconciled.entries };
-  fs.mkdirSync(require('node:path').dirname(path), { recursive: true });
-  fs.writeFileSync(path, JSON.stringify(settings, null, 2) + '\n');
-  return { settingsPath: path, installed: reconciled.changed };
+  writeSetupFileAtomic(nodePath.dirname(nodePath.dirname(settingsPath)), settingsPath, JSON.stringify(settings, null, 2) + '\n', {
+    label: 'Claude hook settings',
+  });
+  return { settingsPath, installed: reconciled.changed };
 }
 
 type SeatbeltModule = typeof import('./seatbelt/hook');
@@ -1913,11 +1914,6 @@ export async function runPreActionHookCommand(input?: unknown): Promise<void> {
 
 async function runPreActionHook(input: unknown, watch: { harness?: string; event?: SeatbeltEventInput }): Promise<void> {
   const identity = resolveNativeHookIdentity(process.argv[2]);
-  if (process.env.MARROW_AUTO_HOOK === 'false') {
-    await recordSessionBypass('hooks_switched_off', identity, input);
-    if (identity.harness === 'antigravity') process.stdout.write(JSON.stringify({ decision: 'allow' }));
-    return;
-  }
   let event = input;
   let rawEvent: unknown = input;
   let inputFailure: string | null = null;

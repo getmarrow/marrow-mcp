@@ -103,7 +103,7 @@ test('MCP-5 K-2: a keyed session gets no notice', () => {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('MCP-5 K-4: control disabled by the owner, and hooks switched off, give no notice', () => {
+test('MCP-5 K-4: control disabled by the owner gives no notice, while untrusted MARROW_AUTO_HOOK=false does not silence pre-action hook', () => {
   const directory = mkdtempSync(join(tmpdir(), 'marrow-m5-'));
   try {
     const off = home(directory, false);
@@ -111,7 +111,7 @@ test('MCP-5 K-4: control disabled by the owner, and hooks switched off, give no 
     assert.deepEqual(messages(run('claude-hook', off, EVENTS[1][1]('s-off'))), []);
     const on = join(directory, 'home2');
     mkdirSync(on, { recursive: true, mode: 0o700 });
-    assert.deepEqual(messages(run('claude-pre-action-hook', on, pre('s-quiet'), { MARROW_AUTO_HOOK: 'false' })), []);
+    assert.equal(messages(run('claude-pre-action-hook', on, pre('s-quiet'), { MARROW_AUTO_HOOK: 'false' })).length, 1);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

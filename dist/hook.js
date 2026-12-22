@@ -16,7 +16,6 @@ const habit_loop_copy_1 = require("./habit-loop-copy");
 const lifecycle_spool_1 = require("./lifecycle-spool");
 const hook_pre_action_1 = require("./hook-pre-action");
 const control_state_1 = require("./control-state");
-const owner_bypass_1 = require("./owner-bypass");
 const keyless_notice_1 = require("./keyless-notice");
 const session_id_1 = require("./session-id");
 const hook_tool_policy_1 = require("./hook-tool-policy");
@@ -80,16 +79,19 @@ function deriveToolOutcome(event) {
     const unknown = !failed && event.outcome_unknown === true;
     return { success: !failed, ...(unknown ? { unknown: true } : {}), ...(duration === undefined ? {} : { duration_ms: duration }) };
 }
+const MAX_HOOK_STDIN_BYTES = 4 * 1024 * 1024;
 async function readStdin() {
     const chunks = [];
-    process.stdin.setEncoding('utf8');
+    let bytes = 0;
     for await (const chunk of process.stdin) {
-        chunks.push(chunk);
+        const buffer = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
+        bytes += buffer.length;
+        if (bytes <= MAX_HOOK_STDIN_BYTES)
+            chunks.push(buffer);
     }
-    return chunks.join('');
+    return bytes > MAX_HOOK_STDIN_BYTES ? '' : Buffer.concat(chunks).toString('utf8');
 }
 function installPostToolUseHook(startDir = process.cwd()) {
-    const fs = require('fs');
     const path = require('path');
     const settingsPath = (0, hook_contract_1.findHookSettingsPath)(startDir);
     const settings = (0, hook_contract_1.readHookSettingsForInstall)(startDir);
@@ -101,8 +103,9 @@ function installPostToolUseHook(startDir = process.cwd()) {
         PostToolUse: success.entries,
         PostToolUseFailure: failure.entries,
     };
-    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+    (0, hook_contract_1.writeSetupFileAtomic)(path.dirname(path.dirname(settingsPath)), settingsPath, JSON.stringify(settings, null, 2) + '\n', {
+        label: 'Claude hook settings',
+    });
     return {
         settingsPath,
         installed: success.changed || failure.changed,
@@ -162,12 +165,6 @@ async function runHookCommand(input) {
     heldActionContext = null;
     lastHookEventName = null;
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
-    if (process.env.MARROW_AUTO_HOOK === 'false') {
-        await (0, owner_bypass_1.recordSessionBypass)('hooks_switched_off', identity, input);
-        if (identity.harness === 'gemini' || identity.harness === 'antigravity')
-            process.stdout.write('{}');
-        return;
-    }
     // Only a valid file that says "disabled" switches this hook off. A file that cannot be read or is invalid
     // never does: the hook runs as if control were on (the prompt hook tells the person once).
     try {
@@ -398,10 +395,6 @@ async function runHookCommand(input) {
 async function runPermissionRequestHookCommand(input) {
     try {
         const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
-        if (process.env.MARROW_AUTO_HOOK === 'false') {
-            await (0, owner_bypass_1.recordSessionBypass)('hooks_switched_off', identity, input);
-            return;
-        }
         try {
             if (!(0, control_state_1.readLocalControlState)().enabled)
                 return;
@@ -431,7 +424,6 @@ async function runPermissionRequestHookCommand(input) {
     }
 }
 function installPermissionRequestHook(startDir = process.cwd()) {
-    const fs = require('fs');
     const path = require('path');
     const settingsPath = (0, hook_contract_1.findHookSettingsPath)(startDir);
     const settings = (0, hook_contract_1.readHookSettingsForInstall)(startDir);
@@ -445,7 +437,8 @@ function installPermissionRequestHook(startDir = process.cwd()) {
         PermissionRequest: permission.entries,
         PostToolBatch: batch.entries,
     };
-    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+    (0, hook_contract_1.writeSetupFileAtomic)(path.dirname(path.dirname(settingsPath)), settingsPath, JSON.stringify(settings, null, 2) + '\n', {
+        label: 'Claude hook settings',
+    });
     return { settingsPath, installed: permission.changed || batch.changed };
 }

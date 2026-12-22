@@ -539,6 +539,7 @@ async function deliver(baseUrl: string, apiKey: string, queued: StoredEvent, tim
           ...(queued.agent_id && queued.agent_id !== 'unknown' ? { 'X-Marrow-Agent-Id': queued.agent_id } : {}),
         },
         body: JSON.stringify(wireEvent),
+        redirect: 'manual',
         signal: controller.signal,
       }),
       new Promise<never>((_resolve, reject) => {

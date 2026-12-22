@@ -14,7 +14,6 @@ const habit_loop_copy_1 = require("./habit-loop-copy");
 const node_fs_1 = require("node:fs");
 const hook_contract_1 = require("./hook-contract");
 const control_state_1 = require("./control-state");
-const owner_bypass_1 = require("./owner-bypass");
 const keyless_notice_1 = require("./keyless-notice");
 const session_id_1 = require("./session-id");
 const session_loop_guard_1 = require("./session-loop-guard");
@@ -83,7 +82,6 @@ async function boundedSessionEnd(apiKey, baseUrl, sessionId, agentId, timeoutMs 
     }
 }
 function installSessionEndHook(startDir = process.cwd()) {
-    const fs = require('fs');
     const path = require('path');
     const target = (0, hook_contract_1.findHookSettingsPath)(startDir);
     const settings = (0, hook_contract_1.readHookSettingsForInstall)(startDir);
@@ -92,8 +90,9 @@ function installSessionEndHook(startDir = process.cwd()) {
         : {};
     const reconciled = (0, hook_contract_1.reconcileMarrowCommandHook)(settings, 'Stop', 'session-hook', exports.SESSION_HOOK_COMMAND);
     settings.hooks = { ...hooks, Stop: reconciled.entries };
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, JSON.stringify(settings, null, 2) + '\n');
+    (0, hook_contract_1.writeSetupFileAtomic)(path.dirname(path.dirname(target)), target, JSON.stringify(settings, null, 2) + '\n', {
+        label: 'Claude hook settings',
+    });
     return { settingsPath: target, installed: reconciled.changed };
 }
 function sessionEndAutoCommitOpen(value) {
@@ -108,10 +107,6 @@ async function runSessionHookCommand(input, options) {
     const startedAt = Date.now();
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
     try {
-        if (process.env.MARROW_AUTO_HOOK === 'false') {
-            await (0, owner_bypass_1.recordSessionBypass)('hooks_switched_off', identity, input);
-            return;
-        }
         try {
             if (!(0, control_state_1.readLocalControlState)().enabled)
                 return;

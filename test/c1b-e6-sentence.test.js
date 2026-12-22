@@ -16,7 +16,7 @@ const { dummySecret } = require('./support/dummy-secret.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'dist', 'cli.js');
-const FAKE_ORIGIN = 'https://c1b-e6-sentence.invalid';
+const FAKE_ORIGIN = 'https://127.0.0.1:9';
 const ENV_AGENT = 'env-agent-e6s';
 const ARG_AGENT = 'arg-agent-e6s';
 const ARG_SENTENCE = "The refused agent id came from this tool call's agentId argument.";

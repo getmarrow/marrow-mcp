@@ -47,7 +47,7 @@ function runHook({ host = 'cursor', command, scenario = 'ok', delays = {}, env =
       '--require', path.join(HERE, 'cursor-budget-stub.cjs'), path.join(ROOT, 'dist', 'cli.js'), `${host}-pre-action-hook`,
     ], {
       cwd: own.proj, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { PATH: process.env.PATH, HOME: own.home, SBT_PASSWD_HOME: own.home, MARROW_API_KEY: key, MARROW_BASE_URL: 'https://api.example.test', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_TEST_REAL_HOOK_CLOCK: '1', ...stubEnv, ...env },
+      env: { PATH: process.env.PATH, HOME: own.home, SBT_PASSWD_HOME: own.home, MARROW_API_KEY: key, MARROW_BASE_URL: 'https://127.0.0.1:9', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_TEST_REAL_HOOK_CLOCK: '1', ...stubEnv, ...env },
     });
     let out = '';
     let err = '';

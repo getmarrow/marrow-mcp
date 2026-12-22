@@ -123,7 +123,7 @@ function makeCase(prefix, kind, storeName, { ownerKey = false } = {}) {
   fs.writeFileSync(ownerLog, '');
   const owner = path.join(home, '.marrow', 'env');
   const strayKey = ownerKey === 'stray' ? dummyKey() : '';
-  if (ownerKey) writeFile(owner, `MARROW_API_KEY=${ownerKey === 'stray' ? strayKey : key}\nMARROW_BASE_URL=https://api.example.test\nMARROW_FLEET_AGENT_ID=${id}\n`);
+  if (ownerKey) writeFile(owner, `MARROW_API_KEY=${ownerKey === 'stray' ? strayKey : key}\nMARROW_BASE_URL=https://127.0.0.1:9\nMARROW_FLEET_AGENT_ID=${id}\n`);
   return { root, home, cwd, key, strayKey, id, store, listed, log, ownerKey, owner, ownerLog, ownerInode: ownerKey ? inodeOf(owner) : '', tracer: installTracer(root), inodes: JSON.stringify([...inodes]), cleanup() { fs.rmSync(root, { recursive: true, force: true }); } };
 }
 
@@ -206,11 +206,11 @@ async function runHook(fx, host, command = 'wrangler deploy production', spec = 
   const service = await startFakeService();
   try {
     const redirect = path.join(fx.root, 'redirect-fetch.cjs');
-    fs.writeFileSync(redirect, "const real = globalThis.fetch; globalThis.fetch = (u, i) => real(String(u).replace(/^https:\\/\\/api\\.example\\.test/, `http://127.0.0.1:${process.env.FAKE_PORT}`), i);\n");
+    fs.writeFileSync(redirect, "const real = globalThis.fetch; globalThis.fetch = (u, i) => real(String(u).replace(/^https:\\/\\/127\\.0\\.0\\.1:9/, `http://127.0.0.1:${process.env.FAKE_PORT}`), i);\n");
     const child = spawn(process.execPath, ['--require', fx.tracer, '--require', redirect, CLI, spec ? spec.hook : HOOK_NAME[host]], {
       cwd: fx.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: baseEnv(fx, { FAKE_PORT: String(service.port), MARROW_BASE_URL: 'https://api.example.test', MARROW_SESSION_ID: 'session-one',
+      env: baseEnv(fx, { FAKE_PORT: String(service.port), MARROW_BASE_URL: 'https://127.0.0.1:9', MARROW_SESSION_ID: 'session-one',
         MARROW_EVENT_SPOOL_PATH: path.join(fx.root, 'spool.json'), MARROW_HOOK_BACKGROUND_NUDGE: 'false', ...(spec?.env || {}) }),
     });
     let out = '';

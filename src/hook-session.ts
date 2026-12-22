@@ -14,9 +14,9 @@ import {
   resolveNativeHookIdentity,
   SESSION_END_HOOK_COMMAND,
   stableSessionWorkflowId,
+  writeSetupFileAtomic,
 } from './hook-contract';
 import { readLocalControlState } from './control-state';
-import { recordSessionBypass } from './owner-bypass';
 import { armKeylessNotice } from './keyless-notice';
 import { marrowSessionId } from './session-id';
 import { clearSessionLoopGuard } from './session-loop-guard';
@@ -104,7 +104,6 @@ async function boundedSessionEnd(
 }
 
 export function installSessionEndHook(startDir = process.cwd()): { settingsPath: string; installed: boolean } {
-  const fs = require('fs') as typeof import('fs');
   const path = require('path') as typeof import('path');
   const target = findHookSettingsPath(startDir);
   const settings = readHookSettingsForInstall(startDir);
@@ -113,8 +112,9 @@ export function installSessionEndHook(startDir = process.cwd()): { settingsPath:
     : {};
   const reconciled = reconcileMarrowCommandHook(settings, 'Stop', 'session-hook', SESSION_HOOK_COMMAND);
   settings.hooks = { ...hooks, Stop: reconciled.entries };
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, JSON.stringify(settings, null, 2) + '\n');
+  writeSetupFileAtomic(path.dirname(path.dirname(target)), target, JSON.stringify(settings, null, 2) + '\n', {
+    label: 'Claude hook settings',
+  });
   return { settingsPath: target, installed: reconciled.changed };
 }
 
@@ -132,7 +132,6 @@ export async function runSessionHookCommand(
   const startedAt = Date.now();
   const identity = resolveNativeHookIdentity(process.argv[2]);
   try {
-    if (process.env.MARROW_AUTO_HOOK === 'false') { await recordSessionBypass('hooks_switched_off', identity, input); return; }
     try { if (!readLocalControlState().enabled) return; } catch { /* unreadable control state: keep checking */ }
     const resolved = identity.environment;
     const payload = readStopHookInput(input);

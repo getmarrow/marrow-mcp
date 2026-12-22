@@ -117,7 +117,7 @@ const clockFile = process.env.MARROW_TEST_CLOCK_FILE;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => {
   const text = typeof url === 'string' ? url : url instanceof URL ? url.href : url && url.url;
-  if (typeof text === 'string' && text.startsWith('https://api.example.test')) return realFetch('http://127.0.0.1:' + port + text.slice('https://api.example.test'.length), init);
+  if (typeof text === 'string' && text.startsWith('https://127.0.0.1:9')) return realFetch('http://127.0.0.1:' + port + text.slice('https://127.0.0.1:9'.length), init);
   return realFetch(url, init);
 };
 const realNow = Date.now.bind(Date);
@@ -138,7 +138,7 @@ async function startMcp(double, options = {}) {
   writeFileSync(preload, PRELOAD_SOURCE);
   const child = spawn(process.execPath, [CLI], {
     env: {
-      PATH: process.env.PATH, HOME: home, MARROW_API_KEY: `mrw_test_${hex(16)}`, MARROW_BASE_URL: 'https://api.example.test',
+      PATH: process.env.PATH, HOME: home, MARROW_API_KEY: `mrw_test_${hex(16)}`, MARROW_BASE_URL: 'https://127.0.0.1:9',
       MARROW_AGENT_ID: double.identity.agent, MARROW_TOOL_PROFILE: 'core', MARROW_SESSION_ID: double.identity.session,
       MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false', MARROW_AUTO_ENROLL: 'false',
       MARROW_TEST_LOOPBACK_PORT: String(double.port), MARROW_TEST_CLOCK_FILE: clockFile, NODE_OPTIONS: `--require=${preload}`,

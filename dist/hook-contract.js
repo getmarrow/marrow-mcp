@@ -8,6 +8,8 @@ exports.isVerifiedAntigravityRunCommandEvent = isVerifiedAntigravityRunCommandEv
 exports.normalizeHookEventPayload = normalizeHookEventPayload;
 exports.findHookSettingsPath = findHookSettingsPath;
 exports.readHookSettings = readHookSettings;
+exports.assertSafeSetupPath = assertSafeSetupPath;
+exports.writeSetupFileAtomic = writeSetupFileAtomic;
 exports.readHookSettingsForInstall = readHookSettingsForInstall;
 exports.delocalizeMarrowHookCommand = delocalizeMarrowHookCommand;
 exports.isMarrowHookCommand = isMarrowHookCommand;
@@ -765,21 +767,160 @@ function readHookSettings(startDir = process.cwd()) {
         return {};
     }
 }
+function assertSafeSetupPath(rootDir, targetPath, label = 'setup file') {
+    const absRoot = (0, node_path_1.resolve)(rootDir);
+    const absTarget = (0, node_path_1.resolve)(targetPath);
+    const rel = (0, node_path_1.relative)(absRoot, absTarget);
+    if (!rel || rel.startsWith('..') || (0, node_path_1.isAbsolute)(rel)) {
+        throw new Error(`Cannot update ${label} at ${targetPath}: path escapes its expected root directory`);
+    }
+    let rootReal;
+    try {
+        const rootStat = (0, node_fs_1.lstatSync)(absRoot);
+        if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+            throw new Error(`Cannot update ${label} at ${targetPath}: root directory cannot be a symlink`);
+        }
+        rootReal = (0, node_fs_1.realpathSync)(absRoot);
+    }
+    catch (error) {
+        if (error instanceof Error && error.message.startsWith('Cannot update '))
+            throw error;
+        throw new Error(`Cannot update ${label} at ${targetPath}: root directory is not accessible`);
+    }
+    const parts = rel.split(node_path_1.sep).filter(Boolean);
+    let current = rootReal;
+    for (let i = 0; i < parts.length; i += 1) {
+        const isLast = i === parts.length - 1;
+        const next = (0, node_path_1.join)(current, parts[i]);
+        let stat = null;
+        try {
+            stat = (0, node_fs_1.lstatSync)(next);
+        }
+        catch (error) {
+            if (error?.code === 'ENOENT') {
+                stat = null;
+            }
+            else {
+                throw new Error(`Cannot update ${label} at ${targetPath}: path component cannot be inspected`);
+            }
+        }
+        if (stat) {
+            if (stat.isSymbolicLink()) {
+                throw new Error(`Cannot update ${label} at ${targetPath}: symbolic path components are not allowed`);
+            }
+            if (!isLast && !stat.isDirectory()) {
+                throw new Error(`Cannot update ${label} at ${targetPath}: parent path component is not a directory`);
+            }
+            if (isLast && !stat.isFile()) {
+                throw new Error(`Cannot update ${label} at ${targetPath}: target is not a regular file`);
+            }
+            const real = (0, node_fs_1.realpathSync)(next);
+            if (real !== next || (real !== rootReal && !real.startsWith(`${rootReal}${node_path_1.sep}`))) {
+                throw new Error(`Cannot update ${label} at ${targetPath}: symbolic path components are not allowed`);
+            }
+        }
+        current = next;
+    }
+    return { rootReal, targetPath: (0, node_path_1.join)(rootReal, ...parts), parts };
+}
+function writeSetupFileAtomic(rootDir, targetPath, content, options = {}) {
+    const label = options.label || 'setup file';
+    const checked = assertSafeSetupPath(rootDir, targetPath, label);
+    const { rootReal, parts } = checked;
+    let current = rootReal;
+    for (let i = 0; i < parts.length - 1; i += 1) {
+        const next = (0, node_path_1.join)(current, parts[i]);
+        let exists = true;
+        try {
+            const stat = (0, node_fs_1.lstatSync)(next);
+            if (stat.isSymbolicLink() || !stat.isDirectory()) {
+                throw new Error(`Cannot update ${label} at ${targetPath}: symbolic path components are not allowed`);
+            }
+        }
+        catch (error) {
+            if (error?.code === 'ENOENT')
+                exists = false;
+            else
+                throw error;
+        }
+        if (!exists) {
+            (0, node_fs_1.mkdirSync)(next, options.dirMode !== undefined ? { mode: options.dirMode } : undefined);
+        }
+        const afterStat = (0, node_fs_1.lstatSync)(next);
+        const real = (0, node_fs_1.realpathSync)(next);
+        if (afterStat.isSymbolicLink() || !afterStat.isDirectory() || real !== next || !real.startsWith(`${rootReal}${node_path_1.sep}`)) {
+            throw new Error(`Cannot update ${label} at ${targetPath}: symbolic path components are not allowed`);
+        }
+        current = next;
+    }
+    const fileName = parts[parts.length - 1];
+    const finalPath = (0, node_path_1.join)(current, fileName);
+    if (!finalPath.startsWith(`${rootReal}${node_path_1.sep}`)) {
+        throw new Error(`Cannot update ${label} at ${targetPath}: path escapes its expected root directory`);
+    }
+    try {
+        const targetStat = (0, node_fs_1.lstatSync)(finalPath);
+        if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+            throw new Error(`Cannot update ${label} at ${targetPath}: symbolic path components are not allowed`);
+        }
+    }
+    catch (error) {
+        if (error?.code !== 'ENOENT')
+            throw error;
+    }
+    const tempPath = (0, node_path_1.join)(current, `.${fileName}.marrow-${process.pid}-${(0, node_crypto_1.randomBytes)(6).toString('hex')}.tmp`);
+    let fd = -1;
+    try {
+        fd = (0, node_fs_1.openSync)(tempPath, 'wx', options.fileMode ?? 0o644);
+        (0, node_fs_1.writeFileSync)(fd, content, 'utf8');
+        try {
+            (0, node_fs_1.fsyncSync)(fd);
+        }
+        catch { /* best-effort fsync */ }
+        (0, node_fs_1.closeSync)(fd);
+        fd = -1;
+        try {
+            const preRenameStat = (0, node_fs_1.lstatSync)(finalPath);
+            if (preRenameStat.isSymbolicLink() || !preRenameStat.isFile()) {
+                throw new Error(`Cannot update ${label} at ${targetPath}: symbolic path components are not allowed`);
+            }
+        }
+        catch (error) {
+            if (error?.code !== 'ENOENT')
+                throw error;
+        }
+        (0, node_fs_1.renameSync)(tempPath, finalPath);
+    }
+    finally {
+        if (fd >= 0) {
+            try {
+                (0, node_fs_1.closeSync)(fd);
+            }
+            catch { /* ignore */ }
+        }
+        try {
+            (0, node_fs_1.unlinkSync)(tempPath);
+        }
+        catch { /* ignore */ }
+    }
+}
 function readHookSettingsForInstall(startDir = process.cwd()) {
-    const path = findHookSettingsPath(startDir);
-    if (!(0, node_fs_1.existsSync)(path))
+    const settingsPath = findHookSettingsPath(startDir);
+    const rootDir = (0, node_path_1.dirname)((0, node_path_1.dirname)(settingsPath));
+    assertSafeSetupPath(rootDir, settingsPath, 'Claude hook settings');
+    if (!(0, node_fs_1.existsSync)(settingsPath))
         return {};
     let parsed;
     try {
-        parsed = JSON.parse((0, node_fs_1.readFileSync)(path, 'utf8'));
+        parsed = JSON.parse((0, node_fs_1.readFileSync)(settingsPath, 'utf8'));
     }
     catch (error) {
         const detail = error instanceof Error ? error.message : 'invalid JSON';
-        throw new Error(`Cannot update Claude hook settings at ${path}: ${detail}`);
+        throw new Error(`Cannot update Claude hook settings at ${settingsPath}: ${detail}`);
     }
     const settings = asRecord(parsed);
     if (!settings) {
-        throw new Error(`Cannot update Claude hook settings at ${path}: root must be a JSON object`);
+        throw new Error(`Cannot update Claude hook settings at ${settingsPath}: root must be a JSON object`);
     }
     return settings;
 }
@@ -1169,11 +1310,7 @@ function grokHookSettingsPath(home = process.env.HOME || (0, node_os_1.homedir)(
 }
 function installGrokNativeHooks(home = process.env.HOME || (0, node_os_1.homedir)()) {
     const settingsPath = grokHookSettingsPath(home);
-    for (const component of [(0, node_path_1.join)(home, '.grok'), (0, node_path_1.join)(home, '.grok', 'hooks'), settingsPath]) {
-        if ((0, node_fs_1.existsSync)(component) && (0, node_fs_1.lstatSync)(component).isSymbolicLink()) {
-            throw new Error(`Cannot update Grok hook settings at ${settingsPath}: symbolic path components are not allowed`);
-        }
-    }
+    assertSafeSetupPath(home, settingsPath, 'Grok hook settings');
     let previous = '';
     let settings = {};
     if ((0, node_fs_1.existsSync)(settingsPath)) {
@@ -1249,7 +1386,6 @@ function installGrokNativeHooks(home = process.env.HOME || (0, node_os_1.homedir
         delete nextHooks.SessionEnd;
     settings.hooks = nextHooks;
     const serialized = `${JSON.stringify(settings, null, 2)}\n`;
-    (0, node_fs_1.mkdirSync)((0, node_path_1.dirname)(settingsPath), { recursive: true, mode: 0o700 });
-    (0, node_fs_1.writeFileSync)(settingsPath, serialized, { mode: 0o600 });
+    writeSetupFileAtomic(home, settingsPath, serialized, { dirMode: 0o700, fileMode: 0o600, label: 'Grok hook settings' });
     return { settingsPath, installed: previous !== serialized };
 }

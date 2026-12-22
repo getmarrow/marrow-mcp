@@ -14,8 +14,8 @@ exports.SECRET_PATTERNS = [
     '**/.config/gh/hosts.yml', '**/.config/op/**', '**/.gnupg/private-keys*', '**/.gnupg/private-keys*/**',
     '**/.marrow/env*', '**/.claude.json', '**/.claude/settings.local.json', '/proc/*/environ', '/proc/*/task/*/environ',
     '**/.env', '**/.env.*', '**/.dev.vars',
-    // Marrow's own fleet env file and credential store.
-    '**/.marrow/fleet.env', '**/.marrow/credentials/**',
+    // Marrow's own fleet env file, credential store, and local controller/sidecar auth state.
+    '**/.marrow/fleet.env', '**/.marrow/credentials/**', '**/.marrow/controllers/**', '**/.marrow/sidecar/**',
     // The receipts' device salt (U6) and any other salt in Marrow's state: with it an agent could compute receipt and
     // exact-action keys. Writes there are S0.
     '**/.marrow/**/salt',

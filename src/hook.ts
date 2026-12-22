@@ -5,7 +5,6 @@ import { extractModelUsageFromUnknown, modelUsageCaptureContextFromEnv } from '.
 import { backgroundNudgeEnabled, payloadBoundEvent, recordLifecycleEvent } from './lifecycle-spool';
 import { classifyTool } from './hook-pre-action';
 import { readLocalControlState } from './control-state';
-import { recordSessionBypass } from './owner-bypass';
 import { armKeylessNotice } from './keyless-notice';
 import { marrowSessionId } from './session-id';
 import { isOfficialMarrowMcpEvent, isReadOnlyToolEvent, normalizeHookToolName } from './hook-tool-policy';
@@ -44,6 +43,7 @@ import {
   stableSessionWorkflowId,
   stableToolCorrelation,
   exactHookTarget,
+  writeSetupFileAtomic,
 } from './hook-contract';
 
 export const AUTO_HOOK_COMMAND = ACTION_RESULT_HOOK_COMMAND;
@@ -133,17 +133,20 @@ export function deriveToolOutcome(event: HookEvent): { success: boolean; unknown
   return { success: !failed, ...(unknown ? { unknown: true } : {}), ...(duration === undefined ? {} : { duration_ms: duration }) };
 }
 
+const MAX_HOOK_STDIN_BYTES = 4 * 1024 * 1024;
+
 async function readStdin(): Promise<string> {
-  const chunks: string[] = [];
-  process.stdin.setEncoding('utf8');
+  const chunks: Buffer[] = [];
+  let bytes = 0;
   for await (const chunk of process.stdin) {
-    chunks.push(chunk);
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes <= MAX_HOOK_STDIN_BYTES) chunks.push(buffer);
   }
-  return chunks.join('');
+  return bytes > MAX_HOOK_STDIN_BYTES ? '' : Buffer.concat(chunks).toString('utf8');
 }
 
 export function installPostToolUseHook(startDir: string = process.cwd()): HookInstallResult {
-  const fs = require('fs') as typeof import('fs');
   const path = require('path') as typeof import('path');
 
   const settingsPath = findHookSettingsPath(startDir);
@@ -159,8 +162,9 @@ export function installPostToolUseHook(startDir: string = process.cwd()): HookIn
     PostToolUseFailure: failure.entries,
   };
 
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+  writeSetupFileAtomic(path.dirname(path.dirname(settingsPath)), settingsPath, JSON.stringify(settings, null, 2) + '\n', {
+    label: 'Claude hook settings',
+  });
 
   return {
     settingsPath,
@@ -227,11 +231,6 @@ export async function runHookCommand(input?: unknown): Promise<void> {
   heldActionContext = null;
   lastHookEventName = null;
   const identity = resolveNativeHookIdentity(process.argv[2]);
-  if (process.env.MARROW_AUTO_HOOK === 'false') {
-    await recordSessionBypass('hooks_switched_off', identity, input);
-    if (identity.harness === 'gemini' || identity.harness === 'antigravity') process.stdout.write('{}');
-    return;
-  }
 
   // Only a valid file that says "disabled" switches this hook off. A file that cannot be read or is invalid
   // never does: the hook runs as if control were on (the prompt hook tells the person once).
@@ -462,7 +461,6 @@ export async function runHookCommand(input?: unknown): Promise<void> {
 export async function runPermissionRequestHookCommand(input?: unknown): Promise<void> {
   try {
     const identity = resolveNativeHookIdentity(process.argv[2]);
-    if (process.env.MARROW_AUTO_HOOK === 'false') { await recordSessionBypass('hooks_switched_off', identity, input); return; }
     try { if (!readLocalControlState().enabled) return; } catch { /* unreadable control state: keep checking */ }
     let event: HookEvent;
     if (input === undefined) {
@@ -483,7 +481,6 @@ export async function runPermissionRequestHookCommand(input?: unknown): Promise<
 }
 
 export function installPermissionRequestHook(startDir: string = process.cwd()): HookInstallResult {
-  const fs = require('fs') as typeof import('fs');
   const path = require('path') as typeof import('path');
   const settingsPath = findHookSettingsPath(startDir);
   const settings = readHookSettingsForInstall(startDir);
@@ -497,7 +494,8 @@ export function installPermissionRequestHook(startDir: string = process.cwd()): 
     PermissionRequest: permission.entries,
     PostToolBatch: batch.entries,
   };
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+  writeSetupFileAtomic(path.dirname(path.dirname(settingsPath)), settingsPath, JSON.stringify(settings, null, 2) + '\n', {
+    label: 'Claude hook settings',
+  });
   return { settingsPath, installed: permission.changed || batch.changed };
 }

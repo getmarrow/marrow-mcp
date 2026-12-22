@@ -64,7 +64,7 @@ function keyedHarness(options = {}) {
   const apiKey = options.apiKey || `mrw_test_${randomBytes(16).toString('hex')}`;
   const nodeOptions = (options.nodeOptions || [MOCK]).map((file) => `--require=${file}`).join(' ');
   const baseEnv = (env) => ({
-    PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://api.example.test',
+    PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://127.0.0.1:9',
     MARROW_AGENT_ID: 'agent-one', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false',
     MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: nodeOptions, ...(options.extraEnv || {}), ...env,
   });

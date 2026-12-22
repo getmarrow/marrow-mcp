@@ -59,7 +59,6 @@ const hook_activity_1 = require("./hook-activity");
 const pending_decisions_1 = require("./pending-decisions");
 const host_approval_1 = require("./host-approval");
 const control_routes_1 = require("./control-routes");
-const owner_bypass_1 = require("./owner-bypass");
 const self_protect_1 = require("./self-protect");
 const keyless_notice_1 = require("./keyless-notice");
 const session_id_1 = require("./session-id");
@@ -1768,15 +1767,16 @@ async function afterAnswer(ctx, work) {
     catch { /* best effort: a later hook resends queued work */ }
 }
 function installPreActionHook(startDir = process.cwd()) {
-    const fs = require('node:fs');
-    const path = (0, hook_contract_1.findHookSettingsPath)(startDir);
+    const nodePath = require('node:path');
+    const settingsPath = (0, hook_contract_1.findHookSettingsPath)(startDir);
     const settings = (0, hook_contract_1.readHookSettingsForInstall)(startDir);
     const hooks = asRecord(settings.hooks) || {};
     const reconciled = (0, hook_contract_1.reconcileMarrowCommandHook)(settings, 'PreToolUse', 'pre-action-hook', hook_contract_1.PRE_ACTION_HOOK_COMMAND, hook_contract_1.NATIVE_HOOK_MATCHER);
     settings.hooks = { ...hooks, PreToolUse: reconciled.entries };
-    fs.mkdirSync(require('node:path').dirname(path), { recursive: true });
-    fs.writeFileSync(path, JSON.stringify(settings, null, 2) + '\n');
-    return { settingsPath: path, installed: reconciled.changed };
+    (0, hook_contract_1.writeSetupFileAtomic)(nodePath.dirname(nodePath.dirname(settingsPath)), settingsPath, JSON.stringify(settings, null, 2) + '\n', {
+        label: 'Claude hook settings',
+    });
+    return { settingsPath, installed: reconciled.changed };
 }
 /**
  * `marrow-mcp seatbelt-status`: exactly one line of JSON, exit 0. Read-only. On any error the unknown line.
@@ -1867,12 +1867,6 @@ async function runPreActionHookCommand(input) {
 }
 async function runPreActionHook(input, watch) {
     const identity = (0, hook_contract_1.resolveNativeHookIdentity)(process.argv[2]);
-    if (process.env.MARROW_AUTO_HOOK === 'false') {
-        await (0, owner_bypass_1.recordSessionBypass)('hooks_switched_off', identity, input);
-        if (identity.harness === 'antigravity')
-            process.stdout.write(JSON.stringify({ decision: 'allow' }));
-        return;
-    }
     let event = input;
     let rawEvent = input;
     let inputFailure = null;

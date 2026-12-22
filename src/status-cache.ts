@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import {
   chmodSync,
   existsSync,
@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'fs';
 import { homedir } from 'os';
@@ -29,17 +30,24 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function ensurePrivateDir(dir: string, label: string): void {
+  if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
+  const stat = lstatSync(dir);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || (uid !== null && stat.uid !== uid)) {
+    throw new Error(`${label} must be owner-only and cannot be a symlink`);
+  }
+}
+
 function cachePath(apiKey: string, baseUrl: string, agentId?: string, home = homedir()): string {
   const namespace = createHash('sha256')
     .update(`${baseUrl}|${apiKey}|${agentId || 'account'}`)
     .digest('hex')
     .slice(0, 24);
-  const directory = join(home, '.marrow', 'cache');
-  if (!existsSync(directory)) mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
-    throw new Error('Marrow status cache directory must be owner-only and cannot be a symlink');
-  }
+  const marrowDir = join(home, '.marrow');
+  ensurePrivateDir(marrowDir, 'Marrow directory');
+  const directory = join(marrowDir, 'cache');
+  ensurePrivateDir(directory, 'Marrow status cache directory');
   return join(directory, `status-${namespace}.json`);
 }
 
@@ -139,10 +147,16 @@ export function writeStatusCache(input: {
   };
   const serialized = JSON.stringify(record);
   if (Buffer.byteLength(serialized, 'utf8') > MAX_STATUS_BYTES) return false;
-  const temporary = `${path}.tmp-${process.pid}`;
-  writeFileSync(temporary, serialized, { encoding: 'utf8', mode: 0o600, flag: 'w' });
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, path);
+  const temporary = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  try {
+    writeFileSync(temporary, serialized, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, 0o600);
+    if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error('Marrow status cache file cannot be a symlink');
+    renameSync(temporary, path);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
   return true;
 }
 

@@ -1,5 +1,5 @@
-import { createHash } from 'crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { createHash, randomBytes } from 'crypto';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 
@@ -15,14 +15,21 @@ export function resolvePingTimeoutMs(value: string | undefined): number {
   return Math.min(5_000, Math.max(500, Math.floor(parsed)));
 }
 
+function ensurePrivateDir(dir: string, label: string): void {
+  if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
+  const stat = lstatSync(dir);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || (uid !== null && stat.uid !== uid)) {
+    throw new Error(`${label} must be owner-only and cannot be a symlink`);
+  }
+}
+
 function statePath(apiKey: string, baseUrl: string, agentId?: string, home = homedir()): string {
   const namespace = createHash('sha256').update(`${baseUrl}|${apiKey}|${agentId || 'account'}`).digest('hex').slice(0, 24);
-  const directory = join(home, '.marrow', 'health');
-  if (!existsSync(directory)) mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
-    throw new Error('Marrow health directory must be owner-only and cannot be a symlink');
-  }
+  const marrowDir = join(home, '.marrow');
+  ensurePrivateDir(marrowDir, 'Marrow directory');
+  const directory = join(marrowDir, 'health');
+  ensurePrivateDir(directory, 'Marrow health directory');
   return join(directory, `ping-${namespace}.json`);
 }
 
@@ -60,10 +67,16 @@ export function updatePingState(input: {
   if (input.success && Number.isFinite(input.latencyMs)) state.samples_ms.push(Math.max(0, Math.round(input.latencyMs!)));
   state.samples_ms = state.samples_ms.slice(-100);
   if (input.success) state.last_success_at = new Date().toISOString();
-  const temporary = `${path}.tmp-${process.pid}`;
-  writeFileSync(temporary, JSON.stringify(state), { encoding: 'utf8', mode: 0o600, flag: 'w' });
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, path);
+  const temporary = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  try {
+    writeFileSync(temporary, JSON.stringify(state), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, 0o600);
+    if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error('Marrow health file is not private');
+    renameSync(temporary, path);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
   return {
     last_success_at: state.last_success_at,
     sample_count: state.samples_ms.length,

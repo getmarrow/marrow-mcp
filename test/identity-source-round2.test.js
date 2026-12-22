@@ -106,14 +106,14 @@ async function runHook(fx, host, env, { timeoutMs = 60_000 } = {}) {
   const service = await startFakeService();
   try {
     const preload = path.join(fx.root, 'redirect-fetch.cjs');
-    fs.writeFileSync(preload, "const real = globalThis.fetch; globalThis.fetch = (u, i) => real(String(u).replace(/^https:\\/\\/api\\.example\\.test/, `http://127.0.0.1:${process.env.FAKE_PORT}`), i);\n");
+    fs.writeFileSync(preload, "const real = globalThis.fetch; globalThis.fetch = (u, i) => real(String(u).replace(/^https:\\/\\/127\\.0\\.0\\.1:9/, `http://127.0.0.1:${process.env.FAKE_PORT}`), i);\n");
     const started = Date.now();
     const child = spawn(process.execPath, ['--require', preload, CLI, HOOK_NAME[host]], {
       cwd: fx.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         PATH: process.env.PATH, HOME: fx.home, USERPROFILE: fx.home, FAKE_PORT: String(service.port),
-        MARROW_BASE_URL: 'https://api.example.test', MARROW_SESSION_ID: 'session-one',
+        MARROW_BASE_URL: 'https://127.0.0.1:9', MARROW_SESSION_ID: 'session-one',
         MARROW_EVENT_SPOOL_PATH: path.join(fx.root, 'spool.json'), MARROW_HOOK_BACKGROUND_NUDGE: 'false', ...env,
       },
     });
@@ -209,7 +209,7 @@ test('PF1 sweep: a hostile HOME folder name never reaches host text or the tool 
     const tool = runToolPath(fx, { MARROW_API_KEY: key, MARROW_FLEET_AGENT_ID: 'agent-alpha' });
     assert.equal(tool.payload.agent_id_source.file, null);
     // the owner file wins over the process environment: it is named as ~/.marrow/env
-    writeFile(path.join(fx.home, '.marrow', 'env'), `MARROW_API_KEY=${key}\nMARROW_FLEET_AGENT_ID=owner-agent\nMARROW_BASE_URL=https://api.example.test\nMARROW_ALLOWED_BASE_URLS=https://api.example.test\n`);
+    writeFile(path.join(fx.home, '.marrow', 'env'), `MARROW_API_KEY=${key}\nMARROW_FLEET_AGENT_ID=owner-agent\nMARROW_BASE_URL=https://127.0.0.1:9\nMARROW_ALLOWED_BASE_URLS=https://127.0.0.1:9\n`);
     const viaOwner = await runHook(fx, 'claude', {});
     assert.equal(viaOwner.reason, BASE_REASON('owner-agent'), 'the hook text is BASE\'s: it does not name the owner file');
     const ownerTool = runToolPath(fx, {});
@@ -299,7 +299,7 @@ const SOURCES = {
   'the owner file ~/.marrow/env': {
     fx: () => {
       const f = fixture('pf3d');
-      writeFile(path.join(f.home, '.marrow', 'env'), `MARROW_API_KEY=${dummyKey()}\nMARROW_FLEET_AGENT_ID=owner-agent\nMARROW_BASE_URL=https://api.example.test\nMARROW_ALLOWED_BASE_URLS=https://api.example.test\n`);
+      writeFile(path.join(f.home, '.marrow', 'env'), `MARROW_API_KEY=${dummyKey()}\nMARROW_FLEET_AGENT_ID=owner-agent\nMARROW_BASE_URL=https://127.0.0.1:9\nMARROW_ALLOWED_BASE_URLS=https://127.0.0.1:9\n`);
       return f;
     },
     env: () => ({}), agent: 'owner-agent',

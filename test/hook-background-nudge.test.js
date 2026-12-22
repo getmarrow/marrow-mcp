@@ -74,19 +74,22 @@ test('PostToolUse spools and a detached background-nudge process delivers it, th
   assert.equal(events.length, 1);
 }));
 
-test('MARROW_AUTO_HOOK=false does not launch a nudge even with a queued event', { skip: !opensslOk }, () => withEnv(async ({ home, env, events }) => {
+test('owner-disabled control.json does not launch a nudge even with a queued event, while MARROW_AUTO_HOOK=false cannot bypass the hook', { skip: !opensslOk }, () => withEnv(async ({ home, env, events }) => {
   const { recordLifecycleEvent } = require('../dist/lifecycle-spool.js');
   const previousHome = process.env.HOME; process.env.HOME = home;
   try {
     await recordLifecycleEvent({ apiKey: KEY, baseUrl: env.MARROW_BASE_URL, deferDelivery: true,
       event: { event_id: 'queued-1', event_type: 'tool_completed', action: 'tool execution observed', outcome_state: 'pending', success: true } });
   } finally { process.env.HOME = previousHome; }
+  // Disable local control via owner-only ~/.marrow/control.json: hook exits quietly without launching a nudge.
+  mkdirSync(join(home, '.marrow'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, '.marrow', 'control.json'), JSON.stringify({
+    version: 1, enabled: false, changed_at: '2026-08-28T00:00:00.000Z',
+    change_id: 'ctl_0123456789abcdef0123456789abcdef', changed_by: 'owner_cli',
+  }), { mode: 0o600 });
   await runHook(env, write('t2'), { MARROW_AUTO_HOOK: 'false' });
-  await new Promise((r) => setTimeout(r, 1500));
-  // MCP-10: a keyed hook that is switched off tells the backend once (the owner-bypass record, which also delivers what was already queued).
-  // The switched-off hook itself records nothing about this tool call and starts no nudge child.
-  const ids = events.flatMap((body) => (Array.isArray(body.events) ? body.events : [body])).map((event) => String(event.event_id));
-  assert.deepEqual(ids.filter((id) => id !== 'queued-1').map((id) => id.replace(/^(owner-bypass)-.*/, '$1')), ['owner-bypass'], JSON.stringify(ids));
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(events.length, 0);
   assert.deepEqual(locks(home), []);
 }));
 

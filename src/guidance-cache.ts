@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import {
   chmodSync,
   existsSync,
@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'fs';
 import { homedir } from 'os';
@@ -20,17 +21,24 @@ interface GuidanceCacheRecord {
   context: string;
 }
 
+function ensurePrivateDir(dir: string, label: string): void {
+  if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
+  const stat = lstatSync(dir);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || (uid !== null && stat.uid !== uid)) {
+    throw new Error(`${label} must be owner-only and cannot be a symlink`);
+  }
+}
+
 function cachePath(apiKey: string, baseUrl: string, agentId?: string, home = homedir()): string {
   const namespace = createHash('sha256')
     .update(`${baseUrl}|${apiKey}|${agentId || 'account'}`)
     .digest('hex')
     .slice(0, 24);
-  const directory = join(home, '.marrow', 'cache');
-  if (!existsSync(directory)) mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0) {
-    throw new Error('Marrow guidance cache directory must be owner-only and cannot be a symlink');
-  }
+  const marrowDir = join(home, '.marrow');
+  ensurePrivateDir(marrowDir, 'Marrow directory');
+  const directory = join(marrowDir, 'cache');
+  ensurePrivateDir(directory, 'Marrow guidance cache directory');
   return join(directory, `guidance-${namespace}.json`);
 }
 
@@ -44,11 +52,17 @@ export function writeGuidanceCache(input: {
   const context = input.context.slice(0, MAX_CONTEXT_BYTES);
   const path = cachePath(input.apiKey, input.baseUrl, input.agentId, input.home);
   if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error('Marrow guidance cache file cannot be a symlink');
-  const temporary = `${path}.tmp-${process.pid}`;
+  const temporary = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
   const record: GuidanceCacheRecord = { version: 1, stored_at: new Date().toISOString(), context };
-  writeFileSync(temporary, JSON.stringify(record), { encoding: 'utf8', mode: 0o600, flag: 'w' });
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, path);
+  try {
+    writeFileSync(temporary, JSON.stringify(record), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    chmodSync(temporary, 0o600);
+    if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error('Marrow guidance cache file cannot be a symlink');
+    renameSync(temporary, path);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
 }
 
 export function readGuidanceCache(input: {

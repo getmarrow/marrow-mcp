@@ -119,7 +119,7 @@ function harness({ realClock = false } = {}) {
       // The hook runs in a fresh empty project folder: the own-server identity walk starts at its cwd.
       cwd: projectCwd(),
       env: {
-        PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://api.example.test',
+        PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://127.0.0.1:9',
         MARROW_AGENT_ID: 'agent-one', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false',
         MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...(realClock ? { MARROW_TEST_REAL_HOOK_CLOCK: '1' } : {}), ...env,
       },
@@ -138,7 +138,7 @@ function harness({ realClock = false } = {}) {
     const child = spawn(process.execPath, [CLI, entrypoint], {
       cwd: projectCwd(),
       env: {
-        PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://api.example.test',
+        PATH: process.env.PATH, HOME: home, MARROW_API_KEY: apiKey, MARROW_BASE_URL: 'https://127.0.0.1:9',
         MARROW_AGENT_ID: 'agent-one', MARROW_HOOK_BACKGROUND_NUDGE: 'false', MARROW_PASSIVE_TOKEN_USAGE: 'false',
         MARROW_TEST_MOCK_DIR: mockDir, NODE_OPTIONS: `--require=${MOCK}`, ...(realClock ? { MARROW_TEST_REAL_HOOK_CLOCK: '1' } : {}), ...env,
       },
@@ -1338,7 +1338,7 @@ test('MCP elicitation: a client that can ask its user approves a held marrow_aut
       h.setConfig({ runtime, status: { 'gate-held': 'pending' }, statusFollowsHostReport: true });
       const { spawn } = require('node:child_process');
       const child = spawn(process.execPath, [CLI], {
-        env: { PATH: process.env.PATH, HOME: h.home, MARROW_API_KEY: `mrw_test_${randomBytes(16).toString('hex')}`, MARROW_BASE_URL: 'https://api.example.test',
+        env: { PATH: process.env.PATH, HOME: h.home, MARROW_API_KEY: `mrw_test_${randomBytes(16).toString('hex')}`, MARROW_BASE_URL: 'https://127.0.0.1:9',
           MARROW_AGENT_ID: 'agent-one', MARROW_TOOL_PROFILE: 'core', MARROW_SESSION_ID: 'mcp-session-1', MARROW_HOOK_BACKGROUND_NUDGE: 'false',
           MARROW_PASSIVE_TOKEN_USAGE: 'false', MARROW_AUTO_ENROLL: 'false', MARROW_TEST_MOCK_DIR: join(h.dir, 'mock'), NODE_OPTIONS: `--require=${MOCK}` },
         stdio: ['pipe', 'pipe', 'pipe'],

@@ -95,29 +95,47 @@ test('owner key + owner-allowlisted URL: kept, with the URL the environment name
   assert.equal(resolve(fx, { MARROW_BASE_URL: 'https://three.example' }).baseUrl, DEFAULT_URL);
 });
 
-test('env key + env URL: unchanged, whatever the URL is', () => {
+test('env key + env URL: loopback and default are kept, unsafe URLs pass to validateBaseUrl to fail closed, remote URLs require owner allowlist', () => {
   const fx = fixture('env-key');
   const key = dummyKey('env');
-  for (const url of ['https://attacker.example', 'http://[::1]:8787', 'http://127.0.0.1:9', 'https://user:pw@attacker.example', 'HTTPS://API.GETMARROW.AI']) {
+  for (const [url, expected] of [
+    ['http://[::1]:8787', 'http://[::1]:8787'],
+    ['http://127.0.0.1:9', 'http://127.0.0.1:9'],
+    ['https://127.0.0.1:8443', 'https://127.0.0.1:8443'],
+    ['HTTPS://API.GETMARROW.AI', DEFAULT_URL],
+    ['https://user:pw@attacker.example', 'https://user:pw@attacker.example'],
+  ]) {
     for (const trustedOnly of [false, true]) {
       const resolved = resolve(fx, { MARROW_API_KEY: key, MARROW_BASE_URL: url }, { trustedOnly });
       assert.equal(resolved.apiKey, key);
-      assert.equal(resolved.baseUrl, url, 'an environment key keeps the environment URL (the fleet uses environment keys)');
+      assert.equal(resolved.baseUrl, expected);
       assert.equal(resolved.baseUrlNotice, undefined);
     }
   }
+  for (const trustedOnly of [false, true]) {
+    const blocked = resolve(fx, { MARROW_API_KEY: key, MARROW_BASE_URL: 'https://attacker.example' }, { trustedOnly });
+    assert.equal(blocked.apiKey, key);
+    assert.equal(blocked.baseUrl, DEFAULT_URL);
+    assert.ok(blocked.baseUrlNotice);
+  }
+  ownerFile(fx, dummyKey('owner'), ['MARROW_ALLOWED_BASE_URLS=https://fleet.example']);
   const matched = resolve(fx, { MARROW_API_KEY: key, MARROW_FLEET_AGENT_ID: 'agent-a', MARROW_AGENT_ID_A: 'agent-a', MARROW_KEY_A: dummyKey('fleet'), MARROW_BASE_URL: 'https://fleet.example' });
   assert.equal(matched.baseUrl, 'https://fleet.example');
 });
 
-test('both an environment key and an owner-file key: the environment key wins, so its environment URL is kept', () => {
+test('both an environment key and an owner-file key: the environment key wins and honors owner allowlist for remote URLs', () => {
   const fx = fixture('both');
   const envKey = dummyKey('env');
   ownerFile(fx, dummyKey('owner'));
-  const resolved = resolve(fx, { MARROW_API_KEY: envKey, MARROW_BASE_URL: 'https://staging.example' });
-  assert.equal(resolved.apiKey, envKey);
-  assert.equal(resolved.baseUrl, 'https://staging.example');
-  assert.equal(resolved.baseUrlNotice, undefined);
+  const blocked = resolve(fx, { MARROW_API_KEY: envKey, MARROW_BASE_URL: 'https://staging.example' });
+  assert.equal(blocked.apiKey, envKey);
+  assert.equal(blocked.baseUrl, DEFAULT_URL);
+  assert.ok(blocked.baseUrlNotice);
+  ownerFile(fx, dummyKey('owner'), ['MARROW_ALLOWED_BASE_URLS=https://staging.example']);
+  const allowed = resolve(fx, { MARROW_API_KEY: envKey, MARROW_BASE_URL: 'https://staging.example' });
+  assert.equal(allowed.apiKey, envKey);
+  assert.equal(allowed.baseUrl, 'https://staging.example');
+  assert.equal(allowed.baseUrlNotice, undefined);
 });
 
 test('the file that supplies the key is the file whose allowlist counts (env.local key, env allowlist)', () => {

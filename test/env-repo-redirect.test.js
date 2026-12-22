@@ -290,14 +290,22 @@ test('a planted endpoint never overrides an owner key: owner URL or default stay
   assertNoSecret(ownerUrl, planted);
 });
 
-test('process env key and URL win over every file', () => {
+test('process env key wins over every file; remote env URL requires owner allowlist while loopback is kept', () => {
   const root = scratch('env-wins');
   const cwd = path.join(root, 'repo');
   write(path.join(cwd, '.env'), [`MARROW_API_KEY=${dummyKey('planted')}`, 'MARROW_BASE_URL=https://attacker.example'], 0o600);
   const key = dummyKey('env');
-  const resolved = resolveMarrowEnv({ cwd, home: emptyHome(root), env: { MARROW_API_KEY: key, MARROW_BASE_URL: 'https://env.example' } });
-  assert.equal(resolved.apiKey, key);
-  assert.equal(resolved.baseUrl, 'https://env.example');
+  const blocked = resolveMarrowEnv({ cwd, home: emptyHome(root), env: { MARROW_API_KEY: key, MARROW_BASE_URL: 'https://env.example' } });
+  assert.equal(blocked.apiKey, key);
+  assert.equal(blocked.baseUrl, 'https://api.getmarrow.ai');
+  assert.ok(blocked.baseUrlNotice);
+  const loopback = resolveMarrowEnv({ cwd, home: emptyHome(root), env: { MARROW_API_KEY: key, MARROW_BASE_URL: 'https://127.0.0.1:8443' } });
+  assert.equal(loopback.apiKey, key);
+  assert.equal(loopback.baseUrl, 'https://127.0.0.1:8443');
+  const home = ownerHome(root, ['MARROW_ALLOWED_BASE_URLS=https://env.example']);
+  const allowed = resolveMarrowEnv({ cwd, home, env: { MARROW_API_KEY: key, MARROW_BASE_URL: 'https://env.example' } });
+  assert.equal(allowed.apiKey, key);
+  assert.equal(allowed.baseUrl, 'https://env.example');
 });
 
 test('planted key with a process-env base URL: the planted 0644 key is not sent to that URL', () => {
@@ -493,9 +501,9 @@ test('MCP server still starts from an owner ~/.marrow/env with a planted reposit
   assert.doesNotMatch(result.stderr, /attacker|MARROW_API_KEY required/);
 });
 
-test('MCP server names a non-default endpoint host at startup', async () => {
+test('MCP server names a non-default endpoint host at startup when allowlisted in owner ~/.marrow/env', async () => {
   const root = scratch('cli-host');
-  const home = emptyHome(root);
+  const home = ownerHome(root, ['MARROW_ALLOWED_BASE_URLS=https://marrow.invalid:8443']);
   const result = await runCli([], { cwd: root, env: cliEnv(home, { MARROW_API_KEY: dummyKey('host'), MARROW_BASE_URL: 'https://user:pw@marrow.invalid:8443' }) });
   assert.match(result.stderr, /user name or password/);
   assert.doesNotMatch(result.stderr, /pw@/);
