@@ -1,6 +1,6 @@
 {
   "name": "@getmarrow/mcp",
-  "version": "3.9.133",
+  "version": "3.9.134",
   "mcpName": "ai.getmarrow/marrow",
   "description": "Marrow AI MCP server: an approval gate before your AI agent acts, and proof the next agent can reuse.",
   "bin": {
@@ -73,7 +73,7 @@
     "scripts/control-path-canary.cjs"
   ],
   "dependencies": {
-    "@getmarrow/sdk": "3.9.0"
+    "@getmarrow/sdk": "3.9.1"
   },
   "devDependencies": {
     "@types/node": "^25.5.2",

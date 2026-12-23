@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.9.134
+
+Local-workspace security hardening across setup, hooks, self-protection, and API transport, plus Codex `0.1.5` plugin pins and `@getmarrow/sdk@3.9.1`.
+
+- **Setup symlink & atomic-write protection (`src/hook-contract.ts`, `src/cli.ts`, `src/hook*.ts`):** validates every path component with `lstatSync` + `realpathSync` containment and writes atomically (`openSync(..., 'wx')` + `renameSync`) across `CLAUDE.md`, `.claude/settings.json`, and `~/.grok/hooks/marrow.json`.
+- **Env-key `MARROW_BASE_URL` protection & hook integrity (`src/env.ts`, `src/index.ts`, `src/hook-pre-action.ts`, `src/own-server-identity.ts`):** protects environment-supplied `MARROW_API_KEY` against unallowlisted remote `MARROW_BASE_URL` overrides (rejecting `@`-in-path, queries, fragments, wildcards, and Windows `~/.marrow/env`); removes untrusted `MARROW_AUTO_HOOK=false` hook bypasses; rejects foreign nested tool wrappers on `antigravity`.
+- **Expanded self-protection, secret paths & transport hardening (`src/self-protect.ts`, `src/secret-paths.ts`, `src/request-reliability.ts`, `src/status-cache.ts`, `src/guidance-cache.ts`, `src/ping-state.ts`, `src/codex-plugin-pins.ts`):** adds `.clinerules/hooks`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/{config,antigravity}/mcp_config.json`, `.git/hooks`, `.ssh/authorized_keys`, and sidecar token paths (`**/.marrow/{controllers,sidecar}/**`); sets `redirect: 'manual'` on API fetches; caps stdin/stdio frames; hardens cache temp files; redacts fleet/handoff inputs; adds Codex `0.1.5` plugin pins.
+- Version 3.9.134 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.9.1; dist/ rebuilt from src/.
+
+## 3.9.133
+
+Passive token/dollar ROI proof across Antigravity, Claude Code, and Codex (`workflow_id`, honest first-party billing/dimension defaults with proxy/cloud opt-out, Claude `cache_ttl`), truthful `pending-decisions` handling of `202 observed_unverified` and `committed: false`, `hook-label-shapes` commit-shape parity (`cd`, `git -C`, `--`), and fail-closed `degraded_gate_no_authority` enforcement.
+
 ## 3.9.132
 
 Cloudflare edge 403 hash-only fallback with `cf-ray` visibility, `PostToolUse` outcome closure for allowed/warned `PreToolUse` decisions with Antigravity proof-pack handoff and non-zero exit-code failure detection, passive token usage resilience across >64 KB transcript lines, `Stop`/`PostToolUse` exit hygiene and 2.5 s session-end timeout, hardened read-only `git` & `ps` guards, truthful `host_capability` alignment, coherent `risk_gate` after owner approval wait, lazy `@getmarrow/sdk@3.9.0`, and Adaptive Production Risk Tiers guidance.

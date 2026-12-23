@@ -215,7 +215,16 @@ These behaviors shipped in 3.9.103 and still apply.
 - **Hidden commands are checked:** commands inside an unquoted here-document body, a `${x:-$(...)}` default or an arithmetic expansion are checked like any other command.
 - **`marrow-mcp keys create` reads every flag form:** `--name=`, `--type=` and `--expires=` (and `-n=`, `-t=`) are read like `--name value`; a flag that is present but blank, or a `--scopes` / `--agents` list with no entry, is a usage error (exit 2) and nothing is sent; leaving `--scopes` and `--agents` out sends neither.
 
-## What's New in v3.9.133
+## What's New in v3.9.134
+
+Local-workspace security hardening across setup, hooks, self-protection, and API transport, plus Codex `0.1.5` plugin pins and `@getmarrow/sdk@3.9.1`.
+
+- **Setup symlink & atomic-write protection:** `marrow-mcp setup` validates every path component (`lstatSync` + `realpathSync` containment) and writes atomically (`openSync(..., 'wx')` + `renameSync`) across `CLAUDE.md`, `.claude/settings.json`, and `~/.grok/hooks/marrow.json`.
+- **Env-key `MARROW_BASE_URL` protection & hook integrity:** blocks unallowlisted remote `MARROW_BASE_URL` overrides even when `MARROW_API_KEY` comes from process environment (including `@`-in-path and Windows fail-closed checks); removes untrusted `MARROW_AUTO_HOOK=false` pre-action bypasses (use `npx @getmarrow/install control disable --yes`); restricts Antigravity own-tool checks against foreign nested tool wrappers.
+- **Expanded self-protection, secret paths & transport hardening:** protects `.clinerules/hooks`, `.mcp.json`, `.cursor/mcp.json`, `.gemini/config/mcp_config.json`, `.gemini/antigravity/mcp_config.json`, `.git/hooks`, and `.ssh/authorized_keys`; protects local sidecar token files (`**/.marrow/{controllers,sidecar}/**`); sets `redirect: 'manual'` on API fetches, caps hook stdin & MCP stdio frames, hardens cache/health temp files, redacts fleet/handoff write inputs, and adds Codex `0.1.5` plugin SHA-256 pins.
+- Version 3.9.134 in package.json, package-lock.json, server.json and the adapter version constant; `@getmarrow/sdk` is pinned to 3.9.1; dist/ rebuilt from src/.
+
+These behaviors shipped in 3.9.133 and still apply.
 
 Passive token/dollar ROI proof across Antigravity, Claude Code, and Codex (`workflow_id`, honest first-party billing/dimension defaults with proxy/cloud opt-out, Claude `cache_ttl`), truthful `pending-decisions` handling of `202 observed_unverified` and `committed: false`, `hook-label-shapes` commit-shape parity (`cd`, `git -C`, `--`), and fail-closed `degraded_gate_no_authority` enforcement.
 

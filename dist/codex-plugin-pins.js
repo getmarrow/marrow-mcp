@@ -69,6 +69,23 @@ exports.OFFICIAL_CODEX_PLUGIN_PINS = Object.freeze({
         'package.json': 'e3667df20ba5fb8fdccebdd967ea0f986484d2de5ddec1ef405ff0a53e44371f',
         'package-lock.json': '685506a4b478749fa5d8480a178899634405b756f3f2ee4bcc257d477be04a13',
     }),
+    // getmarrow/plugins release/codex-0.1.5 (hardened launcher npmEnv isolation)
+    'marrow@0.1.5': Object.freeze({
+        '.codex-plugin/plugin.json': 'ed47ad3c555e7ef237e40e89dc2f16de37e4623df33b52b4f5cb9de0961b24dc',
+        '.mcp.json': '204c90071832e231d445cf648fbb19e3e157aaa290f1c303b230aeff1d522226',
+        'scripts/marrow-launch.cjs': '828f85f8f518715d33d6b8df1c53b3630964648c91e79981a23399c9d3219e46',
+        'scripts/mcp-manifest.json': '4f17b04555d5d7bb9570ec9df59c3f7cff7487f6daec92c082f69917cb35a6b8',
+        'package.json': 'aa2b93ceb5266e2db2ab657a00bf3058469224bb9867aec47a4615d355169fc6',
+        'package-lock.json': '9a8db33d3890b8cee287f5e272670abac7c1aae40516a7cd8c67dbec8a13e64b',
+    }),
+    'marrow-advisory@0.1.5': Object.freeze({
+        '.codex-plugin/plugin.json': '9d5e18e72a28a50fd6dcc54aba419b03af7fa0a80ab23ce307e5a94e3a6087f0',
+        '.mcp.json': '204c90071832e231d445cf648fbb19e3e157aaa290f1c303b230aeff1d522226',
+        'scripts/marrow-launch.cjs': '828f85f8f518715d33d6b8df1c53b3630964648c91e79981a23399c9d3219e46',
+        'scripts/mcp-manifest.json': '4f17b04555d5d7bb9570ec9df59c3f7cff7487f6daec92c082f69917cb35a6b8',
+        'package.json': 'e3667df20ba5fb8fdccebdd967ea0f986484d2de5ddec1ef405ff0a53e44371f',
+        'package-lock.json': '685506a4b478749fa5d8480a178899634405b756f3f2ee4bcc257d477be04a13',
+    }),
 });
 /** The plugin folders in the getmarrow/plugins repository, by manifest name. */
 exports.OFFICIAL_CODEX_PLUGIN_DIRS = Object.freeze({
