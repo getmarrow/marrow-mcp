@@ -390,7 +390,7 @@ function serverKeyRequiredText(exactFix: string): string {
 function keylessKeyError(exactFix: string): string {
   return runningAsPlugin() ? PLUGIN_KEY_ERROR : `Error: MARROW_API_KEY required. ${exactFix}`;
 }
-const ENFORCEMENT_SENTENCE = 'On the 30-day evaluation and Business, deploys and publishes are held in hooks and the governed runner. Team and Free warn. If Marrow is unreachable, hooks hold high-risk actions and let routine actions run with a warning, and the governed runner stops protected actions it cannot verify. Over MCP, the agent gets the decision and is expected to follow it.';
+const ENFORCEMENT_SENTENCE = 'On the 30-day evaluation, Business, and up to 3 Team agents the owner assigns, deploys and publishes are held in hooks and the governed runner. Other Team agents and Free warn. If Marrow is unreachable, hooks hold high-risk actions and let routine actions run with a warning, and the governed runner stops protected actions it cannot verify. Over MCP, the agent gets the decision and is expected to follow it.';
 
 const HELP_TEXT = `Marrow MCP server and hook commands (@getmarrow/mcp)
 
